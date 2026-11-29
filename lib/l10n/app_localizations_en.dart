@@ -3344,4 +3344,252 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsSectionLocalComponentsHint =>
       'Manage offline transcription / translation model components.';
+
+  @override
+  String get setupWizardAsrDescription =>
+      'Qwen3-ASR-0.6B + ForcedAligner-0.6B · Recognition and word alignment models · 3.43 GB; runtime included with the application';
+
+  @override
+  String get cloudLlmConfigured => 'Configured';
+
+  @override
+  String get cloudLlmNotConfigured => 'Not configured';
+
+  @override
+  String get cloudLlmSaved => 'Saved';
+
+  @override
+  String get cloudLlmCurrentConfiguration => 'Current configuration';
+
+  @override
+  String get cloudLlmApiKeyHint =>
+      'Leave blank only to keep the current endpoint’s key';
+
+  @override
+  String get cloudLlmRemoveSavedHint =>
+      'Deleting a saved profile does not disable the current configuration or delete its key.';
+
+  @override
+  String get playerDictationShowHint => 'Dictation help';
+
+  @override
+  String get playerDictationCloseHint => 'Close dictation help';
+
+  @override
+  String get playerDictationLegendWrong => 'Wrong';
+
+  @override
+  String playerDictationStatsWrong(int count) {
+    return '$count wrong';
+  }
+
+  @override
+  String get liveEngineTitle => 'Live caption engine';
+
+  @override
+  String get liveEngineNemotron => 'Nemotron (streaming)';
+
+  @override
+  String get liveEngineWhisper => 'Whisper (local)';
+
+  @override
+  String get liveEngineReady => 'Ready';
+
+  @override
+  String get liveEngineChecking => 'Checking the selected engine…';
+
+  @override
+  String get liveEngineNeedsStart =>
+      'Whisper is installed. Start the local service before listening.';
+
+  @override
+  String get liveEngineLoadFailed =>
+      'The selected engine could not load. Retry loading or starting the service, or reinstall its components.';
+
+  @override
+  String get liveEngineNemotronMissing =>
+      'Nemotron components are missing or incomplete. Install them below. Whisper is not required.';
+
+  @override
+  String get liveEngineWhisperMissing =>
+      'Whisper requires its runtime (~2.1 GB) and large-v3-turbo model (~1.7 GB). Install the missing components below.';
+
+  @override
+  String get liveEngineStartWhisper => 'Start Whisper service';
+
+  @override
+  String get liveEngineCheckAgain => 'Check again';
+
+  @override
+  String get liveEngineImportZip => 'Import ZIP';
+
+  @override
+  String get liveEngineArchiveImported =>
+      'Component archive imported. Check the engine before listening.';
+
+  @override
+  String get asrErrorQwenRuntimeMissing =>
+      'The bundled Qwen runtime is missing. Update or reinstall the application; do not download a separate runtime ZIP.';
+
+  @override
+  String get asrErrorQwenModelMissing =>
+      'The Qwen recognition model is missing or damaged. Download the model group or verify existing files in AI settings.';
+
+  @override
+  String get asrErrorQwenAlignerMissing =>
+      'The Qwen alignment model is missing or damaged. Download the model group or verify existing files in AI settings.';
+
+  @override
+  String get asrErrorQwenLoadFailed =>
+      'Qwen could not load both models. Close other GPU-intensive applications and retry loading in AI settings; verify the model files if it still fails.';
+
+  @override
+  String get asrErrorQwenPortBusy =>
+      'Qwen\'s local port is occupied by another service. Close the conflicting service, then retry loading in AI settings.';
+
+  @override
+  String get asrErrorQwenConnection =>
+      'The connection to Qwen was interrupted. Retry loading in AI settings, then generate the subtitles again.';
+
+  @override
+  String get asrErrorQwenAlignment =>
+      'Qwen word alignment failed. Verify the alignment model in AI settings and retry subtitle generation.';
+
+  @override
+  String get asrErrorQwenChanged =>
+      'The Qwen component directory changed during this task. Wait for the new models to load, then generate the subtitles again.';
+
+  @override
+  String get asrErrorQwenBusy =>
+      'Qwen is processing another task. Wait for it to finish or cancel it before generating more subtitles.';
+
+  @override
+  String get qwenRuntimeBundled =>
+      'Qwen runtime · Included with the application';
+
+  @override
+  String get qwenModelGroup => 'Qwen recognition + word alignment models';
+
+  @override
+  String get qwenLoading => 'Loading models…';
+
+  @override
+  String qwenLoadStatus(String status) {
+    return 'Qwen model loading: $status';
+  }
+
+  @override
+  String qwenHardware(String asrDevice, String alignerDevice) {
+    return 'Recognition: $asrDevice · Alignment: $alignerDevice';
+  }
+
+  @override
+  String get qwenVerifyFiles => 'Verify existing model files';
+
+  @override
+  String get qwenRetryLoading => 'Retry model loading';
+
+  @override
+  String get localComponentVerified => 'Verified and installed';
+
+  @override
+  String get localComponentMissing => 'Not installed or not verified';
+
+  @override
+  String get localComponentPartial => 'Partially installed';
+
+  @override
+  String get localComponentDownload => 'Download and install';
+
+  @override
+  String get localComponentResume => 'Continue installation';
+
+  @override
+  String get localComponentCancel => 'Cancel';
+
+  @override
+  String get localComponentCancelled =>
+      'Cancelled. Downloaded parts are kept; retry to resume.';
+
+  @override
+  String get localComponentDelete => 'Delete';
+
+  @override
+  String localComponentDeleteTitle(String name) {
+    return 'Delete $name?';
+  }
+
+  @override
+  String get localComponentDeleteDescription =>
+      'The corresponding offline feature will require another download. Other components and saved cloud keys are kept.';
+
+  @override
+  String get localComponentInstallFailed =>
+      'Check your network and free disk space, then retry. Downloaded parts will be resumed.';
+
+  @override
+  String localComponentFailure(String detail) {
+    return 'Installation failed: $detail';
+  }
+
+  @override
+  String get localComponentsEngineSettings =>
+      'Manage Qwen models and the selected live caption engine in AI settings. Existing Whisper files are kept.';
+
+  @override
+  String liveEngineSelected(String engine) {
+    return 'Selected engine: $engine';
+  }
+
+  @override
+  String liveEngineSwitching(String engine) {
+    return 'Switching to $engine… Not enabled yet.';
+  }
+
+  @override
+  String get qwenSetupTitle => 'Initial setup';
+
+  @override
+  String get qwenSetupDescription =>
+      'Choose translation preferences, then install and load the Qwen models.';
+
+  @override
+  String get qwenSetupTranslation => 'Translation method (optional)';
+
+  @override
+  String get qwenSetupCloud => 'Cloud AI';
+
+  @override
+  String get qwenSetupCloudDescription =>
+      'Keep your saved cloud configuration and keys. You can configure cloud translation later in settings.';
+
+  @override
+  String get qwenSetupLocal => 'Local translation · Download now';
+
+  @override
+  String get qwenSetupLocalDescription =>
+      'TranslateGemma 4B · Offline translation · About 2.6 GB';
+
+  @override
+  String get qwenSetupInstall => 'Install the Qwen model group (3.43 GB)';
+
+  @override
+  String get qwenSetupReady =>
+      'Both Qwen models are verified and loaded. You can start using the application.';
+
+  @override
+  String get qwenSetupWaiting =>
+      'Installation alone does not mean ready. Wait for both Qwen models to load successfully.';
+
+  @override
+  String get qwenSetupLater => 'Set up later';
+
+  @override
+  String get qwenSetupBack => 'Back';
+
+  @override
+  String get qwenSetupNext => 'Next';
+
+  @override
+  String get qwenSetupFinish => 'Start using the app';
 }

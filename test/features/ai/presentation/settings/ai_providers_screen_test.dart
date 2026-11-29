@@ -13,6 +13,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
+import 'package:enjoy_player/features/local_components/data/component_store.dart';
+import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 
 class _FakeSecretStore implements ByokSecretStoreBase {
   @override
@@ -57,6 +60,23 @@ void main() {
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
         deviceGlobalAppDatabaseProvider.overrideWithValue(db),
+        byokSecretStoreProvider.overrideWithValue(fakeSecrets),
+        componentRootSettingProvider.overrideWith((_) async => null),
+        componentInstalledProvider.overrideWithValue(const {}),
+        qwenAsrReadinessProvider.overrideWith(
+          (_) => Stream.value(
+            const QwenAsrReadiness.unavailable('asrErrorQwenModelMissing'),
+          ),
+        ),
+        liveEngineProbeProvider.overrideWith(
+          (_) async => LiveEngineProbe(
+            isInstalled: (_) => false,
+            loadNemotron: () => false,
+            whisperHealth: () async => false,
+            startWhisper: () async =>
+                throw StateError('unexpected native startup'),
+          ),
+        ),
         aiModalityConfigRepositoryProvider.overrideWith(
           (ref) => AiModalityConfigRepository(
             ref.watch(appDatabaseProvider),
@@ -83,7 +103,6 @@ void main() {
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.text('字幕翻译与语言模型'), findsOneWidget);
     expect(find.text('语音服务（识别与合成）'), findsOneWidget);
-    // Translation block sits above the speech block.
     final mtOffset = tester.getTopLeft(find.text('字幕翻译与语言模型')).dy;
     final speechOffset = tester.getTopLeft(find.text('语音服务（识别与合成）')).dy;
     expect(mtOffset, lessThan(speechOffset));

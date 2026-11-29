@@ -19,6 +19,25 @@ import 'package:enjoy_player/features/library/application/continue_practice_prov
 import 'package:enjoy_player/features/library/domain/practice_resume.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:go_router/go_router.dart';
+import 'package:drift/native.dart';
+import 'package:enjoy_player/data/db/app_database.dart';
+import 'package:enjoy_player/data/db/app_database_provider.dart';
+import 'package:enjoy_player/data/db/settings_keys.dart';
+import 'package:enjoy_player/features/onboarding/application/onboarding_controller.dart';
+import 'package:enjoy_player/features/onboarding/domain/tip_eligibility.dart';
+import 'package:enjoy_player/features/onboarding/presentation/onboarding_target.dart';
+
+class _RecordingHomeTipsCtrl extends OnboardingController {
+  int homeStarts = 0;
+
+  @override
+  int build() => 0;
+
+  @override
+  Future<void> tryStartHomeEntries(TriggerContext ctx) async {
+    homeStarts++;
+  }
+}
 
 class _FakePrefsCtrl extends AppPreferencesCtrl {
   @override
@@ -86,6 +105,62 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('HomeScreen', () {
+    testWidgets('Home does not start Import or Craft coach marks', (
+      tester,
+    ) async {
+      final db = AppDatabase(executor: NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.settingsDao.writeSetting(
+        SettingsKeys.setupWizardCompletedV1,
+        true,
+      );
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        _themedHomeWithRouter(
+          router,
+          overrides: [
+            ..._homeOverrides(),
+            appDatabaseProvider.overrideWithValue(db),
+            onboardingControllerProvider.overrideWith(
+              _RecordingHomeTipsCtrl.new,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HomeScreen)),
+      );
+      final controller =
+          container.read(onboardingControllerProvider.notifier)
+              as _RecordingHomeTipsCtrl;
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      expect(controller.homeStarts, 0);
+      expect(find.byType(OnboardingTarget), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(EditorialHeader),
+          matching: find.widgetWithText(EnjoyButton, l10n.actionImport),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(EditorialHeader),
+          matching: find.widgetWithText(EnjoyButton, l10n.homeCraftAction),
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('header overline renders the fresh long-date format', (
       tester,
     ) async {

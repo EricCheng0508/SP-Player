@@ -108,7 +108,7 @@ class TranscriptTypefacePicker extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final selected =
         ref.watch(transcriptTypefaceSettingsProvider).valueOrNull ??
-        TranscriptTypeface.book;
+        TranscriptTypeface.clean;
     void select(TranscriptTypeface typeface) => unawaited(
       ref.read(transcriptTypefaceSettingsProvider.notifier).select(typeface),
     );
@@ -188,7 +188,7 @@ class _TypefaceTile extends StatelessWidget {
               Text(
                 'Ag',
                 style: TextStyle(
-                  fontFamily: serif ? kLiterataFamily : kGeistFamily,
+                  fontFamily: serif ? kLiterataFamily : kSubtitleSansFamily,
                   fontSize: 22,
                   height: 1.1,
                   color: t.ink,

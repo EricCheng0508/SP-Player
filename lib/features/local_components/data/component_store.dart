@@ -10,8 +10,11 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/logging/log.dart';
@@ -46,9 +49,14 @@ final class ComponentProgress {
       totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : null;
 }
 
-final class ComponentStore {
-  ComponentStore({required this.rootOverride, String? hfEndpointOverride})
-    : hfEndpointOverride = hfEndpointOverride;
+class ComponentStore {
+  ComponentStore({
+    required this.rootOverride,
+    this.hfEndpointOverride,
+    this.bundledRootOverride,
+  });
+
+  final String? bundledRootOverride;
 
   /// Persisted custom root; `null` → platform default.
   final String? rootOverride;
@@ -111,8 +119,229 @@ final class ComponentStore {
     return false;
   }
 
-  Directory installDir(ComponentSpec spec) =>
-      Directory('$root\\${spec.installDirName}');
+  String get bundledRoot {
+    final raw = bundledRootOverride?.trim();
+    return raw == null || raw.isEmpty
+        ? File(Platform.resolvedExecutable).parent.path
+        : raw;
+  }
+
+  static String _safeChild(String base, String relative) {
+    final parts = relative.replaceAll('\\', '/').split('/');
+    if (p.isAbsolute(relative) ||
+        parts.any(
+          (part) =>
+              part.isEmpty || part == '.' || part == '..' || part.contains(':'),
+        )) {
+      throw ArgumentError.value(relative, 'relative');
+    }
+    final rootPath = p.normalize(p.absolute(base));
+    var path = rootPath;
+    for (final part in parts) {
+      path = p.join(path, part);
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw FileSystemException('Component path is a symbolic link', path);
+      }
+    }
+    if (!p.isWithin(rootPath, path)) {
+      throw ArgumentError.value(relative, 'relative');
+    }
+    return path;
+  }
+
+  Directory installDir(ComponentSpec spec) {
+    if (spec.isBundled) return Directory(bundledRoot);
+    if (spec.installDirName.replaceAll('\\', '/').split('/').first ==
+        '_downloads') {
+      throw ArgumentError.value(spec.installDirName, 'installDirName');
+    }
+    final dir = Directory(_safeChild(root, spec.installDirName));
+    final path = p.normalize(p.absolute(dir.path));
+    for (final protected in [
+      bundledRoot,
+      File(Platform.resolvedExecutable).parent.path,
+    ]) {
+      final protectedPath = p.normalize(p.absolute(protected));
+      if (p.equals(path, protectedPath) || p.isWithin(path, protectedPath)) {
+        throw UnsupportedError(
+          'Component directory contains bundled executables',
+        );
+      }
+    }
+    return dir;
+  }
+
+  Directory _downloadDir(ComponentSpec spec) {
+    installDir(spec);
+    return Directory(
+      _safeChild(
+        root,
+        '_downloads/${spec.installDirName.replaceAll('/', '_').replaceAll('\\', '_')}',
+      ),
+    );
+  }
+
+  File _installedFile(ComponentSpec spec, ComponentFile file) =>
+      File(_safeChild(installDir(spec).path, file.relativePath));
+
+  String? _bundledEntryPath(ComponentSpec spec) {
+    final entry = spec.bundledEntry;
+    if (entry == null || entry.contains('/') || entry.contains('\\')) {
+      throw ArgumentError.value(entry, 'bundledEntry');
+    }
+    final file = File(_safeChild(bundledRoot, entry));
+    return file.existsSync() ? file.path : null;
+  }
+
+  static bool _sizeMatches(ComponentFile file, int size) =>
+      file.expectedBytes == null
+      ? size >= file.minBytes
+      : size == file.expectedBytes;
+
+  static File _receiptFile(File file) => File(
+    _safeChild(file.parent.path, '${p.basename(file.path)}.verified.json'),
+  );
+
+  static bool _receiptMatches(File file, ComponentFile spec) {
+    try {
+      final stat = file.statSync();
+      if (stat.type != FileSystemEntityType.file ||
+          !_sizeMatches(spec, stat.size)) {
+        return false;
+      }
+      final receipt = _receiptFile(file);
+      if (!receipt.existsSync() || receipt.lengthSync() > 8192) return false;
+      final data =
+          jsonDecode(receipt.readAsStringSync()) as Map<String, dynamic>;
+      return data['version'] == 1 &&
+          data['path'] == p.normalize(p.absolute(file.path)) &&
+          data['sha256'] == spec.sha256 &&
+          data['expectedBytes'] == spec.expectedBytes &&
+          data['size'] == stat.size &&
+          data['modified'] == stat.modified.microsecondsSinceEpoch;
+    } on Object {
+      return false;
+    }
+  }
+
+  static Future<Map<String, Object>?> _checkFile(
+    File file,
+    ComponentFile spec,
+  ) {
+    final path = file.path;
+    final expectedBytes = spec.expectedBytes;
+    final minBytes = spec.minBytes;
+    final expectedHash = spec.sha256;
+    return Isolate.run(() async {
+      final source = File(path);
+      final before = await source.stat();
+      if (before.type != FileSystemEntityType.file ||
+          (expectedBytes == null
+              ? before.size < minBytes
+              : before.size != expectedBytes)) {
+        return null;
+      }
+      final digest = (await sha256.bind(source.openRead()).first).toString();
+      final after = await source.stat();
+      if (digest != expectedHash ||
+          before.size != after.size ||
+          before.modified != after.modified) {
+        return null;
+      }
+      return <String, Object>{
+        'sha256': digest,
+        'size': after.size,
+        'modified': after.modified.microsecondsSinceEpoch,
+      };
+    });
+  }
+
+  static Future<void> _writeReceipt(
+    File file,
+    ComponentFile spec,
+    Map<String, Object> checked,
+  ) async {
+    final stat = await file.stat();
+    if (stat.size != checked['size'] ||
+        stat.modified.microsecondsSinceEpoch != checked['modified']) {
+      throw FileSystemException(
+        'Component changed during verification',
+        file.path,
+      );
+    }
+    final receipt = _receiptFile(file);
+    final temporary = File(
+      _safeChild(
+        file.parent.path,
+        '${p.basename(receipt.path)}.tmp.$pid.${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    try {
+      await temporary.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'path': p.normalize(p.absolute(file.path)),
+          'expectedBytes': spec.expectedBytes,
+          ...checked,
+        }),
+        flush: true,
+      );
+      await temporary.rename(receipt.path);
+      if (!_receiptMatches(file, spec)) {
+        throw FileSystemException(
+          'Component verification receipt is invalid',
+          receipt.path,
+        );
+      }
+    } on Object catch (error) {
+      throw FileSystemException(
+        'Cannot persist component verification: $error',
+        receipt.path,
+      );
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+  }
+
+  Future<bool> _verifyFile(ComponentSpec spec, ComponentFile file) async {
+    final target = _installedFile(spec, file);
+    if (_receiptMatches(target, file)) return true;
+    final checked = await _checkFile(target, file);
+    if (checked == null) return false;
+    await _writeReceipt(target, file, checked);
+    return true;
+  }
+
+  Future<bool> verifyInstalled(ComponentSpec spec) async {
+    if (spec.isBundled || spec.extract) return isInstalled(spec);
+    for (final file in spec.files) {
+      if (file.sha256 != null) {
+        if (!await _verifyFile(spec, file)) return false;
+      } else {
+        final stat = await _installedFile(spec, file).stat();
+        if (stat.type != FileSystemEntityType.file ||
+            !_sizeMatches(file, stat.size)) {
+          return false;
+        }
+      }
+    }
+    return isInstalled(spec);
+  }
+
+  static Future<void> _discardDownload(File file) async {
+    for (final suffix in [
+      '',
+      '.meta',
+      '.assembling',
+      for (var i = 0; i < _kParallelChunks; i++) '.part$i',
+    ]) {
+      final cached = File(
+        _safeChild(file.parent.path, '${p.basename(file.path)}$suffix'),
+      );
+      if (await cached.exists()) await cached.delete();
+    }
+  }
 
   /// Deletes superseded model files only when the replacement is installed.
   /// IO failures are logged without propagating to the caller.
@@ -139,32 +368,34 @@ final class ComponentStore {
     }
   }
 
-  /// Whether [spec] is installed: all files present above their size floor
-  /// (archives: the entry exe must exist after extraction).
+  /// Readiness uses file metadata and persisted verification receipts.
   bool isInstalled(ComponentSpec spec) {
-    final dir = installDir(spec);
-    if (!dir.existsSync()) return false;
-    if (spec.extract) {
-      final entry = spec.archiveEntry;
-      if (entry == null) return false;
-      // Entry may sit at the top or one level deep (zip root folder).
-      return File('${dir.path}\\$entry').existsSync() ||
-          File('${dir.path}\\sp-asr-server\\$entry').existsSync() ||
-          File('${dir.path}\\llama-b10679\\$entry').existsSync() ||
-          _findEntryRecursive(dir, entry) != null;
+    try {
+      if (spec.isBundled) return _bundledEntryPath(spec) != null;
+      final dir = installDir(spec);
+      if (!dir.existsSync()) return false;
+      if (spec.extract) return installedEntryPath(spec) != null;
+      for (final file in spec.files) {
+        final target = _installedFile(spec, file);
+        if (file.sha256 != null) {
+          if (!_receiptMatches(target, file)) return false;
+        } else if (!target.existsSync() ||
+            !_sizeMatches(file, target.lengthSync())) {
+          return false;
+        }
+      }
+      return true;
+    } on Object {
+      return false;
     }
-    for (final f in spec.files) {
-      final file = File('${dir.path}\\${f.relativePath}');
-      if (!file.existsSync() || file.lengthSync() < f.minBytes) return false;
-    }
-    return true;
   }
 
   String? installedEntryPath(ComponentSpec spec) {
+    if (spec.isBundled) return _bundledEntryPath(spec);
     final dir = installDir(spec);
     final entry = spec.archiveEntry;
     if (entry == null) return null;
-    final direct = File('${dir.path}\\$entry');
+    final direct = File(_safeChild(dir.path, entry));
     if (direct.existsSync()) return direct.path;
     return _findEntryRecursive(dir, entry);
   }
@@ -172,7 +403,7 @@ final class ComponentStore {
   static String? _findEntryRecursive(Directory dir, String entry) {
     if (!dir.existsSync()) return null;
     for (final entity in dir.listSync(recursive: true, followLinks: false)) {
-      if (entity is File && entity.path.endsWith('\\$entry')) {
+      if (entity is File && p.basename(entity.path) == entry) {
         return entity.path;
       }
     }
@@ -180,13 +411,15 @@ final class ComponentStore {
   }
 
   Future<void> remove(ComponentSpec spec) async {
+    if (spec.isBundled) {
+      throw UnsupportedError('Bundled components cannot be removed');
+    }
+    final partial = _downloadDir(spec);
     final dir = installDir(spec);
     if (dir.existsSync()) {
       await dir.delete(recursive: true);
     }
-    final partial = Directory(
-      '$root\\_downloads\\${spec.installDirName.replaceAll('/', '_')}',
-    );
+
     if (partial.existsSync()) {
       await partial.delete(recursive: true);
     }
@@ -238,39 +471,70 @@ final class ComponentStore {
     void Function(ComponentProgress) onProgress,
   ) async {
     try {
-      // Already installed (pre-imported or previous run) → nothing to do.
+      if (spec.isBundled) {
+        if (installedEntryPath(spec) == null) {
+          throw FileSystemException(
+            'Bundled component is missing',
+            p.join(bundledRoot, spec.bundledEntry!),
+          );
+        }
+        onProgress(const ComponentProgress(phase: ComponentDownloadPhase.done));
+        return;
+      }
       if (isInstalled(spec)) {
         onProgress(const ComponentProgress(phase: ComponentDownloadPhase.done));
         return;
       }
       final dir = installDir(spec);
       await dir.create(recursive: true);
-      final downloads = Directory('$root\\_downloads');
-      await downloads.create(recursive: true);
-
-      // Bounded (3 s) and asynchronous: resolves the system proxy off the
-      // isolate's critical path before any HTTP work starts.
-      await ComponentStore.warmUpSystemProxy();
-
       final endpoint = hfEndpoint;
       bool isCancelled() => _cancelled.contains(spec.kind);
-      for (final f in spec.files) {
+      var networkReady = false;
+      for (final file in spec.files) {
         if (isCancelled()) throw Exception('已取消');
-        final url = componentFileUrl(spec, f, endpoint);
+        if (!spec.extract &&
+            file.sha256 != null &&
+            await _verifyFile(spec, file)) {
+          continue;
+        }
+        if (!networkReady) {
+          await ComponentStore.warmUpSystemProxy();
+          networkReady = true;
+        }
+        final url = componentFileUrl(spec, file, endpoint);
         final dest = File(
-          '$root\\_downloads\\${spec.installDirName.replaceAll('/', '_')}'
-          '\\${f.relativePath.replaceAll('/', '_')}',
+          _safeChild(
+            _downloadDir(spec).path,
+            file.relativePath.replaceAll('/', '_').replaceAll('\\', '_'),
+          ),
         );
         await dest.parent.create(recursive: true);
         await _downloadWithResume(
           url,
           dest,
-          f.minBytes,
-          fileLabel: f.relativePath,
+          file.expectedBytes ?? file.minBytes,
+          expectedBytes: file.expectedBytes,
+          fileLabel: file.relativePath,
           onProgress: onProgress,
           isCancelled: isCancelled,
         );
-
+        if (file.expectedBytes != null &&
+            await dest.length() != file.expectedBytes) {
+          await _discardDownload(dest);
+          throw FileSystemException('Component size mismatch', dest.path);
+        }
+        Map<String, Object>? checked;
+        if (file.sha256 != null) {
+          checked = await _checkFile(dest, file);
+          if (checked == null) {
+            await _discardDownload(dest);
+            throw FileSystemException(
+              'Component SHA-256 or size mismatch',
+              dest.path,
+            );
+          }
+        }
+        if (isCancelled()) throw Exception('已取消');
         if (spec.extract) {
           onProgress(
             const ComponentProgress(phase: ComponentDownloadPhase.extracting),
@@ -278,11 +542,17 @@ final class ComponentStore {
           await _extractZip(dest, dir);
           await dest.delete();
         } else {
-          final target = File('${dir.path}\\${f.relativePath}');
+          final target = _installedFile(spec, file);
           await target.parent.create(recursive: true);
-          if (await target.exists()) await target.delete();
           await dest.rename(target.path);
+          if (checked != null) await _writeReceipt(target, file, checked);
         }
+      }
+      if (!isInstalled(spec)) {
+        throw FileSystemException(
+          'Component installation is incomplete',
+          dir.path,
+        );
       }
       onProgress(const ComponentProgress(phase: ComponentDownloadPhase.done));
     } on Object catch (e) {
@@ -300,6 +570,7 @@ final class ComponentStore {
     String url,
     File dest,
     int minBytes, {
+    int? expectedBytes,
     required String fileLabel,
     required void Function(ComponentProgress) onProgress,
     bool Function()? isCancelled,
@@ -328,6 +599,7 @@ final class ComponentStore {
             candidate,
             dest,
             minBytes,
+            expectedBytes: expectedBytes,
             resumeFrom: received,
             fileLabel: fileLabel,
             onProgress: onProgress,
@@ -337,9 +609,12 @@ final class ComponentStore {
           lastError = HttpException(
             'download incomplete: $fileLabel got $received < $minBytes',
           );
+        } on _DownloadIntegrityException {
+          await _discardDownload(dest);
+          rethrow;
         } on Object catch (e) {
           lastError = e;
-          // Keep the partial bytes; the next candidate resumes from them.
+          received = dest.existsSync() ? dest.lengthSync() : 0;
         }
       }
       throw lastError ??
@@ -433,8 +708,34 @@ final class ComponentStore {
     return host.endsWith('.modelscope.cn') || host.endsWith('.hf-mirror.com');
   }
 
+  static void _prepareRequest(HttpClientRequest request, String url) {
+    request.headers.set(HttpHeaders.acceptHeader, '*/*');
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    final host = Uri.parse(url).host.toLowerCase();
+    if (host == 'modelscope.cn' || host.endsWith('.modelscope.cn')) {
+      request.headers.set(HttpHeaders.refererHeader, 'https://modelscope.cn/');
+    }
+  }
+
+  static int? _rangeTotal(HttpClientResponse response, int start) {
+    final range = response.headers.value(HttpHeaders.contentRangeHeader);
+    final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(range ?? '');
+    if (match == null || int.parse(match.group(1)!) != start) {
+      throw HttpException('Invalid Content-Range: $range');
+    }
+    final end = int.parse(match.group(2)!);
+    final total = int.parse(match.group(3)!);
+    if (end < start ||
+        end >= total ||
+        (response.contentLength >= 0 &&
+            response.contentLength != end - start + 1)) {
+      throw HttpException('Invalid Content-Range length: $range');
+    }
+    return total;
+  }
+
   HttpClient _newClient(String url) {
-    final client = HttpClient();
+    final client = HttpClient()..autoUncompress = false;
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     if (!_isDirectHost(host)) {
       // Read-only: must never spawn a process here (see warmUpSystemProxy).
@@ -514,6 +815,7 @@ final class ComponentStore {
     String url,
     File dest,
     int minBytes, {
+    int? expectedBytes,
     required int resumeFrom,
     required String fileLabel,
     required void Function(ComponentProgress) onProgress,
@@ -528,6 +830,7 @@ final class ComponentStore {
       final probe = await client
           .getUrl(Uri.parse(url))
           .timeout(const Duration(seconds: 15));
+      _prepareRequest(probe, url);
       probe.headers.set(
         HttpHeaders.rangeHeader,
         'bytes=$resumeFrom-${resumeFrom + (1 << 20)}',
@@ -538,7 +841,14 @@ final class ComponentStore {
       );
       final status = probeResponse.statusCode;
       if (status == 416) {
-        if (resumeFrom >= minBytes ~/ 2) return resumeFrom;
+        final range = probeResponse.headers.value(
+          HttpHeaders.contentRangeHeader,
+        );
+        final total = int.tryParse((range ?? '').split('/').last);
+        if (expectedBytes != null && total != expectedBytes) {
+          throw const _DownloadIntegrityException('Remote size mismatch');
+        }
+        if (total == resumeFrom && resumeFrom >= minBytes) return resumeFrom;
         throw HttpException('range not satisfiable: $url');
       }
       if (status != 200 && status != 206) {
@@ -553,15 +863,13 @@ final class ComponentStore {
       }
 
       // "Content-Range: bytes <start>-<end>/<total>"
-      var total = 0;
-      if (status == 206) {
-        final contentRange = probeResponse.headers.value(
-          HttpHeaders.contentRangeHeader,
+      final total = status == 206
+          ? _rangeTotal(probeResponse, resumeFrom)!
+          : probeResponse.contentLength;
+      if (expectedBytes != null && total >= 0 && total != expectedBytes) {
+        throw _DownloadIntegrityException(
+          'Remote size mismatch: $total != $expectedBytes',
         );
-        final match = RegExp(r'/(\d+)\s*$').firstMatch(contentRange ?? '');
-        if (match != null) total = int.tryParse(match.group(1)!) ?? 0;
-      } else {
-        total = probeResponse.contentLength;
       }
       final remaining = total - resumeFrom;
       if (status == 206 && total > 0 && remaining >= _kParallelMinBytes) {
@@ -579,6 +887,7 @@ final class ComponentStore {
         url,
         dest,
         minBytes,
+        expectedBytes: expectedBytes,
         resumeFrom: resumeFrom,
         fileLabel: fileLabel,
         onProgress: onProgress,
@@ -648,12 +957,17 @@ final class ComponentStore {
         }
         var offset = 0;
         if (target.existsSync()) offset = target.lengthSync();
-        if (offset >= end - start) return;
+        if (offset > end - start) {
+          await target.delete();
+          offset = 0;
+        }
+        if (offset == end - start) return;
         final client = _newClient(url);
         try {
           final request = await client
               .getUrl(Uri.parse(url))
               .timeout(const Duration(seconds: 15));
+          _prepareRequest(request, url);
           request.headers.set(
             HttpHeaders.rangeHeader,
             'bytes=${start + offset}-${end - 1}',
@@ -664,6 +978,10 @@ final class ComponentStore {
           );
           if (response.statusCode != 206) {
             throw HttpException('HTTP ${response.statusCode} chunk $index');
+          }
+          if (_rangeTotal(response, start + offset) != total ||
+              response.contentLength != end - start - offset) {
+            throw HttpException('Invalid chunk range $index');
           }
           final sink = target.openWrite(mode: FileMode.append);
           try {
@@ -676,12 +994,12 @@ final class ComponentStore {
             )) {
               sink.add(chunk);
             }
-            if (target.lengthSync() >= end - start) return;
-            throw HttpException('chunk $index incomplete');
           } finally {
             await sink.flush();
             await sink.close();
           }
+          if (target.lengthSync() == end - start) return;
+          throw HttpException('chunk $index incomplete');
         } on Object {
           if (attempt == 4) rethrow;
           await Future<void>.delayed(Duration(seconds: 2 * attempt));
@@ -743,24 +1061,29 @@ final class ComponentStore {
       reporter.cancel();
     }
 
-    // Assemble part files into dest at their absolute offsets. FileMode.write
-    // does NOT truncate; the resume prefix [0, base) is preserved.
-    final raf = dest.openSync(mode: FileMode.write);
+    final assembled = File(
+      _safeChild(dest.parent.path, '${p.basename(dest.path)}.assembling'),
+    );
+    final sink = assembled.openWrite();
     try {
+      if (base > 0) await sink.addStream(dest.openRead(0, base));
       for (var i = 0; i < _kParallelChunks; i++) {
         final part = File('${dest.path}.part$i');
-        if (!part.existsSync()) {
-          throw HttpException('missing chunk file $i');
-        }
-        await raf.setPosition(base + i * chunkLen);
-        await for (final bytes in part.openRead()) {
-          await raf.writeFrom(bytes);
-        }
-        await part.delete();
+        if (!part.existsSync()) throw HttpException('missing chunk file $i');
+        await sink.addStream(part.openRead());
       }
-      await raf.truncate(total);
+      await sink.flush();
     } finally {
-      await raf.close();
+      await sink.close();
+    }
+    if (await assembled.length() != total) {
+      throw const _DownloadIntegrityException(
+        'assembled download size mismatch',
+      );
+    }
+    await assembled.rename(dest.path);
+    for (var i = 0; i < _kParallelChunks; i++) {
+      await File('${dest.path}.part$i').delete();
     }
     if (metaFile.existsSync()) metaFile.deleteSync();
     return total;
@@ -771,6 +1094,7 @@ final class ComponentStore {
     String url,
     File dest,
     int minBytes, {
+    int? expectedBytes,
     required int resumeFrom,
     required String fileLabel,
     required void Function(ComponentProgress) onProgress,
@@ -782,6 +1106,7 @@ final class ComponentStore {
         final request = await client
             .getUrl(Uri.parse(url))
             .timeout(const Duration(seconds: 15));
+        _prepareRequest(request, url);
         if (received > 0) {
           request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
         }
@@ -790,8 +1115,12 @@ final class ComponentStore {
           onTimeout: () => throw TimeoutException('no response: $url'),
         );
         if (response.statusCode == 416) {
-          // Range beyond EOF with a complete-enough file — accept.
-          if (received >= minBytes ~/ 2) return received;
+          final range = response.headers.value(HttpHeaders.contentRangeHeader);
+          final total = int.tryParse((range ?? '').split('/').last);
+          if (expectedBytes != null && total != expectedBytes) {
+            throw const _DownloadIntegrityException('Remote size mismatch');
+          }
+          if (total == received && received >= minBytes) return received;
           throw HttpException('range not satisfiable: $url');
         }
         if (response.statusCode != 200 && response.statusCode != 206) {
@@ -804,9 +1133,14 @@ final class ComponentStore {
           await dest.writeAsBytes([], mode: FileMode.write);
         }
 
-        final total =
-            received +
-            (response.contentLength > 0 ? response.contentLength : 0);
+        final total = response.statusCode == 206
+            ? _rangeTotal(response, received)!
+            : response.contentLength;
+        if (expectedBytes != null && total >= 0 && total != expectedBytes) {
+          throw _DownloadIntegrityException(
+            'Remote size mismatch: $total != $expectedBytes',
+          );
+        }
         final sink = dest.openWrite(mode: FileMode.append);
         try {
           // Stall guard: any 45s gap between chunks aborts this candidate
@@ -857,6 +1191,11 @@ final class ComponentStore {
         if (total > 0 && received < total) {
           continue; // connection dropped mid-body — resume loop
         }
+        if (expectedBytes != null && received != expectedBytes) {
+          throw _DownloadIntegrityException(
+            'Downloaded size mismatch: $received != $expectedBytes',
+          );
+        }
         if (received >= minBytes) {
           return received;
         }
@@ -879,6 +1218,12 @@ final class ComponentStore {
     void Function(ComponentProgress) onProgress,
   ) async {
     try {
+      if (spec.isBundled ||
+          (!spec.extract && spec.files.any((file) => file.sha256 != null))) {
+        throw UnsupportedError(
+          'Component does not accept archive installation',
+        );
+      }
       final file = File(zipPath);
       if (!file.existsSync()) {
         throw Exception('找不到文件：$zipPath');
@@ -938,6 +1283,14 @@ final class ComponentStore {
   }
 }
 
+final class _DownloadIntegrityException implements Exception {
+  const _DownloadIntegrityException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Last progress event per component for UI (stream-based widgets).
 final class ComponentProgressNotifier
     extends Notifier<Map<ComponentKind, ComponentProgress>> {
@@ -956,7 +1309,7 @@ final componentProgressProvider =
     >(ComponentProgressNotifier.new);
 
 final componentRootSettingProvider = FutureProvider<String?>((ref) async {
-  final db = ref.watch(appDatabaseProvider);
+  final db = settingsDatabaseFor(ref, SettingsKeys.localComponentsRoot);
   return db.settingsDao.readSetting(SettingsKeys.localComponentsRoot);
 });
 

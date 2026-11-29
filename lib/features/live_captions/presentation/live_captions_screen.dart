@@ -20,7 +20,9 @@ import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
-import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
+import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
+import 'package:enjoy_player/features/live_captions/presentation/live_engine_selector.dart';
+import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_caption_models.dart';
 
 class LiveCaptionsScreen extends ConsumerStatefulWidget {
@@ -182,6 +184,7 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
             await historyNotifier.reload();
           },
           onNew: () {
+            if (!ref.read(liveEngineCanStartProvider)) return;
             ref.read(liveCaptionsViewingIdProvider.notifier).state = null;
             unawaited(() async {
               final notifier = ref.read(
@@ -189,6 +192,9 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
               );
               await notifier.beginNewSession();
               await notifier.start();
+              if (ref.read(liveCaptionsControllerProvider).phase !=
+                  LiveCaptionsPhase.listening)
+                return;
               // 直接跳进会话视图（用户点新会话就该立刻进入）。
               ref.read(liveCaptionsViewingIdProvider.notifier).state = ref
                   .read(liveCaptionsControllerProvider)
@@ -241,6 +247,11 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
               onBack: () =>
                   ref.read(liveCaptionsViewingIdProvider.notifier).state = null,
             ),
+            if (identical(shown, state.session))
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: LiveEngineSelector(),
+              ),
             if (identical(shown, state.session)) _ControlsRow(),
             Expanded(
               child: _CaptionStream(
@@ -297,6 +308,7 @@ final class _ControlsRow extends ConsumerWidget {
     final t = EnjoyThemeTokens.of(context);
     final state = ref.watch(liveCaptionsControllerProvider);
     final controller = ref.read(liveCaptionsControllerProvider.notifier);
+    final ready = ref.watch(liveEngineCanStartProvider);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -305,13 +317,17 @@ final class _ControlsRow extends ConsumerWidget {
           _SourceChip(
             label: '🔊 监听扬声器',
             checked: state.systemEnabled,
-            onTap: () => controller.setSystemEnabled(!state.systemEnabled),
+            onTap: !state.systemEnabled && !ready
+                ? null
+                : () => controller.setSystemEnabled(!state.systemEnabled),
           ),
           const SizedBox(width: 8),
           _SourceChip(
             label: '🎤 监听麦克风',
             checked: state.micEnabled,
-            onTap: () => controller.setMicEnabled(!state.micEnabled),
+            onTap: !state.micEnabled && !ready
+                ? null
+                : () => controller.setMicEnabled(!state.micEnabled),
           ),
           const SizedBox(width: 12),
           Row(
@@ -347,7 +363,7 @@ final class _SourceChip extends StatelessWidget {
 
   final String label;
   final bool checked;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -483,9 +499,12 @@ class _CaptionStreamState extends ConsumerState<_CaptionStream> {
                   ? _EmptyState(
                       listening: listening,
                       idle: controllerState.phase == LiveCaptionsPhase.idle,
-                      onStart: () => ref
-                          .read(liveCaptionsControllerProvider.notifier)
-                          .start(),
+                      onStart:
+                          widget.live && ref.watch(liveEngineCanStartProvider)
+                          ? () => ref
+                                .read(liveCaptionsControllerProvider.notifier)
+                                .start()
+                          : null,
                     )
                   : ListView.builder(
                       controller: _scroll,
@@ -625,7 +644,7 @@ final class _EmptyState extends StatelessWidget {
 
   final bool listening;
   final bool idle;
-  final VoidCallback onStart;
+  final VoidCallback? onStart;
 
   @override
   Widget build(BuildContext context) {
@@ -959,6 +978,9 @@ final class _StatusBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final engine =
+        state.engine ?? ref.watch(liveCaptionEngineProvider).asData?.value;
     final listening = state.phase == LiveCaptionsPhase.listening;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -972,7 +994,9 @@ final class _StatusBar extends ConsumerWidget {
         child: Row(
           children: [
             Text(
-              '识别：${state.usingStreamingEngine ? '流式引擎（sherpa）' : '本地 Whisper'}',
+              engine == null
+                  ? l10n.liveEngineChecking
+                  : liveEngineLabel(l10n, engine),
             ),
             const SizedBox(width: 14),
             Text('翻译：${state.translate ? '已配置 LLM' : '已关闭'}'),
@@ -1448,6 +1472,7 @@ final class _HomeView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final current = currentSession;
+    final ready = ref.watch(liveEngineCanStartProvider);
     // History rows exclude the live session (pinned separately).
     final rows =
         history.where((s) => current == null || s.id != current.id).toList()
@@ -1481,23 +1506,17 @@ final class _HomeView extends ConsumerWidget {
                         height: 1.6,
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: const LiveEngineSelector(),
+                    ),
                     const SizedBox(height: 18),
                     FilledButton.icon(
-                      onPressed: onNew,
+                      onPressed: ready ? onNew : null,
                       icon: const Icon(EnjoyIcons.add, size: 18),
                       label: const Text('新会话'),
                     ),
-                    if (!streamingAsrInstalled) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        '提示：设置 → 本地组件 可安装流式识别引擎（约 200 MB），\n实时字幕更快更准。',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: t.ink3,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),

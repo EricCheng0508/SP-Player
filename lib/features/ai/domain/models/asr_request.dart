@@ -21,6 +21,7 @@ final class AsrRequest {
     this.onLongFormUploaded,
     this.onLongFormJobAccepted,
     this.shouldCancel,
+    this.onLocalProgress,
   });
 
   final Uint8List? audioBytes;
@@ -56,4 +57,5 @@ final class AsrRequest {
 
   /// When true, long-form polling/upload should abort.
   final bool Function()? shouldCancel;
+  final void Function(String stage, int percent)? onLocalProgress;
 }

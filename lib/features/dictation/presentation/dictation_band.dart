@@ -5,6 +5,7 @@ import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/dictation/domain/dictation_band_words.dart';
 import 'package:enjoy_player/features/dictation/domain/dictation_models.dart';
+import 'package:enjoy_player/core/theme/dictation_diff_colors.dart';
 import 'package:enjoy_player/features/transcript/domain/transcript_blur.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -235,21 +236,57 @@ class _DictationBandState extends State<DictationBand> {
           ),
         );
       case DictationWordDiffOp.missed:
+        final color = dictationMissedColor(context);
         return WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 2),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
-              color: t.danger.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(4),
+              color: color.withValues(alpha: 0.1),
+              border: Border.all(color: color.withValues(alpha: 0.5)),
+              borderRadius: BorderRadius.circular(5),
             ),
             child: Text(
-              '[${token.word}]',
+              token.word,
               style: baseStyle.copyWith(
-                color: t.danger,
+                color: color,
                 fontWeight: FontWeight.w600,
               ),
+            ),
+          ),
+        );
+      case DictationWordDiffOp.wrong:
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.top,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: t.danger.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  token.word,
+                  style: baseStyle.copyWith(
+                    color: t.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  token.userWord ?? '',
+                  style: baseStyle.copyWith(
+                    color: t.danger,
+                    fontSize: (baseStyle.fontSize ?? 18) * 0.75,
+                    decoration: TextDecoration.lineThrough,
+                    decorationColor: t.danger,
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -261,7 +298,7 @@ class _DictationBandState extends State<DictationBand> {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
               color: t.youSoft,
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(5),
             ),
             child: Text(
               token.word,
@@ -277,23 +314,25 @@ class _DictationBandState extends State<DictationBand> {
   }
 
   Widget _buildLegend(EnjoyThemeTokens t, AppLocalizations? l10n) {
-    return Row(
+    return Wrap(
+      spacing: 14,
+      runSpacing: 6,
       children: [
         _legendItem(
           color: t.originalInk,
           label: l10n?.playerDictationLegendCorrect ?? 'Correct',
         ),
-        const SizedBox(width: 16),
+        _legendItem(
+          color: dictationMissedColor(context),
+          label: l10n?.playerDictationLegendMissed ?? 'Missed',
+        ),
         _legendItem(
           color: t.danger,
-          label: l10n?.playerDictationLegendMissed ?? 'Missed',
-          bracket: true,
+          label: l10n?.playerDictationLegendWrong ?? 'Wrong',
         ),
-        const SizedBox(width: 16),
         _legendItem(
           color: t.youInk,
           label: l10n?.playerDictationLegendExtra ?? 'Extra',
-          lineThrough: true,
         ),
       ],
     );

@@ -1,0 +1,126 @@
+SP Player native Qwen ASR runtime — third-party notices
+
+This inventory records the licenses found in the pinned local sources, not
+licenses assumed from another repository or an earlier architecture proposal.
+SP Player's own code remains under its repository AGPL-3.0 license. Qwen model
+weights are installed separately and retain their own model-card terms; this
+file does not relicense those weights or declare every Cargo dependency cleared.
+
+1. OneAsr (pipeline reference / adapted orchestration)
+   https://github.com/eclipse005/OneAsr
+   Revision: ff1248be78accb60ecdcccaf0b8cb887069a799c
+   Reviewed upstream LICENSE: MIT, Copyright (c) 2026 eclipse005.
+
+MIT License
+
+Copyright (c) 2026 eclipse005
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2. qwen3-asr-wgpu
+   https://github.com/eclipse005/qwen3-asr-wgpu
+   Revision: db80d2cd2d0c960fb4978ae04e8bab19b2754fe2
+   Local source: vendor/qwen3-asr-wgpu
+   LICENSE and Cargo.toml both identify Apache-2.0 (NOT MIT).
+   Preserve vendor/qwen3-asr-wgpu/LICENSE verbatim; the Windows bundle includes
+   it under licenses/qwen_asr_runtime/qwen3-asr-wgpu/LICENSE.
+
+3. qwen3-aligner-wgpu
+   https://github.com/eclipse005/qwen3-aligner-wgpu
+   Revision: b83033832767ec0bd7e6d84ad44948fb531fb47a
+   Local source: vendor/qwen3-aligner-wgpu
+   LICENSE and Cargo.toml both identify Apache-2.0 (NOT MIT).
+   Preserve vendor/qwen3-aligner-wgpu/LICENSE verbatim; the Windows bundle
+   includes it under licenses/qwen_asr_runtime/qwen3-aligner-wgpu/LICENSE.
+   SP Player's vendored manifest changes nagisa_rs to the pinned local path;
+   preserve this change's provenance alongside the corresponding source.
+
+4. nagisa-rs (aligner's default ja feature, includes embedded model/dictionaries)
+   https://github.com/eclipse005/nagisa-rs
+   Revision: cd7726e78ede8451c72cc0fabfd55d2c4ed62442
+   Local source: vendor/nagisa-rs
+   Original model: https://github.com/taishi-i/nagisa (nagisa_v001)
+   README.md, lines 137-139, explicitly says the Rust port follows the original
+   nagisa project's license; the embedded nagisa_v001 weights are credited to
+   that project. The referenced original LICENSE.txt was retrieved verbatim:
+   https://raw.githubusercontent.com/taishi-i/nagisa/master/LICENSE.txt
+   MIT License, Copyright (c) 2018 taishi-i.
+   sha256: fa2fb3121bd2250c66169e769cdf32836394c5f60306b814462c06881a06f0cd
+   It is retained as vendor/nagisa-rs/UPSTREAM_LICENSE.txt, alongside the port's
+   existing README. Both are included in the Windows license directory. This
+   preserves the explicitly referenced terms without relabeling the ASR/Ultra
+   engines or replacing any dependency or model assets.
+
+5. SoX Resampler (libsoxr), embedded in BOTH engine source trees
+   vendor/qwen3-asr-wgpu/third_party/soxr
+   vendor/qwen3-aligner-wgpu/third_party/soxr
+   LICENCE: Copyright (c) 2007-18 robs@users.sourceforge.net;
+   LGPL-2.1-or-later. Both copies' LICENCE and COPYING.LGPL were checked and
+   retained. Windows installs both license sets beside the engine notices.
+   Both build.rs files set BUILD_SHARED_LIBS=OFF and link static=soxr. A public
+   binary release must satisfy the applicable LGPL corresponding-source and
+   relinking obligations; merely bundling the license is not a compliance
+   substitute. Preserve complete vendored source and build/relink materials.
+   LICENCE additionally identifies the license embedded in src/pffft.c:
+
+Copyright (c) 2013 Julien Pommier (pommier@modartt.com)
+Based on original fortran 77 code from FFTPACKv4 from NETLIB,
+authored by Dr Paul Swarztrauber of NCAR, in 1985.
+As confirmed by the NCAR fftpack software curators, the following
+FFTPACKv5 license applies to FFTPACKv4 sources. My changes are
+released under the same terms.
+
+Copyright (c) 2004 the University Corporation for Atmospheric
+Research ("UCAR"). All rights reserved. Developed by NCAR's
+Computational and Information Systems Laboratory, UCAR,
+www.cisl.ucar.edu.
+
+Redistribution and use of the Software in source and binary forms,
+with or without modification, is permitted provided that the
+following conditions are met:
+
+- Neither the names of NCAR's Computational and Information Systems
+  Laboratory, the University Corporation for Atmospheric Research,
+  nor the names of its sponsors or contributors may be used to
+  endorse or promote products derived from this Software without
+  specific prior written permission.
+- Redistributions of source code must retain the above copyright
+  notices, this list of conditions, and the disclaimer below.
+- Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions, and the disclaimer below in the
+  documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING, BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE CONTRIBUTORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
+SOFTWARE.
+
+6. Other dependencies / separately distributed files
+   Cargo.lock pins registry crates and checksums. Their individual licenses
+   and any required notices must be retained/audited for the actual release.
+   No registry license override, dependency update or Cargo.lock change is
+   performed by packaging. The existing bundled ffmpeg.exe remains governed
+   by windows/ffmpeg/README.md and its own distribution/source obligations.
+   Qwen3-ASR-0.6B and Qwen3-ForcedAligner-Ultra files are separately downloaded;
+   retain model-card/license attribution when mirroring or redistributing them.

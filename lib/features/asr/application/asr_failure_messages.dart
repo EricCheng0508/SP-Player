@@ -112,6 +112,24 @@ String asrMessageForKey(AppLocalizations l10n, String? key) {
       return l10n.asrErrorNetwork;
     case 'asrErrorNoSpeech':
       return l10n.asrErrorNoSpeech;
+    case 'asrErrorQwenRuntimeMissing':
+      return l10n.asrErrorQwenRuntimeMissing;
+    case 'asrErrorQwenModelMissing':
+      return l10n.asrErrorQwenModelMissing;
+    case 'asrErrorQwenAlignerMissing':
+      return l10n.asrErrorQwenAlignerMissing;
+    case 'asrErrorQwenLoadFailed':
+      return l10n.asrErrorQwenLoadFailed;
+    case 'asrErrorQwenPortBusy':
+      return l10n.asrErrorQwenPortBusy;
+    case 'asrErrorQwenConnection':
+      return l10n.asrErrorQwenConnection;
+    case 'asrErrorQwenAlignment':
+      return l10n.asrErrorQwenAlignment;
+    case 'asrErrorQwenChanged':
+      return l10n.asrErrorQwenChanged;
+    case 'asrErrorQwenBusy':
+      return l10n.asrErrorQwenBusy;
     case 'asrErrorGeneric':
     case null:
       return l10n.asrErrorGeneric;

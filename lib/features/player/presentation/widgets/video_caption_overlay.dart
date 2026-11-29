@@ -12,6 +12,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
+import 'package:enjoy_player/core/theme/typography.dart';
+import 'package:enjoy_player/data/subtitle/subtitle_text_content.dart';
+import 'package:enjoy_player/features/settings/application/transcript_typeface_settings.dart';
+import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
+import 'package:enjoy_player/features/transcript/application/transcript_line_alignment.dart';
 import 'package:enjoy_player/features/player/application/caption_overlay_settings.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
@@ -24,9 +29,11 @@ class VideoCaptionOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode =
+    final storedMode =
         ref.watch(captionOverlaySettingsProvider).valueOrNull ??
         CaptionOverlayMode.off;
+    final translationOverride = ref.watch(subtitleTranslationOverrideProvider);
+    final mode = resolvedSubtitleOverlayMode(storedMode, translationOverride);
     if (mode == CaptionOverlayMode.off) return const SizedBox.shrink();
 
     // 盲听模式（transcript 模糊）联动：覆盖字幕一并隐藏，避免漏答案。
@@ -47,12 +54,23 @@ class VideoCaptionOverlay extends ConsumerWidget {
     final secondary =
         ref.watch(secondaryTranscriptLinesForMediaProvider(mediaId)).value ??
         const [];
-    final translationText = cue >= 0 && cue < secondary.length
-        ? secondary[cue].text.trim()
-        : '';
-    final originalText = cue >= 0 && cue < lines.length
-        ? lines[cue].text.trim()
-        : '';
+    final primaryLine = cue >= 0 && cue < lines.length ? lines[cue] : null;
+    final contentParts = SubtitleTextContent.parse(primaryLine?.text ?? '');
+    final secondaryLine = primaryLine == null
+        ? null
+        : transcriptMatchSecondary(primaryLine, secondary);
+    final translationText = SubtitleTextContent.parse(
+      secondaryLine?.text ?? contentParts.translation ?? '',
+    ).plainOriginal;
+    final originalText = contentParts.plainOriginal;
+    final typeface =
+        ref.watch(transcriptTypefaceSettingsProvider).valueOrNull ??
+        TranscriptTypeface.clean;
+    final captionTypography = TranscriptTypographyTokens.build(
+      useSerif: typeface == TranscriptTypeface.book,
+      base: Theme.of(context).textTheme,
+      scheme: Theme.of(context).colorScheme,
+    );
     final hasTranslation = translationText.isNotEmpty;
 
     final showOriginal =
@@ -67,51 +85,36 @@ class VideoCaptionOverlay extends ConsumerWidget {
     // text offset around the white original — crisper than soft Shadows,
     // matching the look of burned-in player subs.
     Widget captionText(String text, double size, Color color) {
-      const stroke = 2.2;
-      const offsets = [
-        Offset(-stroke, -stroke),
-        Offset(stroke, -stroke),
-        Offset(-stroke, stroke),
-        Offset(stroke, stroke),
-        Offset(-stroke, 0),
-        Offset(stroke, 0),
-        Offset(0, -stroke),
-        Offset(0, stroke),
-      ];
-      final base = TextStyle(
+      final stroke = (size * 0.23).clamp(6.5, 9.0).toDouble();
+      final base = captionTypography.bodyStyle.copyWith(
         inherit: false,
-        fontFamily: 'Microsoft YaHei UI',
         fontSize: size,
         height: 1.3,
         fontWeight: FontWeight.w700,
-        letterSpacing: 0.5,
+        letterSpacing: 0.2,
         color: color,
         decoration: TextDecoration.none,
       );
       return Stack(
         alignment: Alignment.center,
         children: [
-          for (final _ in offsets)
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: base.copyWith(
-                color: Colors.black,
-                shadows: [
-                  Shadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    offset: const Offset(0, 1.5),
-                    blurRadius: 3,
-                  ),
-                ],
-              ),
-            ),
           Text(
             text,
             textAlign: TextAlign.center,
-            maxLines: 2,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: base.copyWith(
+              foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = stroke
+                ..strokeJoin = StrokeJoin.round
+                ..color = Colors.black,
+            ),
+          ),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: base,
           ),
@@ -131,13 +134,13 @@ class VideoCaptionOverlay extends ConsumerWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (showOriginal && originalText.isNotEmpty)
-                        captionText(originalText, 30, Colors.white),
+                        captionText(originalText, 36, Colors.white),
                       if (showTranslation && hasTranslation) ...[
                         if (showOriginal && originalText.isNotEmpty)
                           const SizedBox(height: 6),
                         captionText(
                           translationText,
-                          23,
+                          28,
                           Colors.white.withValues(alpha: 0.94),
                         ),
                       ],

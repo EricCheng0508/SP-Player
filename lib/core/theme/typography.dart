@@ -274,11 +274,8 @@ TextTheme buildBaseTextTheme(TextTheme base, ColorScheme scheme) {
   );
 }
 
-/// Theme extension carrying Source Serif 4 styles for transcript reading.
-///
-/// Widgets that render transcript lines read [TranscriptTypographyTokens.of]
-/// and use [bodyStyle] / [secondaryStyle] when the user has enabled
-/// serif reading mode.
+const kSubtitleSansFamily = 'Microsoft YaHei UI';
+
 @immutable
 class TranscriptTypographyTokens
     extends ThemeExtension<TranscriptTypographyTokens> {
@@ -339,14 +336,14 @@ class TranscriptTypographyTokens
         ),
         secondaryStyle: _withCjkFallbacks(
           TextStyle(
-            fontFamily: kNotoSansFamily,
+            fontFamily: kLiterataFamily,
             fontSize: 14,
             fontWeight: FontWeight.w400,
             height: 1.55,
             letterSpacing: 0.02,
             color: scheme.onSurfaceVariant.withValues(alpha: 0.88),
           ),
-          serif: false,
+          serif: true,
         ),
         timestampStyle: TextStyle(
           fontFamily: kGeistMonoFamily,
@@ -385,6 +382,7 @@ class TranscriptTypographyTokens
       useSerif: false,
       bodyStyle: _withCjkFallbacks(
         (base.bodyLarge ?? const TextStyle()).copyWith(
+          fontFamily: kSubtitleSansFamily,
           fontSize: 16,
           height: 1.6,
           color: scheme.onSurface,
@@ -393,7 +391,7 @@ class TranscriptTypographyTokens
       ),
       secondaryStyle: _withCjkFallbacks(
         TextStyle(
-          fontFamily: kNotoSansFamily,
+          fontFamily: kSubtitleSansFamily,
           fontSize: 13.5,
           fontWeight: FontWeight.w400,
           height: 1.55,

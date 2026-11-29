@@ -54,6 +54,16 @@ Each modality is rendered through the shared [`ModalityProviderCard`](../../lib/
 
 Keys are **masked** in storage and the field shows a saved-key preview chip (e.g. `sk-…1234`) so users can confirm the secret is persisted without revealing it.
 
+### Cloud LLM profile status
+
+The cloud LLM box and picker share `cloudLlmConfigStateProvider`. It waits for config hydration and observes the actual LLM config, saved profiles, and the current readable modality secret. “Configured” means complete, locally valid configuration plus a readable non-empty secret, not a successful connection test. Status rendering does not contact the endpoint. Loading is not reported as a final unconfigured state.
+
+Saved profiles are bookmarks, not independent credential slots or the source of active state. Matching uses normalized endpoint plus model (including Azure's derived endpoint). A valid active config remains configured without a matching bookmark, displayed as “Current configuration” in the picker. Only the managed `127.0.0.1:8760/v1` endpoint is local translation; a proxy such as `127.0.0.1:3425/v1` is BYOK/cloud.
+
+Selecting another endpoint requires re-entering its key; the shared LLM secret is never silently sent to an unknown endpoint, including model-list fetching. Same-endpoint edits may retain the readable key and preserve the actual API specification. Validation precedes key/config writes and bookmark updates, and failures do not show a success notice. Config saves and profile-list invalidation refresh both surfaces immediately.
+
+Deleting a profile removes only the bookmark. The active LLM, translation, dictionary config and shared secret remain unchanged; deleting an inactive bookmark also leaves the active configuration untouched. Switching to managed local translation does not overwrite the stored cloud key. The existing repository still requires a modality key when saving local config; if no key exists, the switch reports validation failure instead of writing a synthetic `local` secret.
+
 ### Persistence and security
 
 - Non-secret config: Drift settings key `ai.modality_configs_v1` (`AiModalityConfigRepository`).

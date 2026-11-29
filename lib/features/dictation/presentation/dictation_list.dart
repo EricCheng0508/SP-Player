@@ -3,6 +3,9 @@ import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
+import 'package:enjoy_player/features/dictation/domain/dictation_diff.dart';
+import 'package:enjoy_player/features/dictation/domain/dictation_models.dart';
+import 'package:enjoy_player/core/theme/dictation_diff_colors.dart';
 import 'package:flutter/material.dart';
 
 class DictationList extends StatefulWidget {
@@ -23,6 +26,7 @@ class DictationList extends StatefulWidget {
 
 class _DictationListState extends State<DictationList> {
   bool _expanded = false;
+  final _diffs = Expando<DictationDiffResult>('dictation.history.diff');
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +92,11 @@ class _DictationListState extends State<DictationList> {
     AppLocalizations? l10n,
   ) {
     final isSelected = widget.selectedAttempt?.id == attempt.id;
-    final accuracy = attempt.accuracy;
+    final diff = _diffs[attempt] ??= computeDictationDiff(
+      attempt.referenceText,
+      attempt.userInput,
+    );
+    final accuracy = diff.accuracy;
 
     return EnjoyPressable(
       onTap: () => widget.onSelectAttempt(isSelected ? null : attempt),
@@ -140,23 +148,34 @@ class _DictationListState extends State<DictationList> {
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 4),
-            Row(
+            Wrap(
+              spacing: 0,
+              runSpacing: 4,
               children: [
                 Text(
-                  l10n?.playerDictationStatsCorrect(attempt.correctWords) ??
-                      '${attempt.correctWords} correct',
+                  l10n?.playerDictationStatsCorrect(diff.correctWords) ??
+                      '${diff.correctWords} correct',
                   style: TextStyle(fontSize: 11, color: t.originalInk),
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  l10n?.playerDictationStatsMissed(attempt.missedWords) ??
-                      '${attempt.missedWords} missed',
+                  l10n?.playerDictationStatsMissed(diff.missedWords) ??
+                      '${diff.missedWords} missed',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: dictationMissedColor(context),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  l10n?.playerDictationStatsWrong(diff.wrongWords) ??
+                      '${diff.wrongWords} wrong',
                   style: TextStyle(fontSize: 11, color: t.danger),
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  l10n?.playerDictationStatsExtra(attempt.extraWords) ??
-                      '${attempt.extraWords} extra',
+                  l10n?.playerDictationStatsExtra(diff.extraWords) ??
+                      '${diff.extraWords} extra',
                   style: TextStyle(fontSize: 11, color: t.youInk),
                 ),
               ],

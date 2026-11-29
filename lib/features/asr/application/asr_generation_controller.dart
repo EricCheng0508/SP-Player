@@ -25,7 +25,12 @@ import 'package:enjoy_player/core/errors/app_failure.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/data/db/media_registry_provider.dart';
+import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/ai/application/ai_services.dart';
+import 'package:enjoy_player/features/ai/application/ai_capability_providers.dart';
+import 'package:enjoy_player/features/ai/data/local_qwen_asr_capability.dart';
+import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
+import 'package:enjoy_player/features/ai/data/local_subgen_asr_capability.dart';
 import 'package:enjoy_player/features/ai/domain/byok_not_configured_failure.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_long_form_phase.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_request.dart';
@@ -174,6 +179,7 @@ class AsrGenerationController extends _$AsrGenerationController {
           ? mediaDurationMs / 1000
           : null;
       final isLongForm =
+          ref.read(asrCapabilityProvider) is! LocalQwenAsrCapability &&
           durationSeconds != null &&
           durationSeconds >= kLongFormMinDurationSeconds;
 
@@ -248,6 +254,19 @@ class AsrGenerationController extends _$AsrGenerationController {
         existingJobId: resumeJobId,
         existingMediaReference: attempt?.mediaReference,
         shouldCancel: () => cancel.isCompleted,
+        onLocalProgress: (stage, percent) {
+          if (cancel.isCompleted) return;
+          final phase = switch (stage) {
+            'asr' => AsrGenerationPhase.recognizing,
+            'align' => AsrGenerationPhase.aligning,
+            'segment' => AsrGenerationPhase.persisting,
+            _ => null,
+          };
+          if (phase == null) return;
+          _stopRecognizingProgress(recordSample: false);
+          _setPhase(phase, clearProgress: true);
+          _updateJob((j) => j.copyWith(progress: percent / 100));
+        },
         onLongFormPhase: (phase) {
           if (cancel.isCompleted) return;
           switch (phase) {
@@ -315,10 +334,18 @@ class AsrGenerationController extends _$AsrGenerationController {
 
       _stopRecognizingProgress(recordSample: true);
 
-      final lines = buildAsrTranscriptLines(
-        result: result,
-        mediaDurationMs: mediaDurationMs,
-      );
+      final List<TranscriptLine> lines;
+      try {
+        lines = buildAsrTranscriptLines(
+          result: result,
+          mediaDurationMs: mediaDurationMs,
+        );
+      } on FormatException catch (error) {
+        _log.info('ASR alignment rejected: $error');
+        await attemptStore.clear(mediaId);
+        _setError('asrErrorQwenAlignment');
+        return;
+      }
       if (lines.isEmpty) {
         await attemptStore.clear(mediaId);
         _setError('asrErrorNoSpeech');
@@ -368,6 +395,7 @@ class AsrGenerationController extends _$AsrGenerationController {
           startedAt: startedAt,
           completedAt: DateTime.now(),
           trackId: trackId,
+          engineName: state.valueOrNull?.engineName,
         ),
       );
       ref
@@ -431,7 +459,16 @@ class AsrGenerationController extends _$AsrGenerationController {
   void _beginRecognizingProgress(double? durationSeconds) {
     _stopRecognizingProgress(recordSample: false);
     _setPhase(AsrGenerationPhase.recognizing, clearProgress: true);
-    unawaited(_armRecognitionEstimate(durationSeconds));
+    final capability = ref.read(asrCapabilityProvider);
+    final engineName = capability is LocalQwenAsrCapability
+        ? 'Qwen3-ASR'
+        : capability is LocalSubgenAsrCapability
+        ? 'Whisper large-v3-turbo'
+        : null;
+    _updateJob((j) => j.copyWith(engineName: engineName));
+    if (capability is! LocalQwenAsrCapability) {
+      unawaited(_armRecognitionEstimate(durationSeconds));
+    }
   }
 
   /// Seeds the estimate from the device the local service actually loaded on
@@ -518,6 +555,7 @@ class AsrGenerationController extends _$AsrGenerationController {
   }
 
   String _mapProviderError(Object e) {
+    if (e is QwenAsrFailure) return e.messageKey;
     if (e is NetworkFailure) return 'asrErrorNetwork';
     if (e is AsrLongFormJobException) {
       return asrLongFormFailureMessageKey(e);

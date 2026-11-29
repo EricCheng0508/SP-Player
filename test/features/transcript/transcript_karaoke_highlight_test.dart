@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
+import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_line_tile.dart';
@@ -99,6 +100,7 @@ Widget _harness({
 }) {
   return ProviderScope(
     overrides: [
+      subtitleTranslationVisibleProvider.overrideWithValue(true),
       transcriptBlurModeProvider.overrideWith(() => _BlurMode(false)),
       ...(ipaOverlayOn
           ? transcriptIpaOverlayOnOverrides()

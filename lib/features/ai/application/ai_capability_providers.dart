@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'package:enjoy_player/data/api/api_client_provider.dart';
@@ -39,12 +41,9 @@ AsrCapability resolveAsrCapability(Ref ref, AIServiceConfig config) {
     case AIProvider.byok:
       final speechByok = config.speechByok;
       if (speechByok == null) {
-        // 本地版:语音识别未配置时绑定本地识别服务。引擎选择遵循 ADR-0106:
-        // 千问 sidecar(wgpu 原生)已安装则优先后,否则回退 faster-whisper
-        // sidecar(过渡期保留,千问引擎稳定后移除)。无引擎选择 UI。
-        if (isQwenAsrComponentInstalled()) {
+        if (Platform.isWindows) {
           return LocalQwenAsrCapability(
-            httpClient: ref.read(httpClientProvider),
+            resolveService: () => ref.read(qwenAsrServiceProvider.future),
           );
         }
         return LocalSubgenAsrCapability(

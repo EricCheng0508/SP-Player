@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'package:enjoy_player/data/subtitle/current_transcript_word.dart';
 import 'package:enjoy_player/data/subtitle/subtitle_markup_parser.dart';
+import 'package:enjoy_player/data/subtitle/subtitle_text_content.dart';
 
 @visibleForTesting
 int transcriptPlainDerivationCount = 0;
@@ -12,6 +13,7 @@ int transcriptPlainDerivationCount = 0;
 /// Plain text as rendered by [transcriptMarkupToTextSpan] (for selection indices).
 String transcriptPlainForSelection(String raw) {
   transcriptPlainDerivationCount++;
+  raw = SubtitleTextContent.parse(raw).original;
   final segments = parseSubtitleMarkup(raw);
   if (segments.isEmpty) {
     final plain = raw.replaceAll(tagStripRegExp, '').trim();
@@ -46,6 +48,7 @@ TextSpan transcriptMarkupToTextSpan(
   Color? highlightFill,
   bool highlightUnderline = false,
 }) {
+  raw = SubtitleTextContent.parse(raw).original;
   final segments = parseSubtitleMarkup(raw);
   if (segments.isEmpty) {
     final plain = raw.replaceAll(tagStripRegExp, '').trim();

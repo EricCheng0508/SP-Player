@@ -19,6 +19,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
+import 'package:enjoy_player/core/notices/app_notice.dart';
+import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
+import 'package:enjoy_player/features/ai/presentation/settings/byok_validation_messages.dart';
+import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:enjoy_player/features/ai/data/cloud_profiles_repository.dart';
 import 'package:enjoy_player/features/ai/domain/cloud_profile.dart';
 
@@ -49,7 +53,7 @@ Future<CloudProfileSelection?> showCloudProfileDialog({
   );
 }
 
-class _CloudProfileDialog extends StatefulWidget {
+class _CloudProfileDialog extends ConsumerStatefulWidget {
   const _CloudProfileDialog({
     required this.speakerRef,
     required this.speech,
@@ -61,11 +65,14 @@ class _CloudProfileDialog extends StatefulWidget {
   final String? selectedId;
 
   @override
-  State<_CloudProfileDialog> createState() => _CloudProfileDialogState();
+  ConsumerState<_CloudProfileDialog> createState() =>
+      _CloudProfileDialogState();
 }
 
-class _CloudProfileDialogState extends State<_CloudProfileDialog> {
-  CloudProfiles _profiles = const CloudProfiles();
+class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
+  CloudProfiles get _profiles =>
+      ref.read(cloudProfilesProvider).value ?? const CloudProfiles();
+  bool _saving = false;
   CloudSpeechProfile? _editingSpeech;
   CloudLlmProfile? _editingLlm;
   bool _formOpen = false;
@@ -93,21 +100,6 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    final loaded = widget.speakerRef.read(cloudProfilesProvider).value;
-    if (loaded != null) {
-      _profiles = loaded;
-    } else {
-      unawaited(
-        widget.speakerRef.read(cloudProfilesProvider.future).then((p) {
-          if (mounted) setState(() => _profiles = p);
-        }),
-      );
-    }
-  }
-
-  @override
   void dispose() {
     _endpoint.dispose();
     _region.dispose();
@@ -121,7 +113,6 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
 
   Future<void> _persist(CloudProfiles next) async {
     await writeCloudProfiles(widget.speakerRef, next);
-    if (mounted) setState(() => _profiles = next);
   }
 
   void _openNew() {
@@ -197,7 +188,18 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
       return;
     }
     var key = _key.text.trim();
-    if (key.isEmpty) {
+    if (key.isEmpty && !widget.speech) {
+      final current = await ref.read(cloudLlmConfigStateProvider.future);
+      if (!cloudLlmEndpointMatches(endpoint, current.config) ||
+          current.isLocal) {
+        if (mounted)
+          setState(
+            () => _fetchError = AppLocalizations.of(
+              context,
+            )!.byokValidationApiKeyRequired,
+          );
+        return;
+      }
       try {
         key =
             await widget.speakerRef
@@ -273,18 +275,63 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
     Navigator.of(context).pop(CloudProfileSelection(speech: p));
   }
 
-  void _selectExistingLlm(CloudLlmProfile p) {
-    Navigator.of(context).pop(CloudProfileSelection(llm: p));
+  Future<void> _selectExistingLlm(CloudLlmProfile p) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final result = await ref.read(cloudLlmConfigActionsProvider).apply(p);
+      if (!mounted) return;
+      if (!result.isValid) {
+        _openEditLlm(p);
+        AppNotice.error(
+          context,
+          formatByokValidationErrors(
+            AppLocalizations.of(context)!,
+            result.errors,
+          ),
+        );
+        return;
+      }
+      AppNotice.success(
+        context,
+        AppLocalizations.of(context)!.settingsAiProvidersSaveSuccess,
+      );
+      Navigator.of(context).pop(CloudProfileSelection(llm: p));
+    } on Object {
+      if (mounted)
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.errorGenericLoadFailed,
+        );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _saveForm() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await _saveFormUnchecked();
+    } on Object {
+      if (mounted)
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.errorGenericLoadFailed,
+        );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveFormUnchecked() async {
     final key = _key.text.trim();
     final name = _name.text.trim();
     final endpoint = _endpoint.text.trim();
     final region = _region.text.trim();
     final isAzure = _vendor == CloudVendor.azure;
-    if (!isAzure && endpoint.isEmpty) return;
-    if (isAzure && region.isEmpty) return;
+    if (widget.speech && !isAzure && endpoint.isEmpty) return;
+    if (widget.speech && isAzure && region.isEmpty) return;
     final label = name.isNotEmpty
         ? name
         : isAzure
@@ -338,11 +385,30 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
         vendor: _vendor,
         endpoint: isAzure ? '' : endpoint,
         region: region,
-        model: _llmModel.text.trim().isEmpty
-            ? 'gpt-4o-mini'
-            : _llmModel.text.trim(),
-        hasKey: base.hasKey || key.isNotEmpty,
+        model: _llmModel.text.trim(),
+        hasKey: key.isNotEmpty,
       );
+      if (isAzure && region.isEmpty) {
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.byokValidationRegionRequired,
+        );
+        return;
+      }
+      final result = await ref
+          .read(cloudLlmConfigActionsProvider)
+          .apply(updated, apiKey: key.isEmpty ? null : key);
+      if (!mounted) return;
+      if (!result.isValid) {
+        AppNotice.error(
+          context,
+          formatByokValidationErrors(
+            AppLocalizations.of(context)!,
+            result.errors,
+          ),
+        );
+        return;
+      }
       final list = [..._profiles.llm];
       final idx = list.indexWhere((p) => p.id == updated.id);
       if (idx >= 0) {
@@ -352,9 +418,11 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
       }
       await _persist(_profiles.copyWith(llm: list));
       if (!mounted) return;
-      Navigator.of(context).pop(
-        CloudProfileSelection(llm: updated, apiKey: key.isEmpty ? null : key),
+      AppNotice.success(
+        context,
+        AppLocalizations.of(context)!.settingsAiProvidersSaveSuccess,
       );
+      Navigator.of(context).pop(CloudProfileSelection(llm: updated));
     }
   }
 
@@ -363,6 +431,11 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
     final t = EnjoyThemeTokens.of(context);
     final tt = Theme.of(context).textTheme;
     final speech = widget.speech;
+    final l10n = AppLocalizations.of(context)!;
+    final profiles = ref.watch(cloudProfilesProvider);
+    final cloudState = speech ? null : ref.watch(cloudLlmConfigStateProvider);
+    final active = cloudState?.value;
+    final loading = profiles.isLoading || (cloudState?.isLoading ?? false);
 
     return AlertDialog(
       title: Text(speech ? '配置云端语音服务' : '配置云端语言模型'),
@@ -383,6 +456,31 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
               if (!_formOpen) ...[
                 Text('已保存的配置', style: tt.labelMedium?.copyWith(color: t.ink3)),
                 const SizedBox(height: 4),
+                if (loading) Text(l10n.loading),
+                if (!speech &&
+                    !loading &&
+                    active?.config != null &&
+                    active?.isLocal == false &&
+                    active?.profile == null)
+                  _profileRow(
+                    context,
+                    title: l10n.cloudLlmCurrentConfiguration,
+                    subtitle: active!.summary!,
+                    hasKey: active.configured,
+                    status: active.configured
+                        ? l10n.cloudLlmConfigured
+                        : l10n.cloudLlmNotConfigured,
+                    selected: true,
+                    onTap: () {},
+                    onEdit: () => _openEditLlm(
+                      CloudLlmProfile(
+                        id: DateTime.now().microsecondsSinceEpoch.toString(),
+                        name: l10n.cloudLlmCurrentConfiguration,
+                        endpoint: active.config!.baseUrl,
+                        model: active.config!.model,
+                      ),
+                    ),
+                  ),
                 if (speech)
                   for (final p in _profiles.speech)
                     _profileRow(
@@ -401,13 +499,26 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
                       context,
                       title: p.name,
                       subtitle: p.summary,
-                      hasKey: p.hasKey,
-                      selected: p.id == widget.selectedId,
-                      onTap: () => _selectExistingLlm(p),
+                      hasKey:
+                          active?.isCurrent(p) == true &&
+                          active?.configured == true &&
+                          !loading,
+                      status: loading
+                          ? l10n.loading
+                          : active?.isCurrent(p) == true
+                          ? active?.configured == true
+                                ? l10n.cloudLlmConfigured
+                                : l10n.cloudLlmNotConfigured
+                          : l10n.cloudLlmSaved,
+                      selected: active?.isCurrent(p) ?? false,
+                      onTap: _saving || loading
+                          ? null
+                          : () => _selectExistingLlm(p),
                       onEdit: () => _openEditLlm(p),
                       onDelete: () => _deleteLlm(p),
                     ),
-                if ((speech ? _profiles.speech : _profiles.llm).isEmpty)
+                if (!loading &&
+                    (speech ? _profiles.speech : _profiles.llm).isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
@@ -418,11 +529,16 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    onPressed: _openNew,
+                    onPressed: _saving || loading ? null : _openNew,
                     icon: const Icon(EnjoyIcons.add, size: 18),
                     label: const Text('新建配置'),
                   ),
                 ),
+                if (!speech)
+                  Text(
+                    l10n.cloudLlmRemoveSavedHint,
+                    style: tt.bodySmall?.copyWith(color: t.ink3),
+                  ),
               ] else
                 _buildForm(context),
             ],
@@ -431,11 +547,14 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
         if (_formOpen)
-          FilledButton(onPressed: _saveForm, child: const Text('保存并使用')),
+          FilledButton(
+            onPressed: _saving ? null : _saveForm,
+            child: const Text('保存并使用'),
+          ),
       ],
     );
   }
@@ -446,9 +565,10 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
     required String subtitle,
     required bool hasKey,
     required bool selected,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
     required VoidCallback onEdit,
-    required VoidCallback onDelete,
+    VoidCallback? onDelete,
+    String? status,
   }) {
     final t = EnjoyThemeTokens.of(context);
     final tt = Theme.of(context).textTheme;
@@ -490,7 +610,7 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          hasKey ? '已配置' : '缺密钥',
+                          status ?? (hasKey ? '已配置' : '缺密钥'),
                           style: tt.labelSmall?.copyWith(
                             fontSize: 10,
                             color: hasKey ? cs.onPrimaryContainer : t.ink3,
@@ -509,8 +629,15 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
                 ],
               ),
             ),
-            TextButton(onPressed: onEdit, child: const Text('编辑')),
-            TextButton(onPressed: onDelete, child: const Text('删除')),
+            TextButton(
+              onPressed: _saving ? null : onEdit,
+              child: const Text('编辑'),
+            ),
+            if (onDelete != null)
+              TextButton(
+                onPressed: _saving ? null : onDelete,
+                child: const Text('删除'),
+              ),
             if (selected) Icon(EnjoyIcons.check, size: 18, color: cs.primary),
           ],
         ),
@@ -601,9 +728,11 @@ class _CloudProfileDialogState extends State<_CloudProfileDialog> {
         ],
         TextField(
           controller: _key,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'API 密钥',
-            hintText: '留空 = 沿用原密钥',
+            hintText: widget.speech
+                ? '留空 = 沿用原密钥'
+                : AppLocalizations.of(context)!.cloudLlmApiKeyHint,
           ),
           obscureText: true,
           autocorrect: false,

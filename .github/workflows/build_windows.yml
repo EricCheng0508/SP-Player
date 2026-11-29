@@ -11,6 +11,7 @@ on:
       - "pubspec.yaml"
       - "pubspec.lock"
       - "windows/**"
+      - "native/qwen_asr_runtime/**"
       - "mise.toml"
       - ".github/actions/setup-flutter/**"
       - ".github/scripts/use_short_windows_workdir.ps1"
@@ -26,6 +27,7 @@ on:
       - "pubspec.lock"
       - "analysis_options.yaml"
       - "windows/**"
+      - "native/qwen_asr_runtime/**"
       - "mise.toml"
       - ".github/actions/setup-flutter/**"
       - ".github/scripts/use_short_windows_workdir.ps1"
@@ -89,7 +91,7 @@ jobs:
         run: .github/scripts/ensure_nuget_feed.ps1
 
       - name: Flutter pub get
-        working-directory: ${{ env.GITHUB_WORKSPACE }}
+        working-directory: ${{ env.BUILD_WS }}
         run: |
           $ErrorActionPreference = 'Continue'
           flutter pub get
@@ -112,7 +114,7 @@ jobs:
       # the trailing backslash through as a literal argument.
       - name: Prefetch sqlite3 Windows native libs
         shell: bash
-        working-directory: ${{ env.GITHUB_WORKSPACE }}
+        working-directory: ${{ env.BUILD_WS }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash tool/prefetch_sqlite3_libs.sh windows || echo "::warning::prefetch_sqlite3_libs skipped; the dart_build hook will fetch on its own"
@@ -125,29 +127,51 @@ jobs:
       # and copy into the build tree.
       - name: Ensure Windows FFmpeg
         shell: pwsh
-        working-directory: ${{ env.GITHUB_WORKSPACE }}
+        working-directory: ${{ env.BUILD_WS }}
         run: |
           $cached = Join-Path $env:RUNNER_TOOL_CACHE 'ffmpeg-release-essentials\ffmpeg.exe'
           windows/scripts/fetch_ffmpeg.ps1 -OutputPath $cached
           New-Item -ItemType Directory -Force -Path windows/ffmpeg | Out-Null
           Copy-Item -Path $cached -Destination windows/ffmpeg/ffmpeg.exe -Force
 
+      - name: Set up Rust for native Qwen (builders only)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build and test native Qwen sidecar
+        shell: bash
+        working-directory: ${{ env.BUILD_WS }}
+        run: |
+          bash native/qwen_asr_runtime/build_windows.sh
+          cargo test --locked --release --manifest-path native/qwen_asr_runtime/Cargo.toml --target-dir native/qwen_asr_runtime/target
+
       - name: Flutter build windows (debug)
-        working-directory: ${{ env.GITHUB_WORKSPACE }}
+        working-directory: ${{ env.BUILD_WS }}
         env:
           AZURE_SPEECH_SDK_CACHE: ${{ runner.tool_cache }}\azure-speech-sdk
         run: flutter build windows --debug
 
       - name: Flutter build windows (release)
-        working-directory: ${{ env.GITHUB_WORKSPACE }}
+        working-directory: ${{ env.BUILD_WS }}
         env:
           AZURE_SPEECH_SDK_CACHE: ${{ runner.tool_cache }}\azure-speech-sdk
         run: flutter build windows --release
+
+      - name: Verify Windows release bundle
+        shell: pwsh
+        working-directory: ${{ env.BUILD_WS }}
+        run: |
+          $bundle = Join-Path $env:BUILD_WS 'build/windows/x64/runner/Release'
+          foreach ($name in @('sp_player.exe', 'sp-qwen-asr-server.exe', 'ffmpeg.exe', 'licenses/qwen_asr_runtime/THIRD_PARTY_NOTICES')) {
+            $path = Join-Path $bundle $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing bundled file: $path" }
+          }
 
       - name: Remove short workspace stage
         if: always()
         shell: pwsh
         run: |
-          $baseName = Split-Path -Leaf $env:GITHUB_WORKSPACE
-          $shortPath = Join-Path 'C:\e' $baseName
+          $shortPath = $env:BUILD_WS
           if (Test-Path $shortPath) { Remove-Item -Path $shortPath -Recurse -Force }

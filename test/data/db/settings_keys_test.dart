@@ -19,6 +19,7 @@ const _knownFamilies = [
   'ai.',
   'onboarding.',
   'local_components.',
+  'live_captions.',
   'setup.',
 ];
 

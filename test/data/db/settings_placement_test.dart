@@ -51,6 +51,7 @@ void main() {
       'ai.cloud_profiles_v1': SettingsScope.device,
       'onboarding.tip_progress_v1': SettingsScope.user,
       'local_components.root': SettingsScope.device,
+      'live_captions.engine': SettingsScope.device,
       'setup.wizard_completed_v1': SettingsScope.device,
     };
 

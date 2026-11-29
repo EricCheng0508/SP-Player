@@ -6,7 +6,7 @@
 /// with automatic hf-mirror.com switching for mainland China.
 library;
 
-/// The four installable components.
+/// Managed downloadable and bundled components.
 enum ComponentKind {
   /// OpenAI-compatible local transcription service (faster-whisper, frozen exe).
   asrRuntime,
@@ -20,13 +20,14 @@ enum ComponentKind {
   /// TranslateGemma 4B Q4 GGUF — translation-specialized local model.
   mtModel,
 
-  /// qwen3-asr-wgpu native sidecar (Rust, no Python) — default ASR engine.
-  /// TODO(components-v2): flip `optional` to false once the runtime pack is
-  /// published and the model asset paths below are pinned.
+  /// Bundled qwen3-asr-wgpu native sidecar.
   qwenAsrRuntime,
 
-  /// Qwen3-ASR-0.6B ONNX weights (English-primary, WER ≈ 8.9%).
+  /// Qwen3-ASR-0.6B original safetensors checkpoint.
   qwenAsrModel,
+
+  /// Qwen3-ForcedAligner-Ultra checkpoint and local head.
+  qwenAlignerModel,
 
   /// HTDemucs v4 vocal separation (optional pre-ASR BGM/noise removal).
   vocalSeparation,
@@ -48,6 +49,8 @@ final class ComponentFile {
     required this.remotePath,
     required this.relativePath,
     required this.minBytes,
+    this.expectedBytes,
+    this.sha256,
   });
 
   /// Path on the remote host (Hugging Face repo path or release asset name).
@@ -58,6 +61,8 @@ final class ComponentFile {
 
   /// Lower bound for "download looks complete" validation.
   final int minBytes;
+  final int? expectedBytes;
+  final String? sha256;
 }
 
 final class ComponentSpec {
@@ -68,6 +73,7 @@ final class ComponentSpec {
     required this.host,
     required this.files,
     this.archiveEntry,
+    this.bundledEntry,
     this.extract = false,
     required this.sizeHint,
     this.optional = false,
@@ -93,6 +99,9 @@ final class ComponentSpec {
 
   /// For archives: the entry to verify after extraction (exe name).
   final String? archiveEntry;
+  final String? bundledEntry;
+
+  bool get isBundled => bundledEntry != null;
 
   final bool extract;
 
@@ -123,9 +132,7 @@ final class ComponentSpec {
 const kComponentsReleaseBase =
     'https://github.com/EricCheng0508/SP-Player/releases/download/components-v1';
 
-/// Release tag for the native (Rust / wgpu) component packs — qwen ASR
-/// sidecar and the vocal separation engine. Publish assets here before
-/// flipping the `qwenAsr*` specs from optional to required.
+/// Release tag for downloadable native component packs.
 const kComponentsReleaseBaseV2 =
     'https://github.com/EricCheng0508/SP-Player/releases/download/components-v2';
 
@@ -137,6 +144,92 @@ const kHfChinaMirror = 'https://hf-mirror.com';
 
 /// ModelScope host for the Qwen3-ASR weights (mainland-friendly, resumable).
 const kModelScope = 'https://modelscope.cn/models';
+
+const _qwenAsrFiles = <ComponentFile>[
+  ComponentFile(
+    remotePath:
+        'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/config.json',
+    relativePath: 'config.json',
+    minBytes: 2398,
+    expectedBytes: 2398,
+    sha256: '9eecf6f1b383e343889c2e6010e632590fa57d4bc678e151c7d6a160a0dfb04a',
+  ),
+  ComponentFile(
+    remotePath:
+        'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/model.safetensors',
+    relativePath: 'model.safetensors',
+    minBytes: 1564928088,
+    expectedBytes: 1564928088,
+    sha256: 'd3f212dd20abecd315d830bc54ae3865e56ebfc3276484e57b771288ba27fd35',
+  ),
+  ComponentFile(
+    remotePath:
+        'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/tokenizer.json',
+    relativePath: 'tokenizer.json',
+    minBytes: 11429653,
+    expectedBytes: 11429653,
+    sha256: 'fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05',
+  ),
+];
+
+const _qwenAlignerFiles = <ComponentFile>[
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/config.json',
+    relativePath: 'config.json',
+    minBytes: 5632,
+    expectedBytes: 5632,
+    sha256: 'a2521a05badbd1ab064dbc1645579b99e3ed5e31a317650753ded6a0bd4d1298',
+  ),
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/model.safetensors',
+    relativePath: 'model.safetensors',
+    minBytes: 1835544544,
+    expectedBytes: 1835544544,
+    sha256: 'e6fcf5be2c11b265f7217ba6102917a7fe64438506357be6999f6ad5a707cb5f',
+  ),
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/tokenizer.json',
+    relativePath: 'tokenizer.json',
+    minBytes: 11429688,
+    expectedBytes: 11429688,
+    sha256: '90934377d8ceace196d3c8f872df96c8b48c6206f019b65e4ac631c04ee18f59',
+  ),
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/tokenizer_config.json',
+    relativePath: 'tokenizer_config.json',
+    minBytes: 12696,
+    expectedBytes: 12696,
+    sha256: 'bee4786e25db33d3e8acb4c7a37c4ccf8d5a3d843b9cafb75a91d4ba774ad38f',
+  ),
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/local_head/config.json',
+    relativePath: 'local_head/config.json',
+    minBytes: 1150,
+    expectedBytes: 1150,
+    sha256: 'd3bb91b1c29742f4d5e71507d61e52754d8ee237dc3b2e92500e61c4aa0e3f8e',
+  ),
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/local_head/model.safetensors',
+    relativePath: 'local_head/model.safetensors',
+    minBytes: 1623376,
+    expectedBytes: 1623376,
+    sha256: '50a70d6ed969446770fb9dc1063f5f4e6e4c86eac05fd3efb637492407d0e2ac',
+  ),
+  ComponentFile(
+    remotePath:
+        'eclipse005/Qwen3-ForcedAligner-Ultra/resolve/2088fd62a25efd6d0949ed1ffe08356596742f18/local_head/normalizer.json',
+    relativePath: 'local_head/normalizer.json',
+    minBytes: 4370,
+    expectedBytes: 4370,
+    sha256: '24f6d4fa08dd78e12f7d15a75b0d8b0cd3172bbdfdaa7ae055ca2c64db660ae7',
+  ),
+];
 
 /// All managed components, in wizard install order.
 const kComponentSpecs = <ComponentSpec>[
@@ -197,65 +290,36 @@ const kComponentSpecs = <ComponentSpec>[
     // model.bin X-Linked-Size = 1,617,884,929 bytes.
     sizeHint: '约 1.7 GB',
   ),
-  // --- Native ASR stack (ADR-0106): qwen3-asr-wgpu sidecar + 0.6B weights.
-  // Both stay `optional` until the components-v2 release is published; the
-  // engine resolver falls back to the faster-whisper sidecar meanwhile.
   ComponentSpec(
     kind: ComponentKind.qwenAsrRuntime,
     displayName: '千问识别运行时',
     installDirName: 'qwen-asr-server',
-    host: kComponentsReleaseBaseV2,
-    extract: true,
-    archiveEntry: 'sp-qwen-asr-server.exe',
-    optional: true,
-    uiGroupId: 'qwenAsr',
-    uiGroupLabel: '千问识别引擎 Qwen3-ASR',
-    uiGroupSizeHint: '约 1.7 GB',
-    uiGroupNote:
-        '运行时 0.1 GB + 模型 1.6 GB · qwen3-asr-wgpu 原生组件（Rust，秒开）'
-        '· 英语词错率 8.9% · 速度约快 8 倍 · 仅用于「生成字幕」，实时字幕用流式引擎',
-    files: [
-      ComponentFile(
-        remotePath: 'sp-qwen-asr-server-windows-x64.zip',
-        relativePath: 'sp-qwen-asr-server-windows-x64.zip',
-        // Rust/wgpu sidecar: binary + shaders + DXC, expected well under 100 MB.
-        minBytes: 20 * 1024 * 1024,
-      ),
-    ],
-    sizeHint: '约 0.1 GB',
+    host: '',
+    bundledEntry: 'sp-qwen-asr-server.exe',
+    files: [],
+    sizeHint: '',
   ),
   ComponentSpec(
     kind: ComponentKind.qwenAsrModel,
     displayName: '千问识别模型 Qwen3-ASR-0.6B',
     installDirName: 'asr-models/qwen3-asr-0.6b',
     host: kModelScope,
-    optional: true,
     uiGroupId: 'qwenAsr',
     uiGroupLabel: '千问识别引擎 Qwen3-ASR',
-    uiGroupSizeHint: '约 1.7 GB',
-    uiGroupNote:
-        '运行时 0.1 GB + 模型 1.6 GB · qwen3-asr-wgpu 原生组件（Rust，秒开）'
-        '· 英语词错率 8.9% · 速度约快 8 倍 · 仅用于「生成字幕」，实时字幕用流式引擎',
-    files: [
-      // TODO(components-v2): pin the exact ModelScope repo path and ONNX file
-      // names when the sidecar build freezes its loading layout.
-      ComponentFile(
-        remotePath: 'OneAsr/Qwen3-ASR-0.6B-hf/resolve/main/model.onnx',
-        relativePath: 'model.onnx',
-        minBytes: 1400 * 1024 * 1024 ~/ 1,
-      ),
-      ComponentFile(
-        remotePath: 'OneAsr/Qwen3-ASR-0.6B-hf/resolve/main/tokenizer.json',
-        relativePath: 'tokenizer.json',
-        minBytes: 512 * 1024,
-      ),
-      ComponentFile(
-        remotePath: 'OneAsr/Qwen3-ASR-0.6B-hf/resolve/main/config.json',
-        relativePath: 'config.json',
-        minBytes: 256,
-      ),
-    ],
-    sizeHint: '约 1.6 GB',
+    uiGroupSizeHint: '约 3.43 GB',
+    files: _qwenAsrFiles,
+    sizeHint: '约 1.58 GB',
+  ),
+  ComponentSpec(
+    kind: ComponentKind.qwenAlignerModel,
+    displayName: 'Qwen3-ForcedAligner-Ultra',
+    installDirName: 'asr-models/qwen3-forced-aligner-ultra',
+    host: kModelScope,
+    uiGroupId: 'qwenAsr',
+    uiGroupLabel: '千问识别引擎 Qwen3-ASR',
+    uiGroupSizeHint: '约 3.43 GB',
+    files: _qwenAlignerFiles,
+    sizeHint: '约 1.85 GB',
   ),
   ComponentSpec(
     kind: ComponentKind.vocalSeparation,

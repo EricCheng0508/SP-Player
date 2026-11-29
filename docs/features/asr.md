@@ -1,101 +1,137 @@
 # Feature: ASR transcript generation
 
-Local audio and video can generate a time-aligned `source: ai` transcript from
-the transcript empty state or the subtitle picker. The UI uses the existing
-`AsrService` provider routing: Enjoy uses the worker, while BYOK routes to
-Azure Speech or an OpenAI-compatible Whisper endpoint.
+Local library audio/video can generate a time-aligned `source: ai` transcript
+from the transcript empty state or subtitle picker. Following ADR-0107's
+local-only migration, the historical Enjoy Worker / credits / long-form billing
+flow is retired. BYOK capability contracts remain separate from local model
+installation; they are not an automatic fallback for Windows local generation.
 
-## Flow
+## Windows local generation: fixed Qwen pipeline
 
-`launchAsrGeneration` accepts only local library files. For media at or above
-**15 minutes (900 seconds)**, a Credit-oriented confirm dialog is shown first.
-Video extracts a temporary 16 kHz mono WAV through FFmpeg; audio files are read
-directly. Recognition is delegated to `AsrGenerationController`.
+Windows local subtitle generation uses **Qwen3-ASR-0.6B +
+Qwen3-ForcedAligner-Ultra**, with no Whisper fallback. The player launches the
+bundled native `sp-qwen-asr-server.exe` without a visible window, verifies its
+authenticated loopback health/engine identity and both model directories, and
+reclaims it on shutdown. A foreign server on the expected port, old Whisper
+installation or listening-but-loading service does not satisfy readiness.
 
-### Enjoy path routing
+The sidecar is installed next to `sp_player.exe`, **outside `components/`**.
+It uses the already bundled sibling `ffmpeg.exe` for media decoding; no extra
+FFmpeg distribution is introduced. Ordinary users need no Rust or Python for
+Qwen; Rust is a development/CI prerequisite only. Build and packaging details:
+[`native/qwen_asr_runtime/README.md`](../../native/qwen_asr_runtime/README.md).
 
-The controller includes known media duration in `AsrRequest.durationSeconds`.
-On the Enjoy capability:
+The real pipeline recognizes audio, aligns recognized text with Ultra's local
+head, and passes genuine word timestamps through the existing timeline builder.
+It does not fabricate evenly spaced words from segment duration. Phase progress
+is structured data, not parsed stdout. Previous generated tracks remain until a
+successful replacement; failures leave the media available for retry.
 
-| Duration | Path |
-|---|---|
-| **&lt; 900s** | Sync `multipart/form-data` Whisper short-clip (`POST /audio/transcriptions`) |
-| **≥ 900s** | Upload audio to Worker (`PUT /audio/media/:media_reference`), JSON submit long-form job, poll `GET /audio/transcriptions/:job_id` until terminal (Deepgram behind the Worker) |
+## Model installation and readiness
 
-Long-form attempts store an idempotency key (and job id after accept) so
-transport retries and app restarts can reattach without double-billing. Cancel
-stops client waiting; a later Generate starts a new attempt key after terminal
-failure or cancel.
+Under the configured component root:
 
-**Progress reporting**: During audio extraction (FFmpeg WAV conversion on short
-jobs; file read on long-form upload), the controller surfaces a `[0, 1]`
-progress value via `AsrGenerationJob.progress`. The presentation layer uses this
-to show a determinate progress indicator during extraction and upload phases,
-replacing the previous indeterminate spinner. Long-form upload/poll phases keep
-the UI interactive — see `AsrAudioExtractor.onProgress` and
-`AsrGenerationController` progress wiring.
+| Component | Directory | Required files |
+|---|---|---|
+| Qwen3-ASR-0.6B | `asr-models/qwen3-asr-0.6b` | `config.json`, `model.safetensors`, `tokenizer.json` |
+| Qwen3-ForcedAligner-Ultra | `asr-models/qwen3-forced-aligner-ultra` | `config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`, `local_head/config.json`, `local_head/model.safetensors`, `local_head/normalizer.json` |
 
-Whisper-compatible and long-form language fields normalize the user-selected
-BCP-47 tag (e.g. `en-US`) to the base subtag (`en`) before sending. Omitting
-language selects Worker multilingual mode for long-form.
+Both models are required: **10 files, 3,424,981,595 bytes combined**. Downloads
+use pinned source revisions, exact file sizes and SHA-256 validation. An
+incomplete/corrupt model or missing Ultra local head blocks generation rather
+than selecting a different engine. Model weights are not included in the app
+installer or portable archive; their `components/` directory is excluded.
 
-The controller converts the `AsrResult` through `buildAsrTranscriptLines`,
-persists through `TranscriptRepository.upsertAsrGeneratedTrack`, and makes it
-primary.
+The first-run download wizard remains independent of the retired Home
+Import/Craft coach marks. Its Qwen runtime entry reflects the **bundled native
+executable**, not a downloadable runtime ZIP. Qwen readiness includes the ASR
+and aligner model assets. There is no Qwen runtime ZIP download/import step;
+ordinary model downloads retain progress, retry and verification. Other
+optional components keep their own supported archive/import actions. Existing
+Whisper files are not deleted simply because local generation uses Qwen.
 
-### BYOK
+## Explicit live-caption engine choice
 
-BYOK Azure Speech / OpenAI Whisper is unchanged and never uses Enjoy Deepgram
-long-form billing.
+Live captions use **Nemotron or Whisper explicitly**, via the shared settings /
+live-caption selector. Selection is device-scoped. An unavailable selected
+engine cannot start and is not silently replaced by the other one. This is
+independent of the fixed Qwen offline subtitle-generation pipeline.
 
-Re-generation uses the deterministic `enjoyTranscriptId` for
-`(targetType, mediaId, language, source: ai)`, so it updates one row in place.
-The previous track stays available until the replacement succeeds. If ASR
-returns a detected language, both the generated track and the media row use it.
+Nemotron requires the complete local model and a successful load. Whisper uses
+its own compatible service/runtime and large-v3-turbo model, not the Qwen
+sidecar or model directories. Switching stops capture, drains work and releases
+the old recognizer first. Download/ZIP import is retained for components that
+actually distribute archives, not the bundled Qwen executable.
 
 ## Failure handling and performance
 
-`AsrAudioExtractionException` carries one of `ffmpegUnavailable`,
-`noAudioTrack`, `ffmpegFailed`, `fileTooLarge`, or `unsupportedSource`. The
-presentation boundary maps those reasons, provider setup failures, provider
-billing failures (402 from the user’s own endpoint), provider timeout/retryable
-failures, unsupported media, network failures, and no-speech results to
-localized notices; raw exceptions are not displayed. The media item and its
-state are untouched — Generate can be re-run at any time.
+Unavailable FFmpeg, missing/corrupt models, engine identity mismatch, failed
+load, busy/concurrent job, timeout, cancellation, no speech and recognition /
+alignment errors are explicit failures. No failure path silently substitutes
+Whisper or remote ASR. Raw errors are logged; presentation uses localized
+notices and permits retry. Cancellation and window/process shutdown must not
+leave unmanaged helpers running.
 
-Video extraction runs through FFmpegKit on mobile/macOS and an isolate-backed
-`Process.run` on Windows. Both go through the one shared runner
-([`ffmpeg_argv_runner.dart`](../../lib/data/files/ffmpeg_argv_runner.dart)),
-which owns the CLI-vs-FFmpegKit dispatch, so FFmpeg availability is decided in
-one place. Temporary WAV files are deleted after bytes have been
-read. Short-clip budget remains ~60 seconds for a five-minute desktop file.
-Long-form jobs are asynchronous; upload/poll phases keep the UI interactive.
+Audio extraction retains the shared FFmpeg runner contract
+([`ffmpeg_argv_runner.dart`](../../lib/data/files/ffmpeg_argv_runner.dart)).
+Temporary audio is cleaned after use. Extraction and native model loading /
+inference are off the UI's blocking path; progress follows actual extraction,
+recognition and alignment, not an assumed fixed latency budget.
+
+## Verification evidence
+
+The native target was compiled in Release and **5 Rust tests passed**. Real
+0.6B and Ultra model downloads (all 10 files) passed SHA-256 verification. The
+native service recognized and aligned a **synthesized English WAV** on an
+**RTX 4070 Ti / Vulkan**, with genuine nonuniform word timestamps; authentication,
+concurrent-request rejection and no-console PE subsystem checks passed.
+
+This evidence does **not** establish human-recording accuracy, long-video
+performance, other GPUs/CPU/DX12, or the complete Flutter UI → generation →
+saved transcript / installer chain. Flutter build and application end-to-end
+validation remain separate gates; do not label the synthetic WAV as a recording.
 
 ## Empty-state presentation (Duet, ADR-0093)
 
-The no-transcript state renders left-aligned: a `TRANSCRIPT` overline,
-a Literata 38 title, copy in ink2, and the AI / extract / import actions
-as paper option rows with 44px icon tiles. The onboarding anchors and
-busy states are unchanged.
+The no-transcript state keeps its left-aligned `TRANSCRIPT` overline, Literata
+38 title, ink2 copy, and AI / extract / import paper rows with 44px icon tiles.
+No engine picker is added to local generation.
 
 ## Local streaming component cleanup
 
 Desktop bootstrap starts `ComponentStore.sweepLegacyFiles()` without awaiting
-it. Once every file in the current Nemotron-3.5 `live-asr` component meets its
-installation size floor, the sweep deletes only the superseded zipformer files:
+it. Only after the current Nemotron-3.5 `live-asr` component meets its installation
+size floors does it remove the superseded zipformer files:
 
 - `encoder-epoch-99-avg-1.int8.onnx`
 - `decoder-epoch-99-avg-1.int8.onnx`
 - `joiner-epoch-99-avg-1.int8.onnx`
 
-The shared `tokens.txt`, current model files, and other components are untouched.
-Missing or incomplete replacement installations keep all legacy files. The
-sweep is idempotent; IO failures are logged and do not fail startup. It checks
-file metadata rather than reading model contents and stays off the awaited
-startup path.
-
+Shared `tokens.txt`, current files and unrelated components remain untouched.
+Incomplete replacement installations retain legacy files. The sweep is
+idempotent and metadata-only; IO failures are logged without failing startup.
 `test/features/local_components/data/component_store_sweep_test.dart` covers
-complete and incomplete installations, an absent directory, and shared-token
-preservation. Fullscreen provider tests pin Windows per test and mock the
-`window_manager` channel's `{'isFullScreen': bool}` argument contract, restoring
-the platform override and channel handler during teardown.
+complete/incomplete installs, absent directories and shared-token preservation.
+
+## Windows release verification (2026-11-29)
+
+The completed native runtime has **7 passing Rust tests**. The rebuilt Flutter
+Windows Release was copied to an isolated directory, retaining the player's
+original development Vulkan DLL. The Qwen process uses Windows System32 DLL
+lookup, so both models load on **RTX 4070 Ti / Vulkan** without changing the
+main player's dependencies. Native faults and FFmpeg consoles are suppressed.
+
+The real Dart controller → authenticated native ASR → Ultra audio alignment →
+Drift transcript save/read-back chain passed with synthesized English WAV,
+a 45-second repeated version, and AAC/M4A decoded by bundled FFmpeg. The short
+and compressed clips each saved 17 words; the long clip saved 111 words and its
+last cue ended at **43,855 ms**, verifying chunk offsets. Every saved word has
+positive, nonuniform durations relative to its parent cue. An invalid native
+request followed by successful recognition also verified that task errors do
+not invalidate loaded models. These are synthesized test samples, not human
+recordings or evidence for other GPUs/CPU backends.
+
+No visible player window was opened. The Windows launcher can retain its old
+file timestamp: Flutter feature code is in `Release/data/app.so`; distribute the
+whole Release directory together with `sp-qwen-asr-server.exe` and support files.
+Downloaded Qwen weights and native build caches are not source-control inputs.

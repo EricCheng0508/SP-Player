@@ -85,11 +85,11 @@ abstract final class SettingsKeys {
   );
 
   /// When `true`, transcript lines use the Clean (sans) typeface instead of
-  /// Book (serif). Missing value ≡ Book.
+  /// Book (serif). Missing value uses Clean.
   static final transcriptCleanTypeface = SettingKey.flag(
     name: 'transcript.cleanTypeface',
     scope: SettingsScope.device,
-    whenMissing: false,
+    whenMissing: true,
   );
 
   /// ISO-8601 UTC timestamp of the last successful update feed check.
@@ -124,6 +124,13 @@ abstract final class SettingsKeys {
     scope: SettingsScope.device,
     codec: StringSettingCodec(),
     defaultValue: null,
+  );
+
+  static const liveCaptionsEngine = SettingKey<String>(
+    name: 'live_captions.engine',
+    scope: SettingsScope.device,
+    codec: StringSettingCodec(),
+    defaultValue: 'nemotron',
   );
 
   /// Set once the first-run setup wizard finishes (with or without local
@@ -406,6 +413,7 @@ abstract final class SettingsKeys {
     aiCloudProfilesV1,
     onboardingTipProgressV1,
     localComponentsRoot,
+    liveCaptionsEngine,
     setupWizardCompletedV1,
   ];
 

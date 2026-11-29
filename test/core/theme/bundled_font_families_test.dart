@@ -40,9 +40,25 @@ void main() {
 
       final transcript = theme.extension<TranscriptTypographyTokens>()!;
       expect(transcript.bodyStyle.fontFamily, kLiterataFamily);
-      expect(transcript.secondaryStyle.fontFamily, kNotoSansFamily);
+      expect(transcript.secondaryStyle.fontFamily, kLiterataFamily);
       expect(transcript.timestampStyle.fontFamily, kGeistMonoFamily);
       expect(transcript.monoStyle.fontFamily, kGeistMonoFamily);
+      for (final useSerif in [true, false]) {
+        final shared = TranscriptTypographyTokens.build(
+          useSerif: useSerif,
+          base: tt,
+          scheme: theme.colorScheme,
+        );
+        expect(
+          shared.bodyStyle.fontFamily,
+          useSerif ? kLiterataFamily : kSubtitleSansFamily,
+        );
+        expect(shared.secondaryStyle.fontFamily, shared.bodyStyle.fontFamily);
+        expect(
+          shared.secondaryStyle.fontFamilyFallback,
+          shared.bodyStyle.fontFamilyFallback,
+        );
+      }
     }
   });
 }

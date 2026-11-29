@@ -115,9 +115,9 @@ void main() {
 
     expect(find.byType(RichText), findsWidgets);
     expect(find.text('brave'), findsOneWidget);
-    expect(find.text('[world]'), findsOneWidget);
+    expect(find.text('world'), findsOneWidget);
     expect(find.text('Correct'), findsOneWidget);
-    expect(find.text('[Missed]'), findsOneWidget);
+    expect(find.text('Missed'), findsOneWidget);
     expect(find.text('Extra'), findsOneWidget);
   });
 }

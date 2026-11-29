@@ -15,6 +15,8 @@ final class AsrResult {
           json['language'] as String?,
       duration: (transcriptionInfo?['duration'] as num?)?.toDouble(),
       wordCount: json['wordCount'] as int? ?? json['word_count'] as int?,
+      engine: json['engine'] as String?,
+      alignment: json['alignment'] as String?,
     );
   }
   const AsrResult({
@@ -23,6 +25,8 @@ final class AsrResult {
     this.language,
     this.duration,
     this.wordCount,
+    this.engine,
+    this.alignment,
   });
 
   final String text;
@@ -30,6 +34,51 @@ final class AsrResult {
   final String? language;
   final double? duration;
   final int? wordCount;
+  final String? engine;
+  final String? alignment;
+
+  bool get requiresWordTimings => engine == 'qwen3-asr-wgpu';
+
+  void validateRequiredWordTimings() {
+    if (!requiresWordTimings) return;
+    if (alignment != 'qwen3-forced-aligner-ultra') {
+      throw const FormatException('Qwen alignment identity is required');
+    }
+    final cues = segments;
+    if (text.trim().isEmpty && (cues == null || cues.isEmpty)) return;
+    if (cues == null || cues.isEmpty) {
+      throw const FormatException('Qwen word alignment is required');
+    }
+    double previousStart = -1;
+    double previousEnd = -1;
+    for (final cue in cues) {
+      final words = cue.words;
+      if (!cue.start.isFinite ||
+          !cue.end.isFinite ||
+          cue.start < 0 ||
+          cue.end <= cue.start ||
+          words == null ||
+          words.isEmpty) {
+        throw const FormatException('Invalid Qwen segment timing');
+      }
+      for (final word in words) {
+        if (word.word.trim().isEmpty ||
+            !word.start.isFinite ||
+            !word.end.isFinite ||
+            word.start < 0 ||
+            word.end <= word.start ||
+            word.start < previousStart ||
+            word.end < previousEnd ||
+            word.start < cue.start - 0.001 ||
+            word.end > cue.end + 0.001 ||
+            (word.end * 1000).round() <= (word.start * 1000).round()) {
+          throw const FormatException('Invalid Qwen word timing');
+        }
+        previousStart = word.start;
+        previousEnd = word.end;
+      }
+    }
+  }
 }
 
 final class AsrSegment {

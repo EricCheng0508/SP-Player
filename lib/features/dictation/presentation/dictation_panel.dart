@@ -10,6 +10,7 @@ import 'package:enjoy_player/features/dictation/domain/dictation_diff.dart';
 import 'package:enjoy_player/features/dictation/domain/dictation_models.dart';
 import 'package:enjoy_player/features/shadow_reading/application/shadow_reading_hotkey_bus.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
+import 'package:enjoy_player/core/theme/dictation_diff_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -291,6 +292,7 @@ class _DictationPanelState extends State<DictationPanel> {
     final correct = diff?.correctWords ?? 0;
     final missed = diff?.missedWords ?? 0;
     final extra = diff?.extraWords ?? 0;
+    final wrong = diff?.wrongWords ?? 0;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -342,6 +344,14 @@ class _DictationPanelState extends State<DictationPanel> {
                     Text(
                       l10n?.playerDictationStatsMissed(missed) ??
                           '$missed missed',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: dictationMissedColor(context),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      l10n?.playerDictationStatsWrong(wrong) ?? '$wrong wrong',
                       style: TextStyle(
                         fontSize: 13,
                         color: t.danger,

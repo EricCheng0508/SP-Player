@@ -45,6 +45,70 @@ Future<bool> isLocalAsrUp({
   }
 }
 
+bool isWhisperHealthResponse(String body) {
+  try {
+    final health = jsonDecode(body);
+    if (health is! Map || health['ok'] != true || health['ready'] == false) {
+      return false;
+    }
+    final model = '${health['model'] ?? ''}'.toLowerCase();
+    final engine = '${health['engine'] ?? ''}'.toLowerCase();
+    if (model.contains('qwen') || engine.contains('qwen')) return false;
+    return model.contains('large-v3-turbo') ||
+        model.contains('whisper') ||
+        engine.contains('whisper');
+  } on Object {
+    return false;
+  }
+}
+
+DateTime? _whisperConfirmedAt;
+
+Future<bool> isLocalWhisperReady({http.Client? client}) async {
+  try {
+    final response = await (client ?? (_probeClient ??= http.Client()))
+        .get(Uri.parse(_healthUrl))
+        .timeout(const Duration(milliseconds: 1200));
+    final ready =
+        response.statusCode == 200 && isWhisperHealthResponse(response.body);
+    if (client == null) _whisperConfirmedAt = ready ? DateTime.now() : null;
+    return ready;
+  } on Object {
+    final confirmed = _whisperConfirmedAt;
+    return client == null &&
+        confirmed != null &&
+        DateTime.now().difference(confirmed) < const Duration(minutes: 2) &&
+        await _serviceIsListening();
+  }
+}
+
+Future<void> ensureLocalWhisperService({required ComponentStore store}) async {
+  if (await isLocalWhisperReady()) return;
+  await (_ensureFuture ??= _ensureWhisper(store).whenComplete(() {
+    _ensureFuture = null;
+  }));
+  if (!await isLocalWhisperReady()) {
+    throw StateError('Local Whisper service is not ready');
+  }
+}
+
+Future<void> _ensureWhisper(ComponentStore store) async {
+  if (await isLocalWhisperReady()) return;
+  if (!await _serviceIsListening()) {
+    if (!store.isInstalled(specOf(ComponentKind.asrRuntime)) ||
+        !store.isInstalled(specOf(ComponentKind.asrModel)) ||
+        !await _spawnManaged(store: store, requireModel: true)) {
+      throw StateError('Local Whisper runtime or large-v3-turbo model missing');
+    }
+  }
+  final deadline = DateTime.now().add(_kReadyTimeout);
+  while (DateTime.now().isBefore(deadline)) {
+    if (await isLocalWhisperReady()) return;
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  throw TimeoutException('Local Whisper service did not become ready');
+}
+
 /// Throughput large-v3-turbo gets on a CPU-only box, measured warm on the
 /// reference laptop (i7-1360P, int8): a 60 s clip takes 30–36 s, so ~1.8 s of
 /// audio per wall-clock second and a 5-minute clip in ~2.5–3 minutes.
@@ -162,8 +226,14 @@ Future<void> _ensure() async {
 }
 
 /// Spawns the managed frozen service when the component store has it.
-Future<bool> _spawnManaged() async {
-  final store = ComponentStore(rootOverride: null);
+Future<bool> _spawnManaged({
+  ComponentStore? store,
+  bool requireModel = false,
+}) async {
+  store ??= ComponentStore(rootOverride: null);
+  if (requireModel && !store.isInstalled(specOf(ComponentKind.asrModel))) {
+    return false;
+  }
   final runtimeSpec = specOf(ComponentKind.asrRuntime);
   final exe = store.installedEntryPath(runtimeSpec);
   if (exe == null || !File(exe).existsSync()) return false;

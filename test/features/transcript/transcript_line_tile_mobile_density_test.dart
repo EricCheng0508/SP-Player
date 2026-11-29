@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:enjoy_player/core/transcript/transcript_density.dart';
 import 'package:enjoy_player/core/transcript/transcript_lens_metrics.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
+import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_line_tile.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
@@ -23,6 +24,7 @@ class _BlurMode extends TranscriptBlurMode {
 Widget transcriptTileHarness({required Widget child}) {
   return ProviderScope(
     overrides: [
+      subtitleTranslationVisibleProvider.overrideWithValue(true),
       transcriptBlurModeProvider.overrideWith(() => _BlurMode(false)),
       ...transcriptWordPracticeOffOverrides(),
     ],

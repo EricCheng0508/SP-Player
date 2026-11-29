@@ -22,8 +22,9 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/features/ai/application/ai_services.dart';
 import 'package:enjoy_player/features/ai/data/byok/byok_whisper_client.dart';
-import 'package:enjoy_player/features/ai/data/local_subgen_asr_service.dart';
 import 'package:enjoy_player/features/ai/domain/chat_message.dart';
+import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
+import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/live_captions/data/audio_segmenter.dart';
 import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
@@ -32,6 +33,33 @@ import 'package:enjoy_player/features/live_captions/domain/live_caption_models.d
 part 'live_captions_controller.g.dart';
 
 final _log = logNamed('liveCaptions');
+
+abstract interface class LiveCaptionCapture {
+  LiveCaptionSource get source;
+  Future<void> start(String exePath);
+  Future<void> stop();
+}
+
+typedef LiveCaptionCaptureFactory =
+    LiveCaptionCapture Function({
+      required Ref ref,
+      required LiveCaptionSource source,
+      required DateTime startedAt,
+      required void Function(LiveCaptionLine) onLine,
+      required void Function(String) onFatal,
+      required void Function(double) onLevel,
+      required SherpaStreamingAsr? streaming,
+      required Future<bool> Function() whisperReady,
+      required void Function(Object) onEngineFailure,
+    });
+
+final liveCaptionCaptureFactoryProvider = Provider<LiveCaptionCaptureFactory>(
+  (ref) => _CaptureRun.new,
+);
+
+final liveCaptionCapturePathProvider = Provider<String?>(
+  (ref) => LiveCaptionsController._captureExePath(),
+);
 
 /// Phase of the whole page, coarse for the status pill.
 enum LiveCaptionsPhase { idle, starting, listening, stopping, error }
@@ -44,6 +72,7 @@ final class LiveCaptionsState {
     this.systemEnabled = true,
     this.micEnabled = false,
     this.usingStreamingEngine = false,
+    this.engine,
     this.translate = true,
     this.lastError,
   });
@@ -54,9 +83,8 @@ final class LiveCaptionsState {
   final bool systemEnabled;
   final bool micEnabled;
 
-  /// Live captions decode with the local streaming engine (sherpa-onnx)
-  /// instead of the Whisper server when the streaming model is installed.
   final bool usingStreamingEngine;
+  final LiveCaptionEngine? engine;
   final bool translate;
 
   LiveCaptionsState copyWith({
@@ -67,6 +95,7 @@ final class LiveCaptionsState {
     bool? micEnabled,
     bool? translate,
     bool? usingStreamingEngine,
+    LiveCaptionEngine? engine,
   }) => LiveCaptionsState(
     phase: phase ?? this.phase,
     session: session ?? this.session,
@@ -74,6 +103,7 @@ final class LiveCaptionsState {
     systemEnabled: systemEnabled ?? this.systemEnabled,
     micEnabled: micEnabled ?? this.micEnabled,
     usingStreamingEngine: usingStreamingEngine ?? this.usingStreamingEngine,
+    engine: engine ?? this.engine,
     translate: translate ?? this.translate,
     lastError: lastError,
   );
@@ -83,7 +113,31 @@ final class LiveCaptionsState {
 
 @Riverpod(keepAlive: true)
 class LiveCaptionsController extends _$LiveCaptionsController {
-  final _active = <_CaptureRun>[];
+  final _active = <LiveCaptionCapture>[];
+  Future<void> _lifecycle = Future.value();
+
+  Future<void> _serialize(Future<void> Function() action) {
+    final result = _lifecycle.then((_) => action());
+    _lifecycle = result.catchError((Object e, StackTrace st) {
+      _log.warning('live capture lifecycle failed: $e', e, st);
+    });
+    return result;
+  }
+
+  Future<void> selectEngine(LiveCaptionEngine engine) => _serialize(() async {
+    final current = await ref.read(liveCaptionEngineProvider.future);
+    if (current == engine) return;
+    await switchLiveEngine(
+      stop: _stop,
+      persist: () =>
+          ref.read(liveCaptionEngineProvider.notifier).persistSelection(engine),
+    );
+    state = state.copyWith(
+      engine: engine,
+      usingStreamingEngine: false,
+      phase: LiveCaptionsPhase.idle,
+    );
+  });
 
   // Translation batching: consecutive lines share one LLM round-trip, which
   // cuts per-line latency several times versus one request per caption.
@@ -133,14 +187,22 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   /// Creates a fresh session as the current one. While listening this first
   /// stops the capture; a session with content is already persisted line by
   /// line, an empty one simply vanishes.
-  Future<void> beginNewSession() async {
-    if (_isRunning) await stop();
+  Future<void> beginNewSession() => _serialize(() async {
+    await ref.read(liveEngineReadinessProvider.future);
+    final ready = await ref
+        .read(liveEngineReadinessProvider.notifier)
+        .refresh();
+    if (!ready.ready) {
+      state = state.copyWith(phase: LiveCaptionsPhase.error);
+      return;
+    }
+    if (_isRunning) await _stop();
     state = state.copyWith(
       phase: LiveCaptionsPhase.idle,
       session: _newSessionObject(),
       error: null,
     );
-  }
+  });
 
   /// Deletes a session. If it is the live one, capture stops first and the
   /// in-memory copy is dropped so the per-line opportunistic save cannot
@@ -281,29 +343,39 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   final systemLevel = ValueNotifier<double>(0);
   final micLevel = ValueNotifier<double>(0);
 
-  void setSystemEnabled(bool value) {
-    if (_isRunning && !value) {
-      _stopSource(LiveCaptionSource.system);
-      _appendEvent('已停止监听扬声器');
-    }
-    state = state.copyWith(systemEnabled: value);
-    if (_isRunning && value) {
-      _startSource(LiveCaptionSource.system);
-      _appendEvent('已开始监听扬声器');
-    }
-  }
+  Future<void> setSystemEnabled(bool value) =>
+      _setSourceEnabled(LiveCaptionSource.system, value);
 
-  void setMicEnabled(bool value) {
-    if (_isRunning && !value) {
-      _stopSource(LiveCaptionSource.mic);
-      _appendEvent('已停止监听麦克风');
-    }
-    state = state.copyWith(micEnabled: value);
-    if (_isRunning && value) {
-      _startSource(LiveCaptionSource.mic);
-      _appendEvent('已开始监听麦克风');
-    }
-  }
+  Future<void> setMicEnabled(bool value) =>
+      _setSourceEnabled(LiveCaptionSource.mic, value);
+
+  Future<void> _setSourceEnabled(LiveCaptionSource source, bool value) =>
+      _serialize(() async {
+        if (value) {
+          await ref.read(liveEngineReadinessProvider.future);
+          final ready = await ref
+              .read(liveEngineReadinessProvider.notifier)
+              .refresh();
+          if (!ready.ready) {
+            if (_isRunning) await _stop();
+            return;
+          }
+        }
+        final running = _isRunning;
+        if (running && !value) await _stopSource(source);
+        state = source == LiveCaptionSource.system
+            ? state.copyWith(systemEnabled: value)
+            : state.copyWith(micEnabled: value);
+        if (running && value && !_active.any((r) => r.source == source)) {
+          try {
+            await _startSource(source);
+          } on Object catch (e, st) {
+            _log.warning('capture source start failed: $e', e, st);
+            await _stop();
+            state = state.copyWith(phase: LiveCaptionsPhase.error);
+          }
+        }
+      });
 
   /// Bumps the state so UI-only mutations (收藏标记) repaint.
   void touch() => state = state.copyWith();
@@ -328,8 +400,22 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   void setTranslate(bool value) => state = state.copyWith(translate: value);
 
   /// Starts listening on the current session with the checked sources.
-  Future<void> start() async {
+  Future<void> start() => _serialize(_start);
+
+  Future<void> _start() async {
     if (_isRunning) return;
+    await ref.read(liveEngineReadinessProvider.future);
+    final readiness = await ref
+        .read(liveEngineReadinessProvider.notifier)
+        .refresh();
+    if (!readiness.ready) {
+      state = state.copyWith(phase: LiveCaptionsPhase.error);
+      return;
+    }
+    state = state.copyWith(
+      engine: readiness.engine,
+      usingStreamingEngine: readiness.engine == LiveCaptionEngine.nemotron,
+    );
     final sources = <LiveCaptionSource>[
       if (state.systemEnabled) LiveCaptionSource.system,
       if (state.micEnabled) LiveCaptionSource.mic,
@@ -361,6 +447,11 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         anyStarted = true;
       } on Object catch (e) {
         _log.warning('capture start failed for $source: $e');
+        if (!ref.read(liveEngineCanStartProvider)) {
+          await _stopAll();
+          state = state.copyWith(phase: LiveCaptionsPhase.error);
+          return;
+        }
         failures.add(source == LiveCaptionSource.system ? '系统声音' : '麦克风');
       }
     }
@@ -380,12 +471,14 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     _appendEvent('开始监听');
   }
 
-  Future<void> stop() async {
-    if (!_isRunning) return;
+  Future<void> stop() => _serialize(_stop);
+
+  Future<void> _stop() async {
+    final wasRunning = _isRunning;
     state = state.copyWith(phase: LiveCaptionsPhase.stopping);
     await _stopAll();
     final session = state.session;
-    if (session != null) {
+    if (session != null && wasRunning) {
       _appendEvent('停止监听');
       session.endedAt = DateTime.now().toLocal();
       await ref.read(liveCaptionsStoreProvider).save(session);
@@ -396,14 +489,14 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   }
 
   Future<void> _stopAll() async {
-    for (final run in List<_CaptureRun>.from(_active)) {
+    for (final run in List<LiveCaptionCapture>.from(_active)) {
       await run.stop();
     }
     _active.clear();
   }
 
   Future<void> _stopSource(LiveCaptionSource source) async {
-    for (final run in List<_CaptureRun>.from(_active)) {
+    for (final run in List<LiveCaptionCapture>.from(_active)) {
       if (run.source != source) continue;
       _active.remove(run);
       await run.stop();
@@ -411,25 +504,63 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   }
 
   Future<void> _startSource(LiveCaptionSource source) async {
-    final exePath = _captureExePath();
+    final exePath = ref.read(liveCaptionCapturePathProvider);
     if (exePath == null) {
       throw StateError('sp_audio_capture.exe not found');
     }
     final session = state.session;
     if (session == null) return;
-    // Prefer the local streaming engine when its model is installed.
-    final streaming = SherpaStreamingAsr.tryCreate();
-    if (streaming != null && !state.usingStreamingEngine) {
-      state = state.copyWith(usingStreamingEngine: true);
+    if (!ref.read(liveEngineCanStartProvider)) {
+      throw StateError('Selected live caption engine is not ready');
     }
+    final engine =
+        state.engine ?? await ref.read(liveCaptionEngineProvider.future);
+    if (engine == null) throw StateError('No live caption engine selected');
+    await ref.read(componentRootSettingProvider.future);
+    SherpaStreamingAsr? streaming;
+    switch (engine) {
+      case LiveCaptionEngine.nemotron:
+        streaming = SherpaStreamingAsr.tryCreate(
+          store: ref.read(componentStoreProvider),
+        );
+        if (streaming == null) {
+          final error = StateError('Nemotron recognizer failed to load');
+          ref
+              .read(liveEngineReadinessProvider.notifier)
+              .markFailed(engine, error);
+          throw error;
+        }
+      case LiveCaptionEngine.whisper:
+        final probe = await ref.read(liveEngineProbeProvider.future);
+        if (!await probe.whisperHealth()) {
+          final error = StateError('Local Whisper service is not ready');
+          ref
+              .read(liveEngineReadinessProvider.notifier)
+              .markFailed(engine, error);
+          throw error;
+        }
+    }
+    final probe = await ref.read(liveEngineProbeProvider.future);
     final levelSink = source == LiveCaptionSource.system
         ? systemLevel
         : micLevel;
-    final run = _CaptureRun(
+    final run = ref.read(liveCaptionCaptureFactoryProvider)(
       ref: ref,
       source: source,
       startedAt: DateTime.now().toLocal(),
       streaming: streaming,
+      whisperReady: probe.whisperHealth,
+      onEngineFailure: (error) {
+        ref
+            .read(liveEngineReadinessProvider.notifier)
+            .markFailed(engine, error);
+        unawaited(
+          _serialize(() async {
+            await _stop();
+            state = state.copyWith(phase: LiveCaptionsPhase.error);
+          }),
+        );
+      },
       onLine: (line) => _appendLine(line),
       onLevel: (rms) {
         // Smooth + map to a 0..1 bar (silence threshold ≈ 350 RMS).
@@ -437,11 +568,24 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         levelSink.value = math.max(levelSink.value * 0.55, normalized);
       },
       onFatal: (message) {
-        state = state.copyWith(phase: LiveCaptionsPhase.idle, error: message);
+        unawaited(
+          _serialize(() async {
+            await _stop();
+            state = state.copyWith(
+              phase: LiveCaptionsPhase.error,
+              error: message,
+            );
+          }),
+        );
       },
     );
-    await run.start(exePath);
-    _active.add(run);
+    try {
+      await run.start(exePath);
+      _active.add(run);
+    } on Object {
+      streaming?.close();
+      rethrow;
+    }
   }
 
   void _appendLine(LiveCaptionLine line) {
@@ -489,7 +633,7 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 }
 
 /// One running capture process (one audio source).
-final class _CaptureRun {
+final class _CaptureRun implements LiveCaptionCapture {
   _CaptureRun({
     required this.ref,
     required this.source,
@@ -498,6 +642,8 @@ final class _CaptureRun {
     required this.onFatal,
     required this.onLevel,
     required this.streaming,
+    required this.whisperReady,
+    required this.onEngineFailure,
   });
 
   final Ref ref;
@@ -506,6 +652,8 @@ final class _CaptureRun {
   final void Function(LiveCaptionLine) onLine;
   final void Function(String) onFatal;
   final void Function(double rms) onLevel;
+  final Future<bool> Function() whisperReady;
+  final void Function(Object) onEngineFailure;
 
   /// Streaming sherpa engine (null = legacy whisper pipeline).
   final SherpaStreamingAsr? streaming;
@@ -559,7 +707,12 @@ final class _CaptureRun {
       onLevel(math.sqrt(sum / samples));
     }
     if (streaming != null) {
-      _handlePcmStreaming(chunk);
+      try {
+        _handlePcmStreaming(chunk);
+      } on Object catch (e, st) {
+        _log.warning('Nemotron decode failed: $e', e, st);
+        onEngineFailure(e);
+      }
       return;
     }
     for (final segment in _segmenter.feed(chunk)) {
@@ -594,23 +747,27 @@ final class _CaptureRun {
     _stopping = true;
     final engine = streaming;
     if (engine != null) {
-      // Emit whatever the recognizer is still holding, then release it.
-      final text = engine.decodeAndGetText();
-      if (text.isNotEmpty) {
-        onLine(
-          LiveCaptionLine(
-            offsetSeconds:
-                DateTime.now().difference(startedAt).inMilliseconds / 1000.0,
-            source: source,
-            text: text,
-          ),
-        );
+      try {
+        final text = engine.decodeAndGetText();
+        if (text.isNotEmpty) {
+          onLine(
+            LiveCaptionLine(
+              offsetSeconds:
+                  DateTime.now().difference(startedAt).inMilliseconds / 1000.0,
+              source: source,
+              text: text,
+            ),
+          );
+        }
+      } on Object catch (e, st) {
+        _log.warning('Nemotron flush failed: $e', e, st);
+      } finally {
+        engine.close();
       }
-      engine.close();
+    } else {
+      final tail = _segmenter.flush();
+      if (tail != null) _enqueue(tail);
     }
-    // Give the utterance in flight a chance to become a segment.
-    final tail = _segmenter.flush();
-    if (tail != null) _enqueue(tail);
     _process?.kill();
     _process = null;
     await _worker;
@@ -627,8 +784,9 @@ final class _CaptureRun {
     if (_isMostlySilent(segment.pcmBytes)) return;
     final wav = wrapWav(segment.pcmBytes);
     try {
-      // Ensure the service is up (idempotent, single-flight).
-      await ensureLocalAsrService();
+      if (!await whisperReady()) {
+        throw StateError('Local Whisper service is not ready');
+      }
       final map = await postWhisperTranscription(
         baseUrl: 'http://127.0.0.1:8000/v1',
         apiKey: 'local',
@@ -654,6 +812,7 @@ final class _CaptureRun {
       ref.read(liveCaptionsControllerProvider.notifier).queueTranslation(line);
     } on Object catch (e, st) {
       _log.warning('transcribe segment failed: $e', e, st);
+      if (!_stopping) onEngineFailure(e);
     }
   }
 

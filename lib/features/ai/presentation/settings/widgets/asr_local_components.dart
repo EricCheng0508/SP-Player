@@ -1,321 +1,529 @@
-/// Local ASR component status rows for the AI settings screen.
-///
-/// Mirrors [LocalComponentsSection]'s tiles but scoped to the ASR pair
-/// (runtime + model) and embedded inside the ASR provider card, so the user
-/// sees — right where they configure the engine — whether the local model is
-/// downloaded, with inline install/delete actions and live progress.
-library;
-
-import 'package:enjoy_player/core/theme/enjoy_icons.dart';
-
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:enjoy_player/core/logging/log.dart';
+import 'package:enjoy_player/core/theme/enjoy_icons.dart';
+import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
+import 'package:enjoy_player/features/asr/application/asr_failure_messages.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
+import 'package:enjoy_player/l10n/app_localizations.dart';
 
-/// Consumer stateful so a finished install can force a status refresh.
 class AsrLocalComponents extends ConsumerStatefulWidget {
-  const AsrLocalComponents({super.key, this.kinds = const []});
+  const AsrLocalComponents({
+    super.key,
+    this.kinds = const [],
+    this.onChanged,
+    this.allowArchiveImport = false,
+  });
 
-  /// Component kinds to render, e.g. the recognition pair
-  /// (asrRuntime + asrModel) or the offline-translation pair
-  /// (mtRuntime + mtModel) — both belong to the subtitle pipeline.
   final List<ComponentKind> kinds;
+  final VoidCallback? onChanged;
+  final bool allowArchiveImport;
 
   @override
   ConsumerState<AsrLocalComponents> createState() => _AsrLocalComponentsState();
 }
 
 class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
-  int _generation = 0;
+  final Set<String> _operations = {};
+  final Set<String> _cancelled = {};
+  bool _checking = false;
 
-  /// Specs to render, ordered as passed in [AsrLocalComponents.kinds].
-  List<ComponentSpec> get _specs =>
-      kComponentSpecs.where((s) => widget.kinds.contains(s.kind)).toList();
+  bool get _qwen => widget.kinds.any(
+    (kind) => const {
+      ComponentKind.qwenAsrRuntime,
+      ComponentKind.qwenAsrModel,
+      ComponentKind.qwenAlignerModel,
+    }.contains(kind),
+  );
 
-  /// Merge specs sharing a [ComponentSpec.uiGroupId] into one display row —
-  /// e.g. the qwen runtime+model pair shows as a single engine row. Groups
-  /// keep catalog order; singles pass through untouched.
   List<_ComponentUnit> get _units {
+    final kinds = {
+      ...widget.kinds,
+      if (_qwen) ComponentKind.qwenAsrModel,
+      if (_qwen) ComponentKind.qwenAlignerModel,
+    };
     final units = <_ComponentUnit>[];
     final byId = <String, _ComponentUnit>{};
-    for (final spec in _specs) {
-      final id = spec.uiGroupId;
-      if (id == null) {
-        units.add(_ComponentUnit(specs: [spec]));
-        continue;
-      }
-      final existing = byId[id];
-      if (existing == null) {
-        final unit = _ComponentUnit(specs: [spec]);
-        byId[id] = unit;
-        units.add(unit);
+    for (final spec in kComponentSpecs) {
+      if (!kinds.contains(spec.kind) || spec.isBundled) continue;
+      final id = spec.uiGroupId ?? spec.kind.name;
+      final unit = byId[id];
+      if (unit == null) {
+        final next = _ComponentUnit(id, [spec]);
+        byId[id] = next;
+        units.add(next);
       } else {
-        existing.specs.add(spec);
+        unit.specs.add(spec);
       }
     }
     return units;
   }
 
-  Future<void> _install(ComponentSpec spec) async {
-    final store = ref.read(componentStoreProvider);
-    final progress = ref.read(componentProgressProvider.notifier);
-    final messenger = ScaffoldMessenger.of(context);
+  void _refresh() {
+    if (!mounted) return;
+    ref.invalidate(componentInstalledProvider);
+    ref.invalidate(qwenAsrReadinessProvider);
+    widget.onChanged?.call();
+  }
+
+  Future<void> _installUnit(_ComponentUnit unit, {bool archive = false}) async {
+    final map = ref.read(componentProgressProvider);
+    if (_operations.contains(unit.id) || unit.activeProgress(map) != null)
+      return;
+    setState(() => _operations.add(unit.id));
+    _cancelled.remove(unit.id);
+    final l10n = AppLocalizations.of(context)!;
+    ComponentSpec? current;
     try {
-      // Feed the notifier so the tile swaps the button for a live progress
-      // bar — with a no-op callback the download ran invisible and every
-      // further click just awaited the same single-flight future.
-      await store.install(spec, (p) => progress.update(spec.kind, p));
-      messenger.showSnackBar(
-        SnackBar(content: Text('${spec.displayName} 安装完成')),
-      );
-    } on Object catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('${spec.displayName} 安装失败：$e')),
-      );
-    } finally {
-      if (mounted) setState(() => _generation++);
-    }
-  }
-
-  /// Installs every missing spec of a merged group row, in order.
-  Future<void> _installUnit(_ComponentUnit unit) async {
-    for (final spec in unit.specs) {
-      if (ref.read(componentStoreProvider).isInstalled(spec)) continue;
-      await _install(spec);
-    }
-  }
-
-  void _cancel(ComponentSpec spec) {
-    ref.read(componentStoreProvider).cancel(spec.kind);
-    ref
-        .read(componentProgressProvider.notifier)
-        .update(
+      await ref.read(componentRootSettingProvider.future);
+      if (!mounted) return;
+      final store = ref.read(componentStoreProvider);
+      final notifier = ref.read(componentProgressProvider.notifier);
+      for (final spec in unit.specs) {
+        if (_cancelled.contains(unit.id)) break;
+        if (store.isInstalled(spec)) continue;
+        if (archive && (!spec.extract || spec.files.isEmpty)) continue;
+        current = spec;
+        String? path;
+        if (archive) {
+          final picked = await FilePicker.pickFile(
+            type: FileType.custom,
+            allowedExtensions: ['zip'],
+          );
+          path = picked?.path;
+          if (path == null || !mounted) return;
+        }
+        notifier.update(
           spec.kind,
-          const ComponentProgress(
-            phase: ComponentDownloadPhase.failed,
-            error: '已取消',
+          ComponentProgress(
+            phase: archive
+                ? ComponentDownloadPhase.extracting
+                : ComponentDownloadPhase.downloading,
+            fileLabel: spec.displayName,
           ),
         );
+        void update(ComponentProgress progress) {
+          notifier.update(spec.kind, progress);
+        }
+
+        if (archive) {
+          await store.importArchive(spec, path!, update);
+          break;
+        }
+        await store.install(spec, update);
+      }
+    } on Object catch (error, stack) {
+      logNamed(
+        'local.components',
+      ).warning('component installation failed', error, stack);
+      if (mounted && current != null) {
+        final notifier = ref.read(componentProgressProvider.notifier);
+        final previous = ref.read(componentProgressProvider)[current.kind];
+        notifier.update(
+          current.kind,
+          ComponentProgress(
+            phase: ComponentDownloadPhase.failed,
+            fileLabel: previous?.fileLabel ?? current.displayName,
+            receivedBytes: previous?.receivedBytes ?? 0,
+            totalBytes: previous?.totalBytes ?? 0,
+            error: _cancelled.contains(unit.id)
+                ? l10n.localComponentCancelled
+                : l10n.localComponentInstallFailed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _operations.remove(unit.id));
+        _refresh();
+      }
+    }
   }
 
   void _cancelUnit(_ComponentUnit unit) {
+    _cancelled.add(unit.id);
+    final store = ref.read(componentStoreProvider);
     for (final spec in unit.specs) {
-      _cancel(spec);
+      store.cancel(spec.kind);
     }
   }
 
-  Future<void> _delete(ComponentSpec spec) async {
-    final rootMessenger = ScaffoldMessenger.of(context);
+  Future<void> _deleteUnit(_ComponentUnit unit) async {
+    if (_operations.contains(unit.id)) return;
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text('删除 ${spec.displayName}？'),
-        content: const Text('删除后需要重新下载才能继续本地识别。'),
+      builder: (context) => AlertDialog(
+        title: Text(l10n.localComponentDeleteTitle(unit.label(l10n))),
+        content: Text(l10n.localComponentDeleteDescription),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('取消'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.localComponentCancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('删除'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.localComponentDelete),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
-    final store = ref.read(componentStoreProvider);
-    final messenger = rootMessenger;
+    if (confirmed != true || !mounted) return;
+    setState(() => _operations.add(unit.id));
     try {
-      await store.remove(spec);
-      messenger.showSnackBar(
-        SnackBar(content: Text('${spec.displayName} 已删除')),
-      );
-    } on Object catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('删除失败：$e')));
+      await ref.read(componentRootSettingProvider.future);
+      if (!mounted) return;
+      final store = ref.read(componentStoreProvider);
+      for (final spec in unit.specs) {
+        if (!spec.isBundled && store.isInstalled(spec))
+          await store.remove(spec);
+      }
+    } on Object catch (error, stack) {
+      logNamed(
+        'local.components',
+      ).warning('component removal failed', error, stack);
+      if (mounted)
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(l10n.errorGenericLoadFailed)));
     } finally {
-      if (mounted) setState(() => _generation++);
+      if (mounted) {
+        setState(() => _operations.remove(unit.id));
+        _refresh();
+      }
     }
   }
 
-  /// Deletes every installed spec of a merged group row after one confirm.
-  Future<void> _deleteUnit(_ComponentUnit unit) async {
-    final store = ref.read(componentStoreProvider);
-    final installedSpecs = unit.specs
-        .where(store.isInstalled)
-        .toList(growable: false);
-    if (installedSpecs.isEmpty) return;
-    await _delete(installedSpecs.first);
-    for (final spec in installedSpecs.skip(1)) {
-      try {
-        await ref.read(componentStoreProvider).remove(spec);
-      } on Object {
-        break;
+  Future<void> _checkQwen({bool restart = false}) async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    try {
+      final service = await ref.read(qwenAsrServiceProvider.future);
+      if (!mounted) return;
+      if (restart) {
+        await service.restart();
+      } else {
+        for (final kind in [
+          ComponentKind.qwenAsrModel,
+          ComponentKind.qwenAlignerModel,
+        ]) {
+          await service.store.verifyInstalled(specOf(kind));
+        }
+      }
+    } on QwenAsrFailure catch (error) {
+      if (mounted)
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              asrMessageForKey(AppLocalizations.of(context)!, error.messageKey),
+            ),
+          ),
+        );
+    } on Object catch (error, stack) {
+      logNamed(
+        'local.components',
+      ).warning('Qwen verification failed', error, stack);
+      if (mounted)
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.errorGenericLoadFailed),
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _checking = false);
+        _refresh();
       }
     }
-    if (mounted) setState(() => _generation++);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final progressMap = ref.watch(
-      componentProgressProvider,
-    ); // keep progress rebuilds live
-    final store = ref.watch(componentStoreProvider);
-
+    final l10n = AppLocalizations.of(context)!;
+    final root = ref.watch(componentRootSettingProvider);
+    if (root.isLoading) return Text(l10n.loading);
+    if (root.hasError) return Text(l10n.errorGenericLoadFailed);
+    final installed = ref.watch(componentInstalledProvider);
+    final progress = ref.watch(componentProgressProvider);
+    ref.listen(componentProgressProvider, (previous, next) {
+      if (next.entries.any(
+        (entry) =>
+            entry.value.phase == ComponentDownloadPhase.done &&
+            previous?[entry.key]?.phase != ComponentDownloadPhase.done,
+      )) {
+        ref.invalidate(componentInstalledProvider);
+        ref.invalidate(qwenAsrReadinessProvider);
+      }
+    });
+    if (_qwen) {
+      ref.listen(qwenAsrReadinessProvider, (previous, next) {
+        if (next.asData?.value.isReady == true &&
+            previous?.asData?.value.isReady != true &&
+            !(ref.read(
+                      componentInstalledProvider,
+                    )[ComponentKind.qwenAsrModel] ==
+                    true &&
+                ref.read(
+                      componentInstalledProvider,
+                    )[ComponentKind.qwenAlignerModel] ==
+                    true)) {
+          ref.invalidate(componentInstalledProvider);
+          ref.invalidate(qwenAsrReadinessProvider);
+        }
+      });
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final unit in _units)
-          _AsrComponentTile(
-            key: ValueKey('${unit.specs.first.kind.name}-$_generation'),
-            label: unit.label,
-            sizeHint: unit.sizeHint,
-            note: unit.note,
-            installed: unit.specs.every(store.isInstalled),
-            progress: unit.progressOf(progressMap),
-            onInstall: () => _installUnit(unit),
-            onCancel: () => _cancelUnit(unit),
-            onDelete: () => _deleteUnit(unit),
-            theme: theme,
+        if (_qwen)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              l10n.qwenRuntimeBundled,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        for (final unit in _units) _buildUnit(unit, installed, progress, l10n),
+        if (_qwen) _buildQwenReadiness(installed, progress, l10n),
+      ],
+    );
+  }
+
+  Widget _buildQwenReadiness(
+    Map<ComponentKind, bool> installed,
+    Map<ComponentKind, ComponentProgress> progress,
+    AppLocalizations l10n,
+  ) {
+    final readiness = ref.watch(qwenAsrReadinessProvider);
+    final value = readiness.isLoading ? null : readiness.asData?.value;
+    final modelsInstalled =
+        installed[ComponentKind.qwenAsrModel] == true &&
+        installed[ComponentKind.qwenAlignerModel] == true;
+    final ready = modelsInstalled && value?.isReady == true;
+    final loading =
+        _checking || readiness.isLoading || value?.errorKey == null && !ready;
+    final status = loading
+        ? l10n.qwenLoading
+        : ready
+        ? l10n.liveEngineReady
+        : l10n.liveEngineLoadFailed;
+    final devices = value?.health;
+    final hardware = ready
+        ? l10n.qwenHardware(
+            '${devices?['asr_device'] ?? '—'}',
+            '${devices?['aligner_device'] ?? '—'}',
+          )
+        : null;
+    final busy =
+        _checking ||
+        _operations.isNotEmpty ||
+        _units.any((unit) => unit.activeProgress(progress) != null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l10n.qwenLoadStatus(status),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (!loading && value?.errorKey != null)
+          Text(
+            asrMessageForKey(l10n, value!.errorKey),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        if (hardware != null)
+          Tooltip(
+            message: hardware,
+            child: Text(
+              hardware,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        if (!modelsInstalled)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: busy ? null : () => _checkQwen(),
+              child: Text(l10n.qwenVerifyFiles),
+            ),
+          )
+        else if (!ready && !loading)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: busy ? null : () => _checkQwen(restart: true),
+              child: Text(l10n.qwenRetryLoading),
+            ),
           ),
       ],
     );
   }
+
+  Widget _buildUnit(
+    _ComponentUnit unit,
+    Map<ComponentKind, bool> installed,
+    Map<ComponentKind, ComponentProgress> map,
+    AppLocalizations l10n,
+  ) {
+    final theme = Theme.of(context);
+    final complete = unit.specs.every((spec) => installed[spec.kind] == true);
+    final partial = unit.specs.any((spec) => installed[spec.kind] == true);
+    final active = unit.activeProgress(map);
+    final failed = complete ? null : unit.failedProgress(map);
+    final busy = active != null || _operations.contains(unit.id);
+    final progress = active?.$2 ?? failed?.$2;
+    final detail = progress == null
+        ? null
+        : [
+            (active ?? failed)!.$1.displayName,
+            if (progress.fileLabel.isNotEmpty) progress.fileLabel,
+            '${_formatBytes(progress.receivedBytes)} / ${_formatBytes(progress.totalBytes)}',
+            if (progress.speedBps != null)
+              '${_formatBytes(progress.speedBps!)}/s',
+          ].join(' · ');
+    final status = complete
+        ? l10n.localComponentVerified
+        : partial
+        ? l10n.localComponentPartial
+        : l10n.localComponentMissing;
+    final archive =
+        widget.allowArchiveImport &&
+        unit.specs.any(
+          (spec) =>
+              spec.extract &&
+              spec.files.isNotEmpty &&
+              installed[spec.kind] != true,
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                complete ? EnjoyIcons.checkCircle : EnjoyIcons.download,
+                size: 22,
+                color: complete
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(unit.label(l10n), style: theme.textTheme.bodyMedium),
+                    Text(
+                      '$status · ${unit.sizeHint}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (busy)
+                TextButton(
+                  onPressed: active == null ? null : () => _cancelUnit(unit),
+                  child: Text(l10n.localComponentCancel),
+                )
+              else if (complete)
+                IconButton(
+                  tooltip: l10n.localComponentDelete,
+                  icon: const Icon(EnjoyIcons.delete),
+                  onPressed: () => _deleteUnit(unit),
+                )
+              else
+                FilledButton.tonal(
+                  onPressed: _checking ? null : () => _installUnit(unit),
+                  child: Text(
+                    failed != null
+                        ? l10n.retry
+                        : partial
+                        ? l10n.localComponentResume
+                        : l10n.localComponentDownload,
+                  ),
+                ),
+            ],
+          ),
+          if (busy) ...[
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: active?.$2.fraction),
+          ],
+          if (detail != null)
+            Tooltip(
+              message: detail,
+              child: Text(
+                detail,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          if (failed != null)
+            Text(
+              l10n.localComponentFailure(
+                failed.$2.error ?? l10n.localComponentInstallFailed,
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          if (!busy && !complete && archive)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => _installUnit(unit, archive: true),
+                child: Text(l10n.liveEngineImportZip),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
-/// One display row: a single spec, or several specs merged by [uiGroupId].
 class _ComponentUnit {
-  _ComponentUnit({required this.specs});
-
+  _ComponentUnit(this.id, this.specs);
+  final String id;
   final List<ComponentSpec> specs;
-
-  /// Group label when merged; the single spec's own name otherwise.
-  String get label => specs.first.uiGroupLabel ?? specs.first.displayName;
-
-  /// Combined group size hint when merged; the spec hint otherwise.
+  String label(AppLocalizations l10n) => id == 'qwenAsr'
+      ? l10n.qwenModelGroup
+      : specs.first.uiGroupLabel ?? specs.first.displayName;
   String get sizeHint => specs.first.uiGroupSizeHint ?? specs.first.sizeHint;
 
-  /// Capability note for merged rows; null for plain singles.
-  String? get note => specs.first.uiGroupNote;
-
-  /// Progress of whichever spec is currently downloading (if any).
-  ComponentProgress? progressOf(Map<ComponentKind, ComponentProgress> map) {
+  (ComponentSpec, ComponentProgress)? activeProgress(
+    Map<ComponentKind, ComponentProgress> map,
+  ) {
     for (final spec in specs) {
-      final p = map[spec.kind];
-      if (p != null &&
-          (p.phase == ComponentDownloadPhase.downloading ||
-              p.phase == ComponentDownloadPhase.extracting)) {
-        return p;
-      }
+      final value = map[spec.kind];
+      if (value != null &&
+          (value.phase == ComponentDownloadPhase.downloading ||
+              value.phase == ComponentDownloadPhase.extracting))
+        return (spec, value);
+    }
+    return null;
+  }
+
+  (ComponentSpec, ComponentProgress)? failedProgress(
+    Map<ComponentKind, ComponentProgress> map,
+  ) {
+    for (final spec in specs) {
+      final value = map[spec.kind];
+      if (value?.phase == ComponentDownloadPhase.failed) return (spec, value!);
     }
     return null;
   }
 }
 
-class _AsrComponentTile extends StatelessWidget {
-  const _AsrComponentTile({
-    super.key,
-    required this.label,
-    required this.sizeHint,
-    required this.installed,
-    required this.progress,
-    required this.onInstall,
-    required this.onCancel,
-    required this.onDelete,
-    required this.theme,
-    this.note,
-  });
-
-  final String label;
-  final String sizeHint;
-
-  /// Optional one-line capability note (merged engine rows only).
-  final String? note;
-  final bool installed;
-  final ComponentProgress? progress;
-  final VoidCallback onInstall;
-  final VoidCallback onCancel;
-  final VoidCallback onDelete;
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = this.progress;
-    final downloading =
-        progress != null &&
-        (progress.phase == ComponentDownloadPhase.downloading ||
-            progress.phase == ComponentDownloadPhase.extracting);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Icon(
-            installed ? EnjoyIcons.checkCircle : EnjoyIcons.download,
-            size: 22,
-            color: installed
-                ? theme.colorScheme.primary
-                : theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: theme.textTheme.bodyMedium),
-                if (note != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    note!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 2),
-                Text(
-                  installed ? '已安装 · $sizeHint' : '未安装 · $sizeHint',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                if (downloading) ...[
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    value: progress.fraction,
-                    minHeight: 4,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${progress.fileLabel.isEmpty ? '' : '${progress.fileLabel} · '}'
-                    '${(progress.receivedBytes / 1e6).toStringAsFixed(0)}'
-                    '/'
-                    '${(progress.totalBytes / 1e6).toStringAsFixed(0)} MB'
-                    '${(progress.speedBps ?? 0) > 0 ? ' · ${(progress.speedBps! / 1e6).toStringAsFixed(1)} MB/s' : ''}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (installed)
-            IconButton(
-              tooltip: '删除',
-              icon: const Icon(EnjoyIcons.delete),
-              onPressed: onDelete,
-            )
-          else if (downloading)
-            TextButton(onPressed: onCancel, child: const Text('取消'))
-          else
-            FilledButton.tonal(onPressed: onInstall, child: const Text('下载')),
-        ],
-      ),
-    );
-  }
+String _formatBytes(int bytes) {
+  if (bytes >= 1000000000)
+    return '${(bytes / 1000000000).toStringAsFixed(2)} GB';
+  if (bytes >= 1000000) return '${(bytes / 1000000).toStringAsFixed(1)} MB';
+  if (bytes >= 1000) return '${(bytes / 1000).toStringAsFixed(1)} KB';
+  return '$bytes B';
 }

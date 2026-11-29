@@ -1,0 +1,3773 @@
+#![allow(dead_code)]
+
+pub const LOG2_E: f32 = std::f32::consts::LOG2_E;
+
+const HALF_AT: &str = "\
+fn half_at(v: vec2<f32>, i: u32) -> f32 { return select(v.y, v.x, (i & 1u) == 0u); }
+";
+
+/// `rms_norm_f16` — one workgroup per row, block tree reduction over `LAST`.
+///
+/// Bits that matter: `local += vx*vx + vy*vy` per `__half2` word (the odd/even
+/// tail is irrelevant because every model dim is even), the `s`-halving tree, and
+/// the two passes reading `x` twice.
+pub fn rms_norm(last: usize, bs: usize) -> String {
+    assert!(last % 2 == 0 && last >= bs, "rms_norm: last must be even and >= bs");
+    format!(
+        "{HALF_AT}
+struct Cfg {{ eps: f32, _a: f32, _b: f32, _c: f32 }};
+
+@group(0) @binding(0) var<storage, read>       X:   array<u32>;
+@group(0) @binding(1) var<storage, read>       Wt:  array<u32>;
+@group(0) @binding(2) var<storage, read_write> Out: array<u32>;
+@group(0) @binding(3) var<uniform>             cfg: Cfg;
+
+const LAST: u32 = {last}u;
+const BS: u32 = {bs}u;
+const LAST2: u32 = {last2}u;
+
+var<workgroup> red: array<f32, {bs}>;
+
+@compute @workgroup_size({bs})
+fn rms_norm(@builtin(workgroup_id) wgid: vec3<u32>,
+            @builtin(local_invocation_id) lid: vec3<u32>) {{
+    // row = workgroup id: decode dispatches one row; prefill dispatches s rows
+    // of a [s, LAST] activation.  The reduction order is row-independent.
+    let row = wgid.x * LAST2;
+    var local = 0.0;
+    for (var j = lid.x; j < LAST2; j = j + BS) {{
+        let v = unpack2x16float(X[row + j]);
+        local = local + (v.x * v.x + v.y * v.y);
+    }}
+    red[lid.x] = local;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{ red[lid.x] = red[lid.x] + red[lid.x + s]; }}
+        workgroupBarrier();
+    }}
+    let inv_rms = inverseSqrt(red[0] / f32(LAST) + cfg.eps);
+    workgroupBarrier();
+    for (var j = lid.x; j < LAST2; j = j + BS) {{
+        let xv = unpack2x16float(X[row + j]);
+        let wv = unpack2x16float(Wt[j]);
+        Out[row + j] = pack2x16float(vec2<f32>(
+            xv.x * inv_rms * wv.x,
+            xv.y * inv_rms * wv.y));
+    }}
+}}
+",
+        last2 = last / 2
+    )
+}
+
+/// [`gemv`] with a split-K dimension: `splits` workgroups (distinguished by
+/// `wgid.z`) each own a contiguous range of the row's K granules and write an f32
+/// partial, which [`gemv_merge`] combines.
+///
+/// **Measured and rejected** (`gemv_bench`, 2026-09-14): splitting K does not buy
+/// the parallelism the shapes lack — `o_proj` gets *slower* (64 vs 82 GB/s) and
+/// the other shapes are 0.96-1.01x, because the extra dispatch and the partial
+/// traffic cost more than the added workgroups.  Kept only as the bench's A/B
+/// variant; do not wire it into the decoder.  (Also not bit-identical: the
+/// per-lane accumulator covers a sub-range of K.)
+pub fn gemv_split(n: usize, k: usize, subgroup: bool, splits: usize) -> String {
+    assert_eq!(n % 8, 0, "gemv_split: rows must be a multiple of 8");
+    assert_eq!(k % 8, 0, "gemv_split: k must be a multiple of 8");
+    let kg = k / 8;
+    assert_eq!(kg % 32, 0, "gemv_split: k/8 must be a multiple of 32");
+    let granules_per_lane = kg / 32;
+    assert_eq!(granules_per_lane % splits, 0, "gemv_split: granules/lane must divide by splits");
+    let gpt = granules_per_lane / splits;
+
+    let subgroup_body = if subgroup {
+        "    var t = v;
+    t = t + subgroupShuffleXor(t, 16u);
+    t = t + subgroupShuffleXor(t, 8u);
+    t = t + subgroupShuffleXor(t, 4u);
+    t = t + subgroupShuffleXor(t, 2u);
+    t = t + subgroupShuffleXor(t, 1u);
+    return t;"
+    } else {
+        "    let wb = lid & 0xFFFFFFE0u;
+    bt0[lid] = v;
+    workgroupBarrier();
+    var t = bt0[lid] + bt0[wb + (lane ^ 16u)];
+    bt1[lid] = t;
+    workgroupBarrier();
+    t = bt1[lid] + bt1[wb + (lane ^ 8u)];
+    bt0[lid] = t;
+    workgroupBarrier();
+    t = bt0[lid] + bt0[wb + (lane ^ 4u)];
+    bt1[lid] = t;
+    workgroupBarrier();
+    t = bt1[lid] + bt1[wb + (lane ^ 2u)];
+    bt0[lid] = t;
+    workgroupBarrier();
+    t = bt0[lid] + bt0[wb + (lane ^ 1u)];
+    return t;"
+    };
+    let bfly_scratch = if subgroup {
+        ""
+    } else {
+        "var<workgroup> bt0: array<f32, 256>;
+var<workgroup> bt1: array<f32, 256>;
+"
+    };
+    let mut body = String::new();
+    for g in 0..gpt {
+        body.push_str(&format!(
+            "        let wv{g} = Wt[wbase + (sp * {gpt}u + {g}u) * 32u + lane];\n\
+             \x20        let xv{g} = X[(sp * {gpt}u + {g}u) * 32u + lane];\n",
+        ));
+        for c in 0..4 {
+            let sel = ["x", "y", "z", "w"][c];
+            body.push_str(&format!(
+                "        let w{g}{c} = unpack2x16float(wv{g}.{sel});\n\
+                 \x20        let x{g}{c} = unpack2x16float(xv{g}.{sel});\n\
+                 \x20        a{c} = fma(w{g}{c}.x, x{g}{c}.x, fma(w{g}{c}.y, x{g}{c}.y, a{c}));\n",
+            ));
+        }
+    }
+    format!(
+        "@group(0) @binding(0) var<storage, read>       Wt: array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read>       X:  array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read_write> P:  array<f32>;
+
+const KG: u32 = {kg}u;
+const SPLITS: u32 = {splits}u;
+const SUBGROUP: u32 = {subgroup_lit}u;
+
+{bfly_scratch}var<workgroup> rows_out: array<f32, 8>;
+
+fn bfly(v: f32, lid: u32, lane: u32) -> f32 {{
+{subgroup_body}
+}}
+
+@compute @workgroup_size(256)
+fn gemv(@builtin(workgroup_id) workgroup_id: vec3<u32>,
+        @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let lane = lid.x & 31u;
+    let warp = lid.x >> 5u;
+    let row = workgroup_id.x * 8u + warp;
+    let sp = workgroup_id.z;
+    let wbase = row * KG;
+    var a0 = 0.0; var a1 = 0.0; var a2 = 0.0; var a3 = 0.0;
+    {{
+{body}    }}
+    let acc = (a0 + a1) + (a2 + a3);
+    let r = bfly(acc, lid.x, lane);
+    if (lane == 0u) {{ rows_out[warp] = r; }}
+    workgroupBarrier();
+    if (lid.x < 8u) {{
+        P[(workgroup_id.x * 8u + lid.x) * SPLITS + sp] = rows_out[lid.x];
+    }}
+}}
+",
+        subgroup_lit = u32::from(subgroup),
+    )
+}
+
+/// Combine the [`gemv_split`] partials: `Y[i] = sum_s P[i*SPLITS + s]`, plus the
+/// residual word when `accum`.  One thread per packed f16 output word (two rows).
+pub fn gemv_merge(accum: bool) -> String {
+    format!(
+        "struct Cfg {{ words: u32, splits: u32 }};
+
+@group(0) @binding(0) var<storage, read>       P: array<f32>;
+@group(0) @binding(1) var<storage, read_write> Y: array<u32>;
+@group(0) @binding(2) var<uniform>             cfg: Cfg;
+
+const ACCUM: u32 = {accum}u;
+
+@compute @workgroup_size(256)
+fn gemv_merge(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if (i >= cfg.words) {{ return; }}
+    var va = 0.0;
+    var vb = 0.0;
+    for (var s = 0u; s < cfg.splits; s = s + 1u) {{
+        va = va + P[(2u * i) * cfg.splits + s];
+        vb = vb + P[(2u * i + 1u) * cfg.splits + s];
+    }}
+    if (ACCUM == 1u) {{
+        let old = unpack2x16float(Y[i]);
+        va = va + old.x;
+        vb = vb + old.y;
+    }}
+    Y[i] = pack2x16float(vec2<f32>(va, vb));
+}}
+",
+        accum = u32::from(accum),
+    )
+}
+
+/// `gemv_f16` -- warp-per-row, `uint4` (8-half) lane-strided loads on both the
+/// weight row and the activation vector, four independent f32 accumulators,
+/// 5-round xor butterfly over 32-lane warps, residual add folded into the epilogue.
+///
+/// `n` must be a multiple of 8 (all model shapes are) so no partial workgroup
+/// exists; `k/8` must be a multiple of 32 so the granule loop divides evenly.
+pub fn gemv(n: usize, k: usize, accum: bool, subgroup: bool, rows_per_wg: usize) -> String {
+    gemv_impl(n, k, accum, subgroup, rows_per_wg, 1, false)
+}
+
+/// [`gemv`] with `rows_per_warp` rows per warp instead of one.
+///
+/// One warp per row is fixed by the alignment contract -- each lane owns words
+/// `lane, lane+32, ...` of its row and the xor butterfly combines the 32 lanes in
+/// a fixed tree -- but *how many rows a warp walks* is not: a warp that walks each
+/// of its rows in turn produces every row with the same lane mapping, the same
+/// add order and the same butterfly, so this is bit-identical at any value.
+///
+/// Why it is worth a knob: the warp count per dispatch is `rows / rows_per_warp`,
+/// and this part holds 64 warps per SM (960 across 15).  `o_proj` and `down_proj`
+/// are 1024 rows, so at one row per warp they need 1024 warps -- 1.07 waves, and
+/// the leaked 0.07 is a *latency*-bound tail of 64 warps that cannot saturate
+/// DRAM.  Two rows per warp is 512 warps in one wave.  Whether that is what the
+/// 204 GB/s is, or whether it is a fixed per-dispatch ramp, is what
+/// `gemv_bench`'s `rpw2` column answers.
+pub fn gemv_rpwr(
+    n: usize,
+    k: usize,
+    accum: bool,
+    subgroup: bool,
+    rows_per_wg: usize,
+    rows_per_warp: usize,
+) -> String {
+    gemv_impl(n, k, accum, subgroup, rows_per_wg, rows_per_warp, false)
+}
+
+/// [`gemv`] reading an **int8-resident** weight (the M3 layout): the same
+/// granule, lane map, unroll, accumulators, butterfly and epilogue as the f16
+/// kernel — `KG` is still `k/8`, a granule still covers 8 values — with the
+/// weight word now a `vec2<u32>` of 8 int8 and a per-row f32 scale bound
+/// alongside.  Per value the kernel computes `f16(q * scale[row])`: the two
+/// half-products are formed in f32 and rounded to f16 by `pack2x16float`
+/// (round-to-nearest-even, the same rounding the host dequant `half::from_f32`
+/// applies), then fed to the f32 fma.  So this kernel consumes exactly the
+/// values M2 materialized, in exactly the f16 kernel's order — the decode
+/// arithmetic is unchanged and only the bytes on the bus are half.
+///
+/// Layout: row `r`'s bytes start at word `r * KG` of `Wt` (each byte of a word
+/// is value `4*word + j`, LSB first — the file's own sequence, no repacking);
+/// `cols` being a multiple of 4 keeps rows word-aligned, and `k % 8 == 0` keeps
+/// the granule grid exact.
+pub fn gemv_w8(n: usize, k: usize, accum: bool, subgroup: bool, rows_per_wg: usize) -> String {
+    gemv_impl(n, k, accum, subgroup, rows_per_wg, 1, true)
+}
+
+/// [`gemv_w8`] with `rows_per_warp` rows per warp — [`gemv_rpwr`]'s knob on the
+/// int8 kernel, bit-identical for the same reason the f16 one is.
+pub fn gemv_w8_rpwr(
+    n: usize,
+    k: usize,
+    accum: bool,
+    subgroup: bool,
+    rows_per_wg: usize,
+    rows_per_warp: usize,
+) -> String {
+    gemv_impl(n, k, accum, subgroup, rows_per_wg, rows_per_warp, true)
+}
+
+/// The shared GEMV tile body: the eight prefetch loads of one iteration come
+/// first, then per granule the weight unpack, the activation unpack and the
+/// four fma lines — the same lines in both modes, so value `j` of a granule
+/// feeds accumulator `j/2` identically whichever form the weights came in.
+/// `xsrc` names the activation array (`X`, global, in `gemv`; the staged `xs`
+/// workgroup array in `gemv_norm`); `wbase`, `i`, `s` and `q8` are the caller's.
+fn gemv_tile_body(w8: bool, xsrc: &str) -> String {
+    let mut body = String::new();
+    for t in 0..4 {
+        let off = ["", " + 32u", " + 64u", " + 96u"][t];
+        body.push_str(&format!(
+            "        let wv{t} = Wt[wbase + i{off}];\n        let xv{t} = {xsrc}[i{off}];\n"
+        ));
+    }
+    for t in 0..4 {
+        for wi in 0..4 {
+            if w8 {
+                // `wv.{comp}` holds values 4*wi..4*wi+3; the pair for `w{t}{wi}`
+                // is the first two of them, each `f16(q * s)` via pack2x16float
+                // (round-to-nearest-even — the host dequant's own rounding).
+                let (comp, sha, shb) =
+                    [("x", 24u32, 16u32), ("x", 8, 0), ("y", 24, 16), ("y", 8, 0)][wi];
+                body.push_str(&format!(
+                    "        let w{t}{wi} = unpack2x16float(pack2x16float(vec2<f32>(q8(wv{t}.{comp}, {sha}u) * s, q8(wv{t}.{comp}, {shb}u) * s)));\n"
+                ));
+            } else {
+                let comp = ["x", "y", "z", "w"][wi];
+                body.push_str(&format!(
+                    "        let w{t}{wi} = unpack2x16float(wv{t}.{comp});\n"
+                ));
+            }
+            let xcomp = ["x", "y", "z", "w"][wi];
+            body.push_str(&format!(
+                "        let x{t}{wi} = unpack2x16float(xv{t}.{xcomp});\n"
+            ));
+        }
+        for a in 0..4 {
+            body.push_str(&format!(
+                "        a{a} = fma(w{t}{a}.x, x{t}{a}.x, fma(w{t}{a}.y, x{t}{a}.y, a{a}));\n"
+            ));
+        }
+    }
+    body.push_str("        i = i + 128u;\n");
+    body
+}
+
+fn gemv_impl(
+    n: usize,
+    k: usize,
+    accum: bool,
+    subgroup: bool,
+    rows_per_wg: usize,
+    rows_per_warp: usize,
+    w8: bool,
+) -> String {
+    assert_eq!(n % 8, 0, "gemv: rows must be a multiple of 8");
+    let kg = k / 8;
+    assert_eq!(kg % 32, 0, "gemv: k/8 must be a multiple of 32");
+    assert_eq!(k % 8, 0, "gemv: k must be a multiple of 8");
+    let tiles = kg / 32;
+    assert_eq!(tiles % 4, 0, "gemv: k/256 must be a multiple of 4 (unrolled x4)");
+    // One warp per row is what fixes the reduction tree, so `rows_per_wg` only
+    // chooses how many rows share a workgroup -- and therefore how many
+    // workgroups the dispatch has.  Every warp still walks its own row with the
+    // same lane->word mapping and the same xor butterfly; only the
+    // workgroup-level bookkeeping moves.  Row `r` is written by the warp that
+    // owns it either way, so the arithmetic (and the bits) are unchanged.
+    assert!(
+        rows_per_wg.is_power_of_two() && (2..=32).contains(&rows_per_wg),
+        "gemv: rows_per_wg must be 2/4/8/16/32"
+    );
+    assert_eq!(n % rows_per_wg, 0, "gemv: rows must be a multiple of rows_per_wg");
+    assert!(
+        rows_per_warp.is_power_of_two() && (1..=4).contains(&rows_per_warp),
+        "gemv: rows_per_warp must be 1/2/4"
+    );
+    assert_eq!(n % rows_per_warp, 0, "gemv: rows must be a multiple of rows_per_warp");
+    let rows_per_wg_tot = rows_per_wg * rows_per_warp;
+    let threads = rows_per_wg * 32;
+    let accum_lit = if accum { 1u32 } else { 0u32 };
+    let subgroup_lit = if subgroup { 1u32 } else { 0u32 };
+    let subgroup_body = if subgroup {
+        "    var t = v;
+    t = t + subgroupShuffleXor(t, 16u);
+    t = t + subgroupShuffleXor(t, 8u);
+    t = t + subgroupShuffleXor(t, 4u);
+    t = t + subgroupShuffleXor(t, 2u);
+    t = t + subgroupShuffleXor(t, 1u);
+    return t;"
+    } else {
+        "    let wb = lid & 0xFFFFFFE0u;
+    bt0[lid] = v;
+    workgroupBarrier();
+    var t = bt0[lid] + bt0[wb + (lane ^ 16u)];
+    bt1[lid] = t;
+    workgroupBarrier();
+    t = bt1[lid] + bt1[wb + (lane ^ 8u)];
+    bt0[lid] = t;
+    workgroupBarrier();
+    t = bt0[lid] + bt0[wb + (lane ^ 4u)];
+    bt1[lid] = t;
+    workgroupBarrier();
+    t = bt1[lid] + bt1[wb + (lane ^ 2u)];
+    bt0[lid] = t;
+    workgroupBarrier();
+    t = bt0[lid] + bt0[wb + (lane ^ 1u)];
+    return t;"
+    };
+    let bfly_scratch = if subgroup {
+        ""
+    } else {
+        "var<workgroup> bt0: array<f32, THREADS>;
+var<workgroup> bt1: array<f32, THREADS>;
+"
+    };
+    // The two weight forms share every structural constant — `KG` is `k/8`
+    // granules of 8 values in both, so the lane map, the unroll, the
+    // accumulators and the reduction tree are one shader; only the weight word
+    // (8 f16 in a vec4, 8 int8 in a vec2), the per-value unpack and the scale
+    // binding differ.
+    let (wty, sbind, q8fn, sload) = if w8 {
+        (
+            "vec2<u32>",
+            "@group(0) @binding(3) var<storage, read>       S:  array<f32>;\n",
+            "\n/// Byte `j` of `w` as a signed f32: shift it to the top of the word,\n/// bitcast, and let the arithmetic shift right do the sign extension.\nfn q8(w: u32, sh: u32) -> f32 {\n    return f32((bitcast<i32>(w << sh)) >> 24u);\n}\n",
+            "let s = S[row];\n    ",
+        )
+    } else {
+        ("vec4<u32>", "", "", "    ")
+    };
+    let body = gemv_tile_body(w8, "X");
+    format!(
+        "@group(0) @binding(0) var<storage, read>       Wt: array<{wty}>;
+@group(0) @binding(1) var<storage, read>       X:  array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read_write> Y:  array<u32>;
+{sbind}const KG: u32 = {kg}u;
+const TILES: u32 = {tiles}u;
+const ACCUM: u32 = {accum_lit}u;
+const SUBGROUP: u32 = {subgroup_lit}u;
+const THREADS: u32 = {threads}u;
+const RPW: u32 = {rpw}u;
+const RPWR: u32 = {rpwr}u;
+const ROWSW: u32 = {rowsw}u;
+{q8fn}{bfly_scratch}var<workgroup> rows_out: array<f32, {rowsn}>;
+
+/// 5-round xor butterfly over the 32 lanes of one warp -- the exact tree
+/// `__shfl_xor_sync(acc, [16,8,4,2,1])` produces.
+///
+/// `SUBGROUP=1` emits `subgroupShuffleXor` (gated on `Features::SUBGROUP`,
+/// measured available on this Pascal/Vulkan stack); `SUBGROUP=0` runs the same
+/// tree through shared memory with 5 `workgroupBarrier()`s.
+///
+/// **Both forms are bit-identical**: the xor order is unchanged and every step
+/// is one f32 add of the same two operands, so the reduction tree -- and every
+/// bit of the result -- is preserved.  A/B measured 1.17-1.18x on both the
+/// 512-row and the 18992-row shape with 0 differing outputs
+/// (`cargo run --release --bin subgroup_bfly_bench`).
+fn bfly(v: f32, lid: u32, lane: u32) -> f32 {{
+{subgroup_body}
+}}
+
+@compute @workgroup_size({threads})
+fn gemv(@builtin(workgroup_id) wgid: vec3<u32>,
+        @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let lane = lid.x & 31u;
+    let warp = lid.x >> 5u;
+    // `RPWR` rows per warp, walked in turn.  Each row keeps its own
+    // accumulators, its own `bfly` and its own slot, so nothing about a row's
+    // arithmetic depends on how many other rows the warp also walked.
+    let rbase = (wgid.x * RPW + warp) * RPWR;
+    for (var rr = 0u; rr < RPWR; rr = rr + 1u) {{
+    let row = rbase + rr;
+
+    let wbase = row * KG;
+    {sload}var a0 = 0.0; var a1 = 0.0; var a2 = 0.0; var a3 = 0.0;
+    // Tiles unrolled x4 with prefetched loads: each warp keeps 4 (Wt, X) pairs
+    // in flight to hide DRAM latency (rows == warps leaves the machine
+    // underfilled on the small projections).  The fma chain still consumes
+    // tiles in ascending order, so the reduction bits are unchanged.
+    var i = lane;
+    for (var g = 0u; g < TILES; g = g + 4u) {{
+{body}    }}
+    let acc = (a0 + a1) + (a2 + a3);
+    let r = bfly(acc, lid.x, lane);
+    if (lane == 0u) {{ rows_out[warp * RPWR + rr] = r; }}
+    }}
+    workgroupBarrier();
+    if (lid.x == 0u) {{
+        let wordbase = (wgid.x * RPW * RPWR) >> 1u;
+        for (var w = 0u; w < ROWSW; w = w + 1u) {{
+            var va = rows_out[2u * w];
+            var vb = rows_out[2u * w + 1u];
+            if (ACCUM == 1u) {{
+                let old = unpack2x16float(Y[wordbase + w]);
+                va = va + old.x;
+                vb = vb + old.y;
+            }}
+            Y[wordbase + w] = pack2x16float(vec2<f32>(va, vb));
+        }}
+    }}
+}}
+",
+        kg = kg,
+        tiles = tiles,
+        accum_lit = accum_lit,
+        subgroup_lit = subgroup_lit,
+        subgroup_body = subgroup_body,
+        bfly_scratch = bfly_scratch,
+        rpw = rows_per_wg,
+        rowsw = rows_per_wg_tot / 2,
+        rowsn = rows_per_wg_tot,
+        rpwr = rows_per_warp,
+        threads = threads,
+        wty = wty,
+        sbind = sbind,
+        q8fn = q8fn,
+        sload = sload,
+        body = body,
+    )
+}
+
+/// [`gemv`] with the RMSNorm that feeds it folded into the workgroup prologue.
+///
+/// The norm is one 1-workgroup dispatch per site in the decode loop and each of
+/// those costs ~30 µs of critical path (measured by ablation: dropping the two
+/// per-layer norms saves 1.1 ms/step at a 180 s context), which is what this
+/// removes.  Two things have to be exactly right or the token stream changes:
+///
+/// * **The reduction tree.**  `rms_norm` runs `bs` (= `block_for_reduction(hs)`,
+///   1024 at both shipped sizes) threads, so each *virtual* thread's partial is
+///   `sum over j = t, t+bs, …` of that word's `x²+y²`, followed by
+///   `red[t] += red[t+s]` for `s = bs/2 … 1`.  Here a 256-thread workgroup
+///   computes `vc = bs/256` virtual partials per thread and folds the first
+///   `log2(vc)` rounds into local adds — the pairing and the add order are the
+///   arithmetic's, not an approximation of it.
+/// * **The value that is consumed.**  `rms_norm` writes the normalized row back
+///   as f16, so the GEMV must read `pack2x16float(x * inv_rms * w)` — not an
+///   f32 intermediate.  The staging loop below writes exactly that expression,
+///   in the same order, into shared memory.
+///
+/// Writes `Y` like `gemv` (same epilogue, same reduction), so the decode
+/// arithmetic is unchanged; only the 1-workgroup dispatches disappear.
+pub fn gemv_norm(
+    n: usize,
+    k: usize,
+    accum: bool,
+    subgroup: bool,
+    last: usize,
+    bs: usize,
+    eps: f32,
+) -> String {
+    gemv_norm_impl(n, k, accum, subgroup, last, bs, eps, false)
+}
+
+/// [`gemv_norm`] on the int8-resident weights — [`gemv_w8`]'s weight form with
+/// [`gemv_norm`]'s folded RMSNorm prologue, unchanged in every other respect.
+pub fn gemv_norm_w8(
+    n: usize,
+    k: usize,
+    accum: bool,
+    subgroup: bool,
+    last: usize,
+    bs: usize,
+    eps: f32,
+) -> String {
+    gemv_norm_impl(n, k, accum, subgroup, last, bs, eps, true)
+}
+
+fn gemv_norm_impl(
+    n: usize,
+    k: usize,
+    accum: bool,
+    subgroup: bool,
+    last: usize,
+    bs: usize,
+    eps: f32,
+    w8: bool,
+) -> String {
+    assert_eq!(n % 8, 0, "gemv_norm: rows must be a multiple of 8");
+    let kg = k / 8;
+    assert_eq!(kg % 32, 0, "gemv_norm: k/8 must be a multiple of 32");
+    assert_eq!(k % 8, 0, "gemv_norm: k must be a multiple of 8");
+    let tiles = kg / 32;
+    assert_eq!(tiles % 4, 0, "gemv_norm: k/256 must be a multiple of 4");
+    let last2 = last / 2;
+    assert_eq!(last2, kg * 4, "gemv_norm: activation row {last2} words != k/2 {kg_expected}", kg_expected = k / 2);
+    let vc = bs / 256;
+    assert!(
+        [1usize, 2, 4].contains(&vc) && bs == vc * 256,
+        "gemv_norm: block size {bs} is not 256/512/1024"
+    );
+    let accum_lit = u32::from(accum);
+    let subgroup_lit = u32::from(subgroup);
+    let folded = match vc {
+        1 => "l0".to_string(),
+        2 => "l0 + l1".to_string(),
+        _ => "(l0 + l2) + (l1 + l3)".to_string(),
+    };
+    let mut locals = String::new();
+    for i in 0..vc {
+        if i == 0 {
+            locals.push_str("    var l0 = 0.0;\n");
+        } else {
+            locals.push_str(&format!("    var l{i} = 0.0;\n"));
+        }
+    }
+    let mut sums = String::new();
+    for i in 0..vc {
+        let off = i * 256;
+        sums.push_str(&format!(
+            "    for (var j = lid.x + {off}u; j < LAST2; j = j + BS) {{\n\
+             \x20       let v = unpack2x16float(Xr[j]);\n\
+             \x20       l{i} = l{i} + (v.x * v.x + v.y * v.y);\n\
+             \x20   }}\n"
+        ));
+    }
+    let subgroup_body = if subgroup {
+        "    var t = v;
+    t = t + subgroupShuffleXor(t, 16u);
+    t = t + subgroupShuffleXor(t, 8u);
+    t = t + subgroupShuffleXor(t, 4u);
+    t = t + subgroupShuffleXor(t, 2u);
+    t = t + subgroupShuffleXor(t, 1u);
+    return t;"
+    } else {
+        "    let wb = lid & 0xFFFFFFE0u;
+    bt0[lid] = v;
+    workgroupBarrier();
+    var t = bt0[lid] + bt0[wb + (lane ^ 16u)];
+    bt1[lid] = t;
+    workgroupBarrier();
+    t = bt1[lid] + bt1[wb + (lane ^ 8u)];
+    bt0[lid] = t;
+    workgroupBarrier();
+    t = bt0[lid] + bt0[wb + (lane ^ 4u)];
+    bt1[lid] = t;
+    workgroupBarrier();
+    t = bt1[lid] + bt1[wb + (lane ^ 2u)];
+    bt0[lid] = t;
+    workgroupBarrier();
+    t = bt0[lid] + bt0[wb + (lane ^ 1u)];
+    return t;"
+    };
+    let bfly_scratch = if subgroup {
+        ""
+    } else {
+        "var<workgroup> bt0: array<f32, 256>;
+var<workgroup> bt1: array<f32, 256>;
+"
+    };
+    let (wty, sbind, q8fn, sload) = if w8 {
+        (
+            "vec2<u32>",
+            "@group(0) @binding(4) var<storage, read>       S:   array<f32>;\n",
+            "\n/// Byte `j` of `w` as a signed f32: shift it to the top of the word,\n/// bitcast, and let the arithmetic shift right do the sign extension.\nfn q8(w: u32, sh: u32) -> f32 {\n    return f32((bitcast<i32>(w << sh)) >> 24u);\n}\n",
+            "let s = S[row];\n    ",
+        )
+    } else {
+        ("vec4<u32>", "", "", "    ")
+    };
+    let body = gemv_tile_body(w8, "xs");
+    format!(
+        "@group(0) @binding(0) var<storage, read>       Wt:  array<{wty}>;
+@group(0) @binding(1) var<storage, read>       Xr:  array<u32>;
+@group(0) @binding(2) var<storage, read_write> Y:   array<u32>;
+@group(0) @binding(3) var<storage, read>       NW:  array<u32>;
+{sbind}
+const KG: u32 = {kg}u;
+const TILES: u32 = {tiles}u;
+const ACCUM: u32 = {accum_lit}u;
+const SUBGROUP: u32 = {subgroup_lit}u;
+const LAST: u32 = {last}u;
+const LAST2: u32 = {last2}u;
+const BS: u32 = {bs}u;
+const EPS: f32 = {eps:?}f;
+
+{q8fn}{bfly_scratch}var<workgroup> rows_out: array<f32, 8>;
+var<workgroup> red: array<f32, 256>;
+/// The normalized row, f16-packed exactly as `rms_norm` would have written it.
+var<workgroup> xs: array<vec4<u32>, {kg}u>;
+
+fn bfly(v: f32, lid: u32, lane: u32) -> f32 {{
+{subgroup_body}
+}}
+
+/// `rms_norm`'s output word `j`: the same two multiplies, in the same order,
+/// so the f16 rounding matches the buffer it used to go through.
+fn norm_word(j: u32, inv_rms: f32) -> u32 {{
+    let xv = unpack2x16float(Xr[j]);
+    let wv = unpack2x16float(NW[j]);
+    return pack2x16float(vec2<f32>(xv.x * inv_rms * wv.x, xv.y * inv_rms * wv.y));
+}}
+
+@compute @workgroup_size(256)
+fn gemv(@builtin(workgroup_id) wgid: vec3<u32>,
+        @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let lane = lid.x & 31u;
+    let warp = lid.x >> 5u;
+    let row = wgid.x * 8u + warp;
+
+    // ── prologue: the RMSNorm this GEMV used to wait for ──
+{locals}{sums}    red[lid.x] = {folded};
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{ red[lid.x] = red[lid.x] + red[lid.x + s]; }}
+        workgroupBarrier();
+    }}
+    let inv_rms = inverseSqrt(red[0] / f32(LAST) + EPS);
+    workgroupBarrier();
+    for (var w4 = lid.x; w4 < KG; w4 = w4 + 256u) {{
+        let b0 = norm_word(4u * w4, inv_rms);
+        let b1 = norm_word(4u * w4 + 1u, inv_rms);
+        let b2 = norm_word(4u * w4 + 2u, inv_rms);
+        let b3 = norm_word(4u * w4 + 3u, inv_rms);
+        xs[w4] = vec4<u32>(b0, b1, b2, b3);
+    }}
+    workgroupBarrier();
+
+    let wbase = row * KG;
+    {sload}var a0 = 0.0; var a1 = 0.0; var a2 = 0.0; var a3 = 0.0;
+    // Body identical to `gemv`; only the activation comes from `xs`.
+    var i = lane;
+    for (var g = 0u; g < TILES; g = g + 4u) {{
+{body}    }}
+    let acc = (a0 + a1) + (a2 + a3);
+    let r = bfly(acc, lid.x, lane);
+    if (lane == 0u) {{ rows_out[warp] = r; }}
+    workgroupBarrier();
+    if (lid.x == 0u) {{
+        let wordbase = (wgid.x * 8u) >> 1u;
+        for (var w = 0u; w < 4u; w = w + 1u) {{
+            var va = rows_out[2u * w];
+            var vb = rows_out[2u * w + 1u];
+            if (ACCUM == 1u) {{
+                let old = unpack2x16float(Y[wordbase + w]);
+                va = va + old.x;
+                vb = vb + old.y;
+            }}
+            Y[wordbase + w] = pack2x16float(vec2<f32>(va, vb));
+        }}
+    }}
+}}
+",
+        kg = kg,
+        tiles = tiles,
+        accum_lit = accum_lit,
+        subgroup_lit = subgroup_lit,
+        last = last,
+        last2 = last2,
+        bs = bs,
+        eps = eps,
+        locals = locals,
+        sums = sums,
+        folded = folded,
+        subgroup_body = subgroup_body,
+        bfly_scratch = bfly_scratch,
+        wty = wty,
+        sbind = sbind,
+        q8fn = q8fn,
+        sload = sload,
+        body = body,
+    )
+}
+
+/// `qkv_extract_qkv_norm_rotary_cache_f16` — one workgroup per head slot,
+/// `grid = (1, nqh + nkvh)`.  Q heads land in `QOut`, K heads write the roped K
+/// into `KCache` and copy V through verbatim.
+pub fn qkv_extract(nqh: usize, nkvh: usize, d: usize) -> String {
+    assert_eq!(d % 2, 0);
+    let total_cols = (nqh + 2 * nkvh) * d;
+    let q_dim = nqh * d;
+    let kv_dim = nkvh * d;
+    format!(
+        "{HALF_AT}
+struct Cfg {{ max_seq: u32, start: u32, pos_offset: u32, s: u32, eps: f32, _a: u32, _b: u32, _c: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Qkv:    array<u32>;
+@group(0) @binding(1) var<storage, read>       QnW:    array<u32>;
+@group(0) @binding(2) var<storage, read>       KnW:    array<u32>;
+@group(0) @binding(3) var<storage, read>       Cos:    array<u32>;
+@group(0) @binding(4) var<storage, read>       Sin:    array<u32>;
+@group(0) @binding(5) var<storage, read_write> QOut:   array<u32>;
+@group(0) @binding(6) var<storage, read_write> KCache: array<u32>;
+@group(0) @binding(7) var<storage, read_write> VCache: array<u32>;
+@group(0) @binding(8) var<uniform>             cfg:    Cfg;
+
+const D: u32 = {d}u;
+const D2: u32 = {d2}u;
+const HD: u32 = {hd}u;
+const NQH: u32 = {nqh}u;
+const NKVH: u32 = {nkvh}u;
+const TOT2: u32 = {tot2}u;
+const QD2: u32 = {qd2}u;
+const KVD2: u32 = {kvd2}u;
+const BS: u32 = 128u;
+
+var<workgroup> red: array<f32, 128>;
+
+/// Sum of squares + tree reduction + inverse RMS (one element per thread,
+/// `s` halving from `bs/2`).
+fn head_inv_rms(base: u32, lid: u32) -> f32 {{
+    var local = 0.0;
+    for (var j = lid; j < D; j = j + BS) {{
+        let e = half_at(unpack2x16float(Qkv[base + (j >> 1u)]), j);
+        local = local + e * e;
+    }}
+    red[lid] = local;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid < s) {{ red[lid] = red[lid] + red[lid + s]; }}
+        workgroupBarrier();
+    }}
+    let r = inverseSqrt(red[0] / f32(D) + cfg.eps);
+    workgroupBarrier();
+    return r;
+}}
+
+/// One roped output element: norm over the head row, then rotate-half RoPE.
+/// `use_q` picks the Q norm weights over the K norm weights.
+fn rope_elem(use_q: bool, base: u32, csbase: u32, j: u32, inv_rms: f32) -> f32 {{
+    let xj = half_at(unpack2x16float(Qkv[base + (j >> 1u)]), j);
+    var wj = 0.0;
+    if (use_q) {{
+        wj = half_at(unpack2x16float(QnW[j >> 1u]), j);
+    }} else {{
+        wj = half_at(unpack2x16float(KnW[j >> 1u]), j);
+    }}
+    let x_val_j = xj * inv_rms * wj;
+    let pj = select(j - HD, j + HD, j < HD);
+    let xp = half_at(unpack2x16float(Qkv[base + (pj >> 1u)]), pj);
+    var wp = 0.0;
+    if (use_q) {{
+        wp = half_at(unpack2x16float(QnW[pj >> 1u]), pj);
+    }} else {{
+        wp = half_at(unpack2x16float(KnW[pj >> 1u]), pj);
+    }}
+    let x_pair = xp * inv_rms * wp;
+    let pair_val = select(x_pair, -x_pair, j < HD);
+    let c = half_at(unpack2x16float(Cos[csbase + (j >> 1u)]), j);
+    let si = half_at(unpack2x16float(Sin[csbase + (j >> 1u)]), j);
+    return x_val_j * c + pair_val * si;
+}}
+
+@compute @workgroup_size(128)
+fn qkv_extract(@builtin(workgroup_id) wgid: vec3<u32>,
+               @builtin(local_invocation_id) lid: vec3<u32>) {{
+    // wgid.x = position within the batch (0 for decode, 0..s for prefill)
+    let is = wgid.x;
+    let hy = wgid.y;
+    // cos/sin are `array<u32>` (2 f16 per word): row `p` starts at word p*D2.
+    let csbase = (cfg.pos_offset + is) * D2;
+
+    if (hy < NQH) {{
+        // Q head `hy` of position `is`: word is*TOT2 + hy*D2 (D2 words = D f16).
+        let base = is * TOT2 + hy * D2;
+        let inv_rms = head_inv_rms(base, lid.x);
+        for (var w = lid.x; w < D2; w = w + BS) {{
+            let j0 = w * 2u;
+            QOut[(hy * cfg.s + is) * D2 + w] = pack2x16float(vec2<f32>(
+                rope_elem(true, base, csbase, j0, inv_rms),
+                rope_elem(true, base, csbase, j0 + 1u, inv_rms)));
+        }}
+    }} else {{
+        let ih = hy - NQH;
+        if (ih < NKVH) {{
+            let kbase = is * TOT2 + QD2 + ih * D2;
+            let vbase = is * TOT2 + QD2 + KVD2 + ih * D2;
+            let cache = (ih * cfg.max_seq + cfg.start + is) * D2;
+            let inv_rms = head_inv_rms(kbase, lid.x);
+            for (var w = lid.x; w < D2; w = w + BS) {{
+                let j0 = w * 2u;
+                KCache[cache + w] = pack2x16float(vec2<f32>(
+                    rope_elem(false, kbase, csbase, j0, inv_rms),
+                    rope_elem(false, kbase, csbase, j0 + 1u, inv_rms)));
+                VCache[cache + w] = Qkv[vbase + w];
+            }}
+        }}
+    }}
+}}
+",
+        d2 = d / 2,
+        hd = d / 2,
+        tot2 = total_cols / 2,
+        qd2 = q_dim / 2,
+        kvd2 = kv_dim / 2,
+    )
+}
+
+/// `fused_gqa_decode_f16` — single-block-per-(b,q_head) flash-style attention.
+/// `bs` follows the adaptive choice (256 for `cur_len <= 512`, else 512); a
+/// 1024 case exists that only the split path ever uses.
+const EXP_BT: &str = "
+fn lead32(v0: u32) -> i32 {
+    var n = 0i;
+    var v = v0;
+    if ((v & 0xFFFF0000u) != 0u) { n = n + 16; v = v >> 16u; }
+    if ((v & 0xFF00u) != 0u)     { n = n + 8;  v = v >> 8u;  }
+    if ((v & 0xF0u) != 0u)       { n = n + 4;  v = v >> 4u;  }
+    if ((v & 0xCu) != 0u)        { n = n + 2;  v = v >> 2u;  }
+    if ((v & 0x2u) != 0u)        { n = n + 1; }
+    return n;
+}
+fn shr64(hi0: u32, lo0: u32, t0: i32) -> vec3<u32> {
+    if (t0 <= 0) { return vec3<u32>(hi0, lo0, 0u); }
+    if (t0 >= 64) { return vec3<u32>(0u, 0u, select(0u, 1u, (hi0 | lo0) != 0u)); }
+    if (t0 >= 32) {
+        let s = u32(t0) - 32u;
+        let lost = select(0u, 1u, lo0 != 0u) | select(0u, 1u, (hi0 & ((1u << s) - 1u)) != 0u);
+        return vec3<u32>(0u, hi0 >> s, lost);
+    }
+    let s = u32(t0);
+    let lost = select(0u, 1u, (lo0 & ((1u << s) - 1u)) != 0u);
+    return vec3<u32>(hi0 >> s, (lo0 >> s) | (hi0 << (32u - s)), lost);
+}
+fn shl64(hi0: u32, lo0: u32, t0: i32) -> vec2<u32> {
+    if (t0 <= 0) { return vec2<u32>(hi0, lo0); }
+    if (t0 >= 32) {
+        let s = u32(t0) - 32u;
+        return vec2<u32>(lo0 << s, 0u);
+    }
+    let s = u32(t0);
+    return vec2<u32>((hi0 << s) | (lo0 >> (32u - s)), lo0 << s);
+}
+fn bit64(hi: u32, lo: u32, pos0: i32) -> u32 {
+    if (pos0 >= 32) { return (hi >> u32(pos0 - 32)) & 1u; }
+    return (lo >> u32(pos0)) & 1u;
+}
+fn stickyBelow(hi: u32, lo: u32, pos0: i32) -> u32 {
+    if (pos0 <= 0) { return 0u; }
+    if (pos0 >= 64) { return select(0u, 1u, (hi | lo) != 0u); }
+    if (pos0 >= 32) {
+        let s = u32(pos0) - 32u;
+        return select(0u, 1u, lo != 0u) | select(0u, 1u, (hi & ((1u << s) - 1u)) != 0u);
+    }
+    let s = u32(pos0);
+    return select(0u, 1u, (lo & ((1u << s) - 1u)) != 0u);
+}
+// correctly-rounded f32 fma: rn(a*b + c), pure integer
+fn fma_int(a: f32, b: f32, c: f32) -> f32 {
+    let ba = bitcast<u32>(a);
+    let bb = bitcast<u32>(b);
+    let bc = bitcast<u32>(c);
+    let ea0 = i32((ba >> 23u) & 0xFFu);
+    let eb0 = i32((bb >> 23u) & 0xFFu);
+    let ec0 = i32((bc >> 23u) & 0xFFu);
+    if (ea0 == 255 || eb0 == 255 || ec0 == 255) { return a * b + c; }
+    var ma = ba & 0x7FFFFFu;
+    var mb = bb & 0x7FFFFFu;
+    var mc = bc & 0x7FFFFFu;
+    var ea = ea0; var eb = eb0; var ec = ec0;
+    if (ea0 == 0) { ea = 1; } else { ma = ma | 0x800000u; }
+    if (eb0 == 0) { eb = 1; } else { mb = mb | 0x800000u; }
+    if (ec0 == 0) { ec = 1; } else { mc = mc | 0x800000u; }
+    let sa = ba >> 31u;
+    let sbS = bb >> 31u;
+    let scS = bc >> 31u;
+    if (ma == 0u || mb == 0u) { return c; }
+    let a1 = ma >> 12u; let a0 = ma & 0xFFFu;
+    let b1 = mb >> 12u; let b0 = mb & 0xFFFu;
+    let t0 = a0 * b0;
+    let t1 = a0 * b1 + a1 * b0;
+    let t2 = a1 * b1;
+    let c1w = (t0 >> 12u) + t1;
+    let w0 = t0 & 0xFFFu;
+    let w1 = c1w & 0xFFFu;
+    let w2 = (c1w >> 12u) + t2;
+    var pHi = w2 >> 8u;
+    var pLo = ((w2 & 0xFFu) << 24u) | (w1 << 12u) | w0;
+    var ep = ea + eb - 300;
+    if (pHi < 0x8000u) {
+        pHi = (pHi << 1u) | (pLo >> 31u);
+        pLo = pLo << 1u;
+        ep = ep - 1;
+    }
+    let EP = ep + 47;
+    var E = EP + 4;
+    var hasC = (mc != 0u);
+    if (hasC) { E = max(E, ec - 127 + 4); }
+    let shP = E - EP;
+    var sticky = 0u;
+    var Mp = shl64(pHi, pLo, 16 - shP);
+    if (shP > 16) {
+        let r = shr64(pHi, pLo, shP - 16);
+        Mp = vec2<u32>(r.x, r.y);
+        sticky = r.z;
+    }
+    var McHi = 0u; var McLo = 0u;
+    if (hasC) {
+        let shC = E - (ec - 127);
+        if (shC <= 40) {
+            let r = shl64(0u, mc, 40 - shC);
+            McHi = r.x; McLo = r.y;
+        } else {
+            let r = shr64(0u, mc, shC - 40);
+            McHi = r.x; McLo = r.y;
+            sticky = sticky | r.z;
+        }
+    }
+    let spSign = sa ^ sbS;
+    var rHi = 0u; var rLo = 0u; var rSign = 0u;
+    if (!hasC) {
+        rHi = Mp.x; rLo = Mp.y; rSign = spSign;
+    } else if (spSign == scS) {
+        let lo = Mp.y + McLo;
+        let carry = select(0u, 1u, lo < Mp.y);
+        rHi = Mp.x + McHi + carry;
+        rLo = lo;
+        rSign = spSign;
+    } else {
+        var gt = (Mp.x > McHi) || (Mp.x == McHi && Mp.y > McLo);
+        var eq = (Mp.x == McHi && Mp.y == McLo);
+        if (eq) { return bitcast<f32>(0u); }
+        var bigHi = Mp.x; var bigLo = Mp.y; var smlHi = McHi; var smlLo = McLo;
+        rSign = spSign;
+        if (!gt) {
+            bigHi = McHi; bigLo = McLo; smlHi = Mp.x; smlLo = Mp.y;
+            rSign = scS;
+        }
+        let borrow = select(0u, 1u, bigLo < smlLo);
+        rHi = bigHi - smlHi - borrow;
+        rLo = bigLo - smlLo;
+    }
+    if (rHi == 0u && rLo == 0u) { return bitcast<f32>(0u); }
+    var lb: i32;
+    if (rHi != 0u) { lb = lead32(rHi) + 32; } else { lb = lead32(rLo); }
+    let F = E - 63;
+    var eUnb = F + lb;
+    let signBit = rSign << 31u;
+    if (eUnb >= 128) { return bitcast<f32>(signBit | 0x7F800000u); }
+    if (eUnb >= -126) {
+        var mR: u32;
+        let R = lb - 23;
+        if (R <= 0) {
+            let r = shl64(rHi, rLo, -R);
+            mR = r.y;
+        } else {
+            if (R >= 32) { mR = rHi >> u32(R - 32); }
+            else { mR = (rHi << u32(32 - R)) | (rLo >> u32(R)); }
+            var g = 0u; var rr = 0u; var st = sticky;
+            if (R >= 2) {
+                g = bit64(rHi, rLo, R - 1);
+                rr = bit64(rHi, rLo, R - 2);
+                st = st | stickyBelow(rHi, rLo, R - 2);
+            } else {
+                g = bit64(rHi, rLo, 0);
+            }
+            if (g != 0u && (rr != 0u || st != 0u || (mR & 1u) == 1u)) {
+                mR = mR + 1u;
+                if (mR == 0x1000000u) { mR = 0x800000u; eUnb = eUnb + 1; }
+                if (eUnb >= 128) { return bitcast<f32>(signBit | 0x7F800000u); }
+            }
+        }
+        return bitcast<f32>(signBit | (u32(eUnb + 127) << 23u) | (mR & 0x7FFFFFu));
+    }
+    let shiftS = F + 149;
+    var k: u32;
+    if (shiftS >= 0) {
+        let r = shl64(rHi, rLo, shiftS);
+        k = r.y;
+    } else {
+        let t = -shiftS;
+        if (t >= 64) { return bitcast<f32>(signBit); }
+        let r = shr64(rHi, rLo, t);
+        k = r.y;
+        var g = 0u; var rr = 0u; var st = sticky;
+        if (t >= 2) {
+            g = bit64(rHi, rLo, t - 1);
+            rr = bit64(rHi, rLo, t - 2);
+            st = st | stickyBelow(rHi, rLo, t - 2);
+        } else {
+            g = bit64(rHi, rLo, 0);
+        }
+        if (g != 0u && (rr != 0u || st != 0u || (k & 1u) == 1u)) {
+            k = k + 1u;
+            if (k == 0x800000u) { return bitcast<f32>(signBit | 0x800000u); }
+        }
+    }
+    if (k == 0u) { return bitcast<f32>(signBit); }
+    return bitcast<f32>(signBit | k);
+}
+// rn(A * 2^(q-126)) for normal A > 0, q in [0,252]: power-of-two scaling with
+// integer GRS rounding in the subnormal grid (the driver's OpFMul flushes
+// subnormal outputs; a correctly-rounded multiply does not).
+fn scale_pow2(Abits: u32, q: u32) -> u32 {
+    let sgn = Abits & 0x80000000u;
+    if ((Abits & 0x7FFFFFFFu) == 0u) { return sgn; }
+    let mA = (Abits & 0x7FFFFFu) | 0x800000u;
+    let eA = i32((Abits >> 23u) & 0xFFu) - 127;
+    let eRes = eA + i32(q) - 126;
+    if (eRes >= 128) { return sgn | 0x7F800000u; }
+    if (eRes >= -126) {
+        return sgn | (u32(eRes + 127) << 23u) | (Abits & 0x7FFFFFu);
+    }
+    let s = -126 - eRes;
+    if (s >= 25) { return sgn; }
+    let k = mA >> u32(s);
+    var kR = k;
+    var g = 0u; var rr = 0u; var st = 0u;
+    if (s >= 2) {
+        g = (mA >> u32(s - 1)) & 1u;
+        rr = (mA >> u32(s - 2)) & 1u;
+        st = select(0u, 1u, (mA & ((1u << u32(s - 2)) - 1u)) != 0u);
+    } else {
+        g = (mA >> u32(s - 1)) & 1u;
+    }
+    if (g != 0u && (rr != 0u || st != 0u || (k & 1u) == 1u)) { kR = k + 1u; }
+    if (kR >= 0x800000u) { return sgn | 0x800000u; }
+    return sgn | kR;
+}
+fn expf_bt(x: f32) -> f32 {
+    let f5 = clamp(fma_int(x, bitcast<f32>(0x3BBB989Du), 0.5), 0.0, 1.0);
+    let b5 = bitcast<u32>(f5);
+    var f8 = 12582913u;
+    if ((b5 & 0x7FFFFFFFu) != 0u) {
+        let raw_e = i32((b5 >> 23u) & 0xFFu) - 127;
+        let m = select(b5 & 0x7FFFFFu, (b5 & 0x7FFFFFu) | 0x800000u, raw_e != -127);
+        let ee = select(-126, raw_e, raw_e != -127);
+        let pp = (m << 8u) - (m << 2u);
+        let shift = u32(23 - ee);
+        let q = select(0u, pp >> shift, shift < 32u);
+        f8 = 12582913u + q;
+    }
+    let f8f = bitcast<f32>(0x4B000000u | (f8 - 0x800000u));
+    let f10 = -(f8f + bitcast<f32>(0xCB40007Fu));
+    let f12 = fma_int(x, bitcast<f32>(0x3FB8AA3Bu), f10);
+    let f14 = fma_int(x, bitcast<f32>(0x32A57060u), f12);
+    let q = f8 - 12582913u;
+    return bitcast<f32>(scale_pow2(bitcast<u32>(exp2(f14)), q));
+}
+";
+
+pub fn gqa_decode_single(nqh: usize, nkvh: usize, d: usize, bs: usize, cap: usize) -> String {
+    let tchunks = (bs / d).max(1);
+    assert_eq!(d % 2, 0);
+    assert_eq!(bs % d, 0);
+    format!(
+        "{HALF_AT}
+{EXP_BT}
+struct Cfg {{ cur_len: u32, max_seq: u32, scale: f32, _p: f32 }};
+
+@group(0) @binding(0) var<storage, read>       Q4:  array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read>       KC4: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read>       VC:  array<u32>;
+@group(0) @binding(3) var<storage, read_write> Out: array<u32>;
+@group(0) @binding(4) var<uniform>             cfg: Cfg;
+
+const D: u32 = {d}u;
+const D2: u32 = {d2}u;
+const D4: u32 = {d4}u;
+const BS: u32 = {bs}u;
+const TCH: u32 = {tchunks}u;
+const REP: u32 = {rep}u;
+const CAP: u32 = {cap}u;
+
+var<workgroup> sc:      array<f32, {cap}>;
+var<workgroup> partial: array<f32, {d} * {tchunks}>;
+var<workgroup> red_max: array<f32, {bs}>;
+var<workgroup> red_sum: array<f32, {bs}>;
+
+@compute @workgroup_size({bs})
+fn gqa(@builtin(workgroup_id) wgid: vec3<u32>,
+       @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let qh = wgid.x;
+    let kh = qh / REP;
+    let qbase = qh * D2;
+    let kbase = kh * cfg.max_seq * D2;
+
+    // Stage 1 — scores[t] = (Q . K[t]) * scale.  Same word order and the same
+    // f32 adds as the scalar form; four words per load instead of one (see the
+    // split kernel's stage 1 for why the transactions matter).
+    let q4 = qbase >> 2u;
+    for (var t = lid.x; t < cfg.cur_len; t = t + BS) {{
+        var dot = 0.0;
+        let row4 = (kbase + t * D2) >> 2u;
+        for (var j4 = 0u; j4 < D4; j4 = j4 + 1u) {{
+            let qv = Q4[q4 + j4];
+            let kv = KC4[{krow} + j4];
+            let q0 = unpack2x16float(qv.x);
+            let k0 = unpack2x16float(kv.x);
+            dot = dot + (q0.x * k0.x + q0.y * k0.y);
+            let q1 = unpack2x16float(qv.y);
+            let k1 = unpack2x16float(kv.y);
+            dot = dot + (q1.x * k1.x + q1.y * k1.y);
+            let q2 = unpack2x16float(qv.z);
+            let k2 = unpack2x16float(kv.z);
+            dot = dot + (q2.x * k2.x + q2.y * k2.y);
+            let q3 = unpack2x16float(qv.w);
+            let k3 = unpack2x16float(kv.w);
+            dot = dot + (q3.x * k3.x + q3.y * k3.y);
+        }}
+        sc[t] = dot * cfg.scale;
+    }}
+    workgroupBarrier();
+
+    // Stage 2 — row max
+    var lmax = bitcast<f32>(0xFF800000u);
+    for (var t = lid.x; t < cfg.cur_len; t = t + BS) {{
+        if (sc[t] > lmax) {{ lmax = sc[t]; }}
+    }}
+    red_max[lid.x] = lmax;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{ red_max[lid.x] = max(red_max[lid.x], red_max[lid.x + s]); }}
+        workgroupBarrier();
+    }}
+    let row_max = red_max[0];
+    workgroupBarrier();
+
+    // Stage 3 — exp + sum
+    var lsum = 0.0;
+    for (var t = lid.x; t < cfg.cur_len; t = t + BS) {{
+        let e = expf_bt(sc[t] - row_max);
+        sc[t] = e;
+        lsum = lsum + e;
+    }}
+    red_sum[lid.x] = lsum;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{ red_sum[lid.x] = red_sum[lid.x] + red_sum[lid.x + s]; }}
+        workgroupBarrier();
+    }}
+    let inv_sum = 1.0 / red_sum[0];
+    workgroupBarrier();
+
+    // Stage 4 — partial[t_idx][j] then cross-t_chunk merge.  One thread owns a
+    // *pair* of dims: both halves sit in the same f16 word, so a single LDS and
+    // a single unpack feed two FMAs instead of one.  Each dim still walks the
+    // same stride-`TCH` key set in the same order, so every accumulator keeps its
+    // original summation order — only the instruction count per element drops
+    // (the block's second half has no pair left to own and idles here).
+    let jp = lid.x % D2;
+    let t_idx = lid.x / D2;
+    if (t_idx < TCH) {{
+        var a0 = 0.0;
+        var a1 = 0.0;
+        for (var t = t_idx; t < cfg.cur_len; t = t + TCH) {{
+            let row = kbase + t * D2;
+            let v = unpack2x16float(VC[row + jp]);
+            a0 = a0 + sc[t] * v.x;
+            a1 = a1 + sc[t] * v.y;
+        }}
+        partial[t_idx * D + jp * 2u] = a0;
+        partial[t_idx * D + jp * 2u + 1u] = a1;
+    }}
+    workgroupBarrier();
+
+    // exactly one element per thread, written as whole f16 words — the
+    // per-element arithmetic, and its order, is unchanged.
+    if (lid.x < D2) {{
+        var a0 = 0.0;
+        var a1 = 0.0;
+        for (var ti = 0u; ti < TCH; ti = ti + 1u) {{
+            a0 = a0 + partial[ti * D + lid.x * 2u];
+            a1 = a1 + partial[ti * D + lid.x * 2u + 1u];
+        }}
+        Out[qbase + lid.x] = pack2x16float(vec2<f32>(a0 * inv_sum, a1 * inv_sum));
+    }}
+}}
+",
+        d2 = d / 2,
+        d4 = d / 8,
+        rep = nqh / nkvh,
+        krow = "row4",
+    )
+}
+
+/// `silu_mul_split_f16` — `gu` holds `[gate | up]` per row.  The reference's
+/// approx exp is `ex2.approx(x * log2(e))`, so `exp2` is used rather than `exp`.
+pub fn silu_mul_split(inter: usize) -> String {
+    assert!(inter % 2 == 0);
+    let inter2 = inter / 2;
+    let threads = 256usize;
+    let grid = inter2.div_ceil(threads);
+    let _ = grid;
+    format!(
+        "@group(0) @binding(0) var<storage, read>       Gu:  array<u32>;
+@group(0) @binding(1) var<storage, read_write> Out: array<u32>;
+@group(0) @binding(2) var<uniform>             cfg: Cfg;
+
+struct Cfg {{ inter2: u32, total2: u32, gx: u32, _b: u32 }};
+
+const INTER2: u32 = {inter2}u;
+const LOG2E: f32 = {log2e};
+const THREADS: u32 = {threads}u;
+
+@compute @workgroup_size({threads})
+fn silu_mul_split(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    // Two grid axes: `rows · inter/2` words overflows wgpu's 65535-per-dimension
+    // limit for prefills longer than ~5.8 minutes, so x is capped and y continues
+    // the flat index space (`gx · THREADS` words per row).
+    let i = gid.x + gid.y * (cfg.gx * THREADS);
+    if (i >= cfg.total2) {{ return; }}
+    // rows of [row_gate | row_up]: decode runs one row, prefill s rows
+    let row = i / cfg.inter2;
+    let c = i - row * cfg.inter2;
+    let base = row * cfg.inter2 * 2u;
+    let gv = unpack2x16float(Gu[base + c]);
+    let uv = unpack2x16float(Gu[base + cfg.inter2 + c]);
+    let sx = 1.0 / (1.0 + exp2(-gv.x * LOG2E));
+    let sy = 1.0 / (1.0 + exp2(-gv.y * LOG2E));
+    Out[i] = pack2x16float(vec2<f32>(gv.x * sx * uv.x, gv.y * sy * uv.y));
+}}
+",
+        log2e = format_f32(LOG2_E),
+    )
+}
+
+/// `fused_gqa_decode_split_p1_f16` — long-context (cur_len > 1024) split-K
+/// attention, phase 1: one workgroup per (q_head, chunk).  Chunk-local scores →
+/// chunk max/sum via the shared block-reduction tree → unnormalized partial
+/// numerator.  Block size is fixed at 256 regardless of chunk width;
+/// `t_split = 256/d = 2` threads cooperate per output element.
+///
+/// Empty chunks (t_start >= cur_len) write max=-inf, sum=0, partial=0 — the
+/// merge kernel's `> -inf` guard depends on it.
+pub fn gqa_decode_split_p1(nqh: usize, nkvh: usize, d: usize, chunk: usize) -> String {
+    assert_eq!(d % 2, 0);
+    let t_split = 256 / d;
+    format!(
+        "{HALF_AT}
+{EXP_BT}
+struct Cfg {{ cur_len: u32, max_seq: u32, scale: f32, n_chunks: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Q4:   array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read>       KC4:  array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read>       VC:   array<u32>;
+@group(0) @binding(3) var<storage, read_write> POut: array<f32>;
+@group(0) @binding(4) var<storage, read_write> PMax: array<f32>;
+@group(0) @binding(5) var<storage, read_write> PSum: array<f32>;
+@group(0) @binding(6) var<uniform>             cfg:  Cfg;
+
+const D: u32 = {d}u;
+const D2: u32 = {d2}u;
+const D4: u32 = {d4}u;
+const CHUNK: u32 = {chunk}u;
+const BS: u32 = 256u;
+const T_SPLIT: u32 = {t_split}u;
+const REP: u32 = {rep}u;
+
+var<workgroup> sc:      array<f32, {chunk}u>;
+var<workgroup> partial: array<f32, {d} * {t_split}u>;
+var<workgroup> red_max: array<f32, 256u>;
+var<workgroup> red_sum: array<f32, 256u>;
+
+@compute @workgroup_size(256)
+fn gqa_split_p1(@builtin(workgroup_id) wgid: vec3<u32>,
+                @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let qh = wgid.x;
+    let by = wgid.y;
+    let kh = qh / REP;
+    let qbase = qh * D2;
+    let kbase = kh * cfg.max_seq * D2;
+    let t_start = by * CHUNK;
+    let mi = qh * cfg.n_chunks + by;
+
+    if (t_start >= cfg.cur_len) {{
+        if (lid.x == 0u) {{
+            PMax[mi] = bitcast<f32>(0xFF800000u);
+            PSum[mi] = 0.0;
+        }}
+        if (lid.x < D) {{
+            POut[mi * D + lid.x] = 0.0;
+        }}
+        return;
+    }}
+    let chunk_len = min(CHUNK, cfg.cur_len - t_start);
+
+    // Stage 1 — scores[t] = (Q . K[t_start + t]) * scale, chunk-local t
+    //
+    // Read through `vec4<u32>` (four words per instruction, 16 B per lane).
+    // The per-key *word order* is untouched — each loaded word is unpacked and
+    // accumulated in exactly the sequence the scalar loop used — so the f32
+    // reduction is bit-identical.  What changes is the transaction count: the
+    // scalar form had each lane walking its own 256 B row, so every warp load
+    // touched 32 different cache lines (measured ~30 GB/s effective on this
+    // Pascal part, against 289 GB/s for the vectorised GEMV shape).
+    let q4 = qbase >> 2u;
+    for (var t = lid.x; t < chunk_len; t = t + BS) {{
+        var dot = 0.0;
+        let row4 = (kbase + (t_start + t) * D2) >> 2u;
+        for (var j4 = 0u; j4 < D4; j4 = j4 + 1u) {{
+            let qv = Q4[q4 + j4];
+            let kv = KC4[{krow} + j4];
+            let q0 = unpack2x16float(qv.x);
+            let k0 = unpack2x16float(kv.x);
+            dot = dot + (q0.x * k0.x + q0.y * k0.y);
+            let q1 = unpack2x16float(qv.y);
+            let k1 = unpack2x16float(kv.y);
+            dot = dot + (q1.x * k1.x + q1.y * k1.y);
+            let q2 = unpack2x16float(qv.z);
+            let k2 = unpack2x16float(kv.z);
+            dot = dot + (q2.x * k2.x + q2.y * k2.y);
+            let q3 = unpack2x16float(qv.w);
+            let k3 = unpack2x16float(kv.w);
+            dot = dot + (q3.x * k3.x + q3.y * k3.y);
+        }}
+        sc[t] = dot * cfg.scale;
+    }}
+    workgroupBarrier();
+
+    // Stage 2 — chunk max
+    var lmax = bitcast<f32>(0xFF800000u);
+    for (var t = lid.x; t < chunk_len; t = t + BS) {{
+        if (sc[t] > lmax) {{ lmax = sc[t]; }}
+    }}
+    red_max[lid.x] = lmax;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{ red_max[lid.x] = max(red_max[lid.x], red_max[lid.x + s]); }}
+        workgroupBarrier();
+    }}
+    let chunk_max = red_max[0];
+    workgroupBarrier();
+
+    // Stage 3 — exp + sum
+    var lsum = 0.0;
+    for (var t = lid.x; t < chunk_len; t = t + BS) {{
+        let e = expf_bt(sc[t] - chunk_max);
+        sc[t] = e;
+        lsum = lsum + e;
+    }}
+    red_sum[lid.x] = lsum;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{ red_sum[lid.x] = red_sum[lid.x] + red_sum[lid.x + s]; }}
+        workgroupBarrier();
+    }}
+    let chunk_sum = red_sum[0];
+    workgroupBarrier();
+
+    // Stage 4 — partial numerator, unnormalized; V read at the global position.
+    // Same dim-pair split as the single-block kernel: one thread owns two dims
+    // that share an f16 word, so one LDS + one unpack feed two FMAs, and every
+    // dim keeps its original stride-`T_SPLIT` key order (bit-identical).
+    let jp = lid.x % D2;
+    let t_idx = lid.x / D2;
+    if (t_idx < T_SPLIT) {{
+        var a0 = 0.0;
+        var a1 = 0.0;
+        for (var t = t_idx; t < chunk_len; t = t + T_SPLIT) {{
+            let row = kbase + (t_start + t) * D2;
+            let v = unpack2x16float(VC[row + jp]);
+            a0 = a0 + sc[t] * v.x;
+            a1 = a1 + sc[t] * v.y;
+        }}
+        partial[t_idx * D + jp * 2u] = a0;
+        partial[t_idx * D + jp * 2u + 1u] = a1;
+    }}
+    workgroupBarrier();
+
+    if (lid.x < D) {{
+        var acc = 0.0;
+        for (var ti = 0u; ti < T_SPLIT; ti = ti + 1u) {{
+            acc = acc + partial[ti * D + lid.x];
+        }}
+        POut[mi * D + lid.x] = acc;
+    }}
+    if (lid.x == 0u) {{
+        PMax[mi] = chunk_max;
+        PSum[mi] = chunk_sum;
+    }}
+}}
+",
+        d2 = d / 2,
+        d4 = d / 8,
+        t_split = t_split,
+        rep = nqh / nkvh,
+        krow = "row4",
+    )
+}
+
+/// [`gqa_decode_split_p1`] with the `REP` q heads that share a kv head computed
+/// together, so each K/V element is read once instead of once per q head.
+///
+/// The KV read is the whole cost of this stage — its measured marginal price
+/// scales linearly with `cur_len` (0 us/layer at a 250-token context, 66 at
+/// 1340, 122 at 2600) — and GQA makes `REP` of those reads redundant: with
+/// `nqh = 16`, `nkvh = 8`, every kv head is fetched twice.  Here one workgroup
+/// covers a `(kv_head, chunk)` pair and thread `lid` computes *both* q heads'
+/// dot products from the one K row it loaded, then both weighted-V sums from the
+/// one V element it loaded.
+///
+/// Bit-identical to the per-q-head kernel: each head keeps its own score array,
+/// its own 256-wide reduction tree (the two trees run side by side in one pass,
+/// indices `0..256` for the first head and `256..512` for the second, so each
+/// half sees exactly the same sequence of ops), and the same per-head key and
+/// dim strides.  Only the number of workgroups changes: `nkvh` instead of `nqh`
+/// per chunk, each doing `REP` heads' worth of work.
+pub fn gqa_decode_split_p1_pair(
+    d: usize,
+    chunk: usize,
+    rep: usize,
+    row0: bool,
+    coop: bool,
+    pf: bool,
+    coal: bool,
+    depth: usize,
+) -> String {
+    assert_eq!(d % 2, 0);
+    assert_eq!(rep, 2, "paired split handles exactly the 2 q heads of a kv head");
+    let t_split = 256 / d;
+    assert!(t_split >= 1);
+    // `row0` points every K read at row 0, so the whole workgroup shares one
+    // 256 B line set and every load is an L1 hit.  Same instruction count, same
+    // FMAs, same reduction -- it separates "the strided row pattern costs" from
+    // "the loads cost", the question the paired kernel (+1.0%) and the
+    // accumulator depth (flat) between them could not settle.
+    // `coal` is a second diagnostic: it keeps the 16 loads per lane and the loop
+    // shape but re-aims them at consecutive addresses across lanes, i.e. the
+    // access pattern a dim-major K layout would produce.  Values are wrong (it is
+    // only ever a duplicated dispatch), so it answers one question: is the
+    // *pattern* worth more than the ~1.3% the cooperative form got?
+    let kv_index = if row0 {
+        "0u + j4".to_string()
+    } else if coal {
+        // consecutive lanes read consecutive 16 B words, so one warp instruction
+        // covers 512 B = 4 cache lines instead of 32 -- but each lane still does
+        // all 16 loads, unlike the cooperative form which cut the per-lane load
+        // count.  That is what a dim-major K layout would look like.
+        "((row4 >> 4u) << 4u) + j4 * 32u + (lid.x & 31u)".to_string()
+    } else {
+        "row4 + j4".to_string()
+    };
+    // The same three address forms with the loop index baked in, for the
+    // unrolled window below.
+    let kv_at = |j: usize| -> String {
+        if row0 {
+            format!("{j}u")
+        } else if coal {
+            format!("((row4 >> 4u) << 4u) + {j}u * 32u + (lid.x & 31u)")
+        } else {
+            format!("row4 + {j}u")
+        }
+    };
+    // `coop` is the fix that probe implies: a group of 8 lanes walks one key's
+    // 256 B row together, each lane taking two `vec4`, then a 3-round xor tree
+    // folds the eight partial dots.  A warp then covers four *contiguous* rows
+    // per instruction instead of 32 scattered ones -- 4 cache lines instead of
+    // 32 -- and the warp-instruction count per key is unchanged (`16.5` either
+    // way: the serial form spends its extra lanes re-loading the same Q vector
+    // 32 times over, which is what the cooperative form saves).  Requires
+    // `subgroupShuffleXor`, i.e. `Features::SUBGROUP`.
+    assert!(!(row0 && coop), "row0 is the serial diagnostic");
+    let s1: String = if coop {
+        let mut t = String::new();
+        t.push_str(
+            "        let lg = lid.x / 8u;\n\
+             \x20       let li = lid.x % 8u;\n\
+             \x20       let j0 = li * 2u;\n\
+             \x20       let niter = (chunk_len + 31u) / 32u;\n\
+             \x20       for (var it = 0u; it < niter; it = it + 1u) {\n\
+             \x20           let t = lg + it * 32u;\n\
+             \x20           let live = t < chunk_len;\n\
+             \x20           let tt = select(0u, t, live);\n\
+             \x20           let row4 = (kbase + (t_start + tt) * D2) >> 2u;\n\
+             \x20           let kv0 = KC4[row4 + j0];\n\
+             \x20           let kv1 = KC4[row4 + j0 + 1u];\n\
+             \x20           let qa0 = Q4[qa4 + j0];\n\
+             \x20           let qa1 = Q4[qa4 + j0 + 1u];\n\
+             \x20           let qb0 = Q4[qb4 + j0];\n\
+             \x20           let qb1 = Q4[qb4 + j0 + 1u];\n\
+             \x20           var sa = 0.0;\n\
+             \x20           var sb = 0.0;\n",
+        );
+        for (w, kv, qv, acc) in [("0", "kv0", "qa0", "sa"), ("1", "kv1", "qa1", "sa")] {
+            for j in 0..4 {
+                let f = ['x', 'y', 'z', 'w'][j];
+                t.push_str(&format!(
+                    "            let k{w}_{j} = unpack2x16float({kv}.{f});\n"
+                ));
+                t.push_str(&format!(
+                    "            let a{w}_{j} = unpack2x16float({qv}.{f});\n"
+                ));
+                t.push_str(&format!(
+                    "            {acc} = {acc} + (a{w}_{j}.x * k{w}_{j}.x + a{w}_{j}.y * k{w}_{j}.y);\n"
+                ));
+            }
+        }
+        // head B reuses the K values loaded for head A
+        for (w, qv) in [("0", "qb0"), ("1", "qb1")] {
+            for j in 0..4 {
+                let f = ['x', 'y', 'z', 'w'][j];
+                t.push_str(&format!(
+                    "            let b{w}_{j} = unpack2x16float({qv}.{f});\n"
+                ));
+                t.push_str(&format!(
+                    "            sb = sb + (b{w}_{j}.x * k{w}_{j}.x + b{w}_{j}.y * k{w}_{j}.y);\n"
+                ));
+            }
+        }
+        t.push_str(
+            "            sa = sa + subgroupShuffleXor(sa, 1u);\n\
+             \x20           sa = sa + subgroupShuffleXor(sa, 2u);\n\
+             \x20           sa = sa + subgroupShuffleXor(sa, 4u);\n\
+             \x20           sb = sb + subgroupShuffleXor(sb, 1u);\n\
+             \x20           sb = sb + subgroupShuffleXor(sb, 2u);\n\
+             \x20           sb = sb + subgroupShuffleXor(sb, 4u);\n\
+             \x20           if (live && li == 0u) {\n\
+             \x20               sc_a[t] = sa * cfg.scale;\n\
+             \x20               sc_b[t] = sb * cfg.scale;\n\
+             \x20           }\n\
+             \x20       }\n",
+        );
+        t
+    } else {
+        let mut t = String::new();
+        if depth > 1 {
+            // The load window.  `depth` K-row words are issued *before* any of
+            // them is consumed, then the identical add sequence replays in the
+            // original order -- same operands, same association, only when the
+            // fetch happens moves.  The `pf` form below leaves one word of
+            // slack; measured on `attn_bench` at a 2560-token context that is
+            // nowhere near enough (chunk 512: 96.4 us/layer with one word of
+            // slack, 54.8 with four, 55.4 with eight, 110 with sixteen -- the
+            // last one spills).
+            t.push_str(
+                "        for (var t = lid.x; t < chunk_len; t = t + BS) {\n\
+                 \x20       var da = 0.0;\n\
+                 \x20       var db = 0.0;\n\
+                 \x20       let row4 = (kbase + (t_start + t) * D2) >> 2u;\n",
+            );
+            let mut j0 = 0usize;
+            while j0 < 16 {
+                let n = depth.min(16 - j0);
+                t.push_str("        {\n");
+                for k in 0..n {
+                    let j = j0 + k;
+                    t.push_str(&format!("            let kv{j} = KC4[{}];\n", kv_at(j)));
+                }
+                for k in 0..n {
+                    let j = j0 + k;
+                    t.push_str("            {\n");
+                    t.push_str(&format!("            let qa = Q4[qa4 + {j}u];\n"));
+                    t.push_str(&format!("            let qb = Q4[qb4 + {j}u];\n"));
+                    for s in 0..4 {
+                        let f = ['x', 'y', 'z', 'w'][s];
+                        t.push_str(&format!(
+                            "            let k{j}_{s} = unpack2x16float(kv{j}.{f});\n"
+                        ));
+                        t.push_str(&format!(
+                            "            let a{j}_{s} = unpack2x16float(qa.{f});\n"
+                        ));
+                    }
+                    for s in 0..4 {
+                        t.push_str(&format!(
+                            "            da = da + (a{j}_{s}.x * k{j}_{s}.x + a{j}_{s}.y * k{j}_{s}.y);\n"
+                        ));
+                    }
+                    for s in 0..4 {
+                        let f = ['x', 'y', 'z', 'w'][s];
+                        t.push_str(&format!(
+                            "            let b{j}_{s} = unpack2x16float(qb.{f});\n"
+                        ));
+                    }
+                    for s in 0..4 {
+                        t.push_str(&format!(
+                            "            db = db + (b{j}_{s}.x * k{j}_{s}.x + b{j}_{s}.y * k{j}_{s}.y);\n"
+                        ));
+                    }
+                    t.push_str("            }\n");
+                }
+                t.push_str("        }\n");
+                j0 += n;
+            }
+            t.push_str(
+                "        sc_a[t] = da * cfg.scale;\n\
+                 \x20       sc_b[t] = db * cfg.scale;\n\
+                 \x20       }\n",
+            );
+        } else {
+        if pf {
+            // Same arithmetic, loads issued one word early: the FMA sequence and
+            // every operand are untouched, only when the next `KC4`/`Q4` word is
+            // fetched moves.  If load latency is what costs, this is the cheapest
+            // bit-identical way to give it something to overlap with.
+            t.push_str(
+                "        for (var t = lid.x; t < chunk_len; t = t + BS) {\n\
+                 \x20       var da = 0.0;\n\
+                 \x20       var db = 0.0;\n\
+                 \x20       let row4 = (kbase + (t_start + t) * D2) >> 2u;\n\
+                 \x20       var kp = KC4[row4];\n\
+                 \x20       var qap = Q4[qa4];\n\
+                 \x20       var qbp = Q4[qb4];\n\
+                 \x20       for (var j4 = 0u; j4 < D4; j4 = j4 + 1u) {\n\
+                 \x20           let kv = kp;\n\
+                 \x20           let qa = qap;\n\
+                 \x20           let qb = qbp;\n\
+                 \x20           let jn = min(j4 + 1u, D4 - 1u);\n\
+                 \x20           kp = KC4[row4 + jn];\n\
+                 \x20           qap = Q4[qa4 + jn];\n\
+                 \x20           qbp = Q4[qb4 + jn];\n",
+            );
+        } else {
+            t.push_str(
+                "        for (var t = lid.x; t < chunk_len; t = t + BS) {\n\
+                 \x20       var da = 0.0;\n\
+                 \x20       var db = 0.0;\n\
+                 \x20       let row4 = (kbase + (t_start + t) * D2) >> 2u;\n\
+                 \x20       for (var j4 = 0u; j4 < D4; j4 = j4 + 1u) {\n",
+            );
+            t.push_str(&format!("            let kv = KC4[{kv_index}];\n"));
+            t.push_str("            let qa = Q4[qa4 + j4];\n");
+            t.push_str("            let qb = Q4[qb4 + j4];\n");
+        }
+        for j in 0..4 {
+            t.push_str(&format!(
+                "            let k{j} = unpack2x16float(kv.{});\n",
+                ['x', 'y', 'z', 'w'][j]
+            ));
+        }
+        for j in 0..4 {
+            t.push_str(&format!(
+                "            let a{j} = unpack2x16float(qa.{});\n",
+                ['x', 'y', 'z', 'w'][j]
+            ));
+        }
+        for j in 0..4 {
+            t.push_str(&format!("            da = da + (a{j}.x * k{j}.x + a{j}.y * k{j}.y);\n"));
+        }
+        for j in 0..4 {
+            t.push_str(&format!(
+                "            let b{j} = unpack2x16float(qb.{});\n",
+                ['x', 'y', 'z', 'w'][j]
+            ));
+        }
+        for j in 0..4 {
+            t.push_str(&format!("            db = db + (b{j}.x * k{j}.x + b{j}.y * k{j}.y);\n"));
+        }
+        t.push_str(
+            "        }\n\
+             \x20       sc_a[t] = da * cfg.scale;\n\
+             \x20       sc_b[t] = db * cfg.scale;\n\
+             \x20       }\n",
+        );
+        }
+        t
+    };
+    format!(
+        "{HALF_AT}
+{EXP_BT}
+struct Cfg {{ cur_len: u32, max_seq: u32, scale: f32, n_chunks: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Q4:   array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read>       KC4:  array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read>       VC:   array<u32>;
+@group(0) @binding(3) var<storage, read_write> POut: array<f32>;
+@group(0) @binding(4) var<storage, read_write> PMax: array<f32>;
+@group(0) @binding(5) var<storage, read_write> PSum: array<f32>;
+@group(0) @binding(6) var<uniform>             cfg:  Cfg;
+
+const D: u32 = {d}u;
+const D2: u32 = {d2}u;
+const D4: u32 = {d4}u;
+const CHUNK: u32 = {chunk}u;
+const BS: u32 = 256u;
+const T_SPLIT: u32 = {t_split}u;
+
+var<workgroup> sc_a:    array<f32, {chunk}u>;
+var<workgroup> sc_b:    array<f32, {chunk}u>;
+var<workgroup> pa:      array<f32, {d} * {t_split}u>;
+var<workgroup> pb:      array<f32, {d} * {t_split}u>;
+var<workgroup> red_max: array<f32, 512u>;
+var<workgroup> red_sum: array<f32, 512u>;
+
+@compute @workgroup_size(256)
+fn gqa_split_p1_pair(@builtin(workgroup_id) wgid: vec3<u32>,
+                     @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let kh = wgid.x;
+    let by = wgid.y;
+    let qa4 = (kh * 2u) * D2 >> 2u;
+    let qb4 = (kh * 2u + 1u) * D2 >> 2u;
+    let kbase = kh * cfg.max_seq * D2;
+    let t_start = by * CHUNK;
+    let mi_a = (kh * 2u) * cfg.n_chunks + by;
+    let mi_b = (kh * 2u + 1u) * cfg.n_chunks + by;
+
+    if (t_start >= cfg.cur_len) {{
+        if (lid.x == 0u) {{
+            PMax[mi_a] = bitcast<f32>(0xFF800000u);
+            PSum[mi_a] = 0.0;
+            PMax[mi_b] = bitcast<f32>(0xFF800000u);
+            PSum[mi_b] = 0.0;
+        }}
+        if (lid.x < D) {{
+            POut[mi_a * D + lid.x] = 0.0;
+            POut[mi_b * D + lid.x] = 0.0;
+        }}
+        return;
+    }}
+    let chunk_len = min(CHUNK, cfg.cur_len - t_start);
+
+    // Stage 1 — both heads' scores from one K row read per key.  The body is
+    // generated: the serial form walks one key per lane, the cooperative form
+    // walks one key per 8-lane group (see `s1` above).
+{s1}    workgroupBarrier();
+
+    // Stage 2 — both chunk maxima, two independent 256-wide trees in one pass.
+    var lmax_a = bitcast<f32>(0xFF800000u);
+    var lmax_b = bitcast<f32>(0xFF800000u);
+    for (var t = lid.x; t < chunk_len; t = t + BS) {{
+        if (sc_a[t] > lmax_a) {{ lmax_a = sc_a[t]; }}
+        if (sc_b[t] > lmax_b) {{ lmax_b = sc_b[t]; }}
+    }}
+    red_max[lid.x] = lmax_a;
+    red_max[256u + lid.x] = lmax_b;
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{
+            red_max[lid.x] = max(red_max[lid.x], red_max[lid.x + s]);
+            red_max[256u + lid.x] = max(red_max[256u + lid.x], red_max[256u + lid.x + s]);
+        }}
+        workgroupBarrier();
+    }}
+    let max_a = red_max[0];
+    let max_b = red_max[256u];
+    workgroupBarrier();
+
+    // Stage 3 — exp + sum, same per-head tree shape.
+    var lsum_a = 0.0;
+    var lsum_b = 0.0;
+    for (var t = lid.x; t < chunk_len; t = t + BS) {{
+        let ea = expf_bt(sc_a[t] - max_a);
+        let eb = expf_bt(sc_b[t] - max_b);
+        sc_a[t] = ea;
+        sc_b[t] = eb;
+        lsum_a = lsum_a + ea;
+        lsum_b = lsum_b + eb;
+    }}
+    red_sum[lid.x] = lsum_a;
+    red_sum[256u + lid.x] = lsum_b;
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{
+            red_sum[lid.x] = red_sum[lid.x] + red_sum[lid.x + s];
+            red_sum[256u + lid.x] = red_sum[256u + lid.x] + red_sum[256u + lid.x + s];
+        }}
+        workgroupBarrier();
+    }}
+    let sum_a = red_sum[0];
+    let sum_b = red_sum[256u];
+    workgroupBarrier();
+
+    // Stage 4 — both numerators from one V element read per (key, dim pair).
+    let jp = lid.x % D2;
+    let t_idx = lid.x / D2;
+    if (t_idx < T_SPLIT) {{
+        var a0 = 0.0;
+        var a1 = 0.0;
+        var b0 = 0.0;
+        var b1 = 0.0;
+        for (var t = t_idx; t < chunk_len; t = t + T_SPLIT) {{
+            let row = kbase + (t_start + t) * D2;
+            let v = unpack2x16float(VC[row + jp]);
+            a0 = a0 + sc_a[t] * v.x;
+            a1 = a1 + sc_a[t] * v.y;
+            b0 = b0 + sc_b[t] * v.x;
+            b1 = b1 + sc_b[t] * v.y;
+        }}
+        pa[t_idx * D + jp * 2u] = a0;
+        pa[t_idx * D + jp * 2u + 1u] = a1;
+        pb[t_idx * D + jp * 2u] = b0;
+        pb[t_idx * D + jp * 2u + 1u] = b1;
+    }}
+    workgroupBarrier();
+
+    if (lid.x < D) {{
+        var acc_a = 0.0;
+        var acc_b = 0.0;
+        for (var ti = 0u; ti < T_SPLIT; ti = ti + 1u) {{
+            acc_a = acc_a + pa[ti * D + lid.x];
+            acc_b = acc_b + pb[ti * D + lid.x];
+        }}
+        POut[mi_a * D + lid.x] = acc_a;
+        POut[mi_b * D + lid.x] = acc_b;
+    }}
+    if (lid.x == 0u) {{
+        PMax[mi_a] = max_a;
+        PSum[mi_a] = sum_a;
+        PMax[mi_b] = max_b;
+        PSum[mi_b] = sum_b;
+    }}
+}}
+",
+        d2 = d / 2,
+        d4 = d / 8,
+        t_split = t_split,
+        s1 = s1,
+    )
+}
+
+/// `fused_gqa_decode_split_p2_f16` — merge phase: online-softmax correction
+/// across chunks.  One workgroup per q_head, one thread per f16 word.
+pub fn gqa_split_merge(d: usize) -> String {
+    format!(
+        "struct Cfg {{ n_chunks: u32, _a: u32, _b: u32, _c: u32 }};
+
+{EXP_BT}
+@group(0) @binding(0) var<storage, read_write> Out:  array<u32>;
+@group(0) @binding(1) var<storage, read>       POut: array<f32>;
+@group(0) @binding(2) var<storage, read>       PMax: array<f32>;
+@group(0) @binding(3) var<storage, read>       PSum: array<f32>;
+@group(0) @binding(4) var<uniform>             cfg:  Cfg;
+
+const D: u32 = {d}u;
+const D2: u32 = {d2}u;
+
+@compute @workgroup_size({d})
+fn gqa_merge(@builtin(workgroup_id) wgid: vec3<u32>,
+             @builtin(local_invocation_id) lid: vec3<u32>) {{
+    let qh = wgid.x;
+    let n = cfg.n_chunks;
+    let maxbase = qh * n;
+    let neg_inf = bitcast<f32>(0xFF800000u);
+
+    var g_max = neg_inf;
+    for (var c = 0u; c < n; c = c + 1u) {{
+        if (PMax[maxbase + c] > g_max) {{ g_max = PMax[maxbase + c]; }}
+    }}
+    var g_sum = 0.0;
+    for (var c = 0u; c < n; c = c + 1u) {{
+        if (PMax[maxbase + c] > neg_inf) {{
+            g_sum = g_sum + PSum[maxbase + c] * expf_bt(PMax[maxbase + c] - g_max);
+        }}
+    }}
+    let inv = 1.0 / g_sum;
+
+    if (lid.x < D2) {{
+        var a0 = 0.0;
+        var a1 = 0.0;
+        for (var c = 0u; c < n; c = c + 1u) {{
+            if (PMax[maxbase + c] > neg_inf) {{
+                let w = expf_bt(PMax[maxbase + c] - g_max) * inv;
+                a0 = a0 + w * POut[(maxbase + c) * D + lid.x * 2u];
+                a1 = a1 + w * POut[(maxbase + c) * D + lid.x * 2u + 1u];
+            }}
+        }}
+        Out[qh * D2 + lid.x] = pack2x16float(vec2<f32>(a0, a1));
+    }}
+}}
+",
+        d2 = d / 2,
+    )
+}
+
+/// `argmax_into_slot_f16` — single block of 1024, strict `>` so the lowest index
+/// wins a tie (which matters for reproducibility).
+pub fn argmax_into_slot() -> String {
+    format!(
+        "{HALF_AT}
+struct Cfg {{ n: u32, slot: u32, _a: u32, _b: u32 }};
+
+@group(0) @binding(0) var<storage, read>       X:   array<u32>;
+@group(0) @binding(1) var<storage, read_write> Out: array<i32>;
+@group(0) @binding(2) var<uniform>             cfg: Cfg;
+
+const BS: u32 = 1024u;
+
+var<workgroup> smax: array<f32, 1024>;
+var<workgroup> sidx: array<i32, 1024>;
+
+@compute @workgroup_size(1024)
+fn argmax(@builtin(local_invocation_id) lid: vec3<u32>) {{
+    let n2 = cfg.n >> 1u;
+    var lmax = bitcast<f32>(0xFF800000u);
+    var lidx = 0;
+    for (var i = lid.x; i < n2; i = i + BS) {{
+        let v = unpack2x16float(X[i]);
+        let ix = i * 2u;
+        if (v.x > lmax) {{ lmax = v.x; lidx = i32(ix); }}
+        if (v.y > lmax) {{ lmax = v.y; lidx = i32(ix + 1u); }}
+    }}
+    if ((cfg.n & 1u) == 1u && lid.x == 0u) {{
+        let e = half_at(unpack2x16float(X[cfg.n >> 1u]), cfg.n - 1u);
+        if (e > lmax) {{ lmax = e; lidx = i32(cfg.n - 1u); }}
+    }}
+    smax[lid.x] = lmax;
+    sidx[lid.x] = lidx;
+    workgroupBarrier();
+    for (var s = BS >> 1u; s > 0u; s = s >> 1u) {{
+        if (lid.x < s) {{
+            if (smax[lid.x + s] > smax[lid.x]) {{
+                smax[lid.x] = smax[lid.x + s];
+                sidx[lid.x] = sidx[lid.x + s];
+            }}
+        }}
+        workgroupBarrier();
+    }}
+    if (lid.x == 0u) {{ Out[cfg.slot] = sidx[0]; }}
+}}
+"
+    )
+}
+
+/// `embed_lookup_single_i32_f16` — gather one embedding row using a token id that
+/// never left the GPU.
+pub fn embed_lookup_single() -> String {
+    format!(
+        "struct Cfg {{ slot: u32, d2: u32, _a: u32, _b: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Table: array<u32>;
+@group(0) @binding(1) var<storage, read>       Ids:   array<i32>;
+@group(0) @binding(2) var<storage, read_write> Out:   array<u32>;
+@group(0) @binding(3) var<uniform>             cfg:   Cfg;
+
+const BS: u32 = 1024u;
+
+@compute @workgroup_size(1024)
+fn embed(@builtin(local_invocation_id) lid: vec3<u32>) {{
+    let id = u32(Ids[cfg.slot]);
+    let base = id * cfg.d2;
+    for (var w = lid.x; w < cfg.d2; w = w + BS) {{
+        Out[w] = Table[base + w];
+    }}
+}}
+"
+    )
+}
+
+/// Format an f32 so WGSL parses back the exact same value (hex float, exact).
+pub fn format_f32(v: f32) -> String {
+    let bits = v.to_bits();
+    let sign = if bits >> 31 == 1 { "-" } else { "" };
+    let exp = ((bits >> 23) & 0xFF) as i32;
+    let man = bits & 0x007F_FFFF;
+    if exp == 0 && man == 0 {
+        return format!("{sign}0.0");
+    }
+    let man = man << 1;
+    let e = exp - 127;
+    format!("{sign}0x1.{man:06x}p{e}")
+}
+
+/// Prefill GEMM:  C[m,n] f16 = A[m,k] f16 × W[n,k]ᵀ (or × W[n,k] when
+/// `transb`), f32 accumulate, one f16 rounding.  Tile 128×128 per workgroup
+/// (16×16 threads, 8×8 micro-tile), BK=16, software-pipelined (next tile
+/// prefetched into registers during compute).  `beta=1` folds the residual add
+/// into the epilogue: acc + f16(C_in), one rounding.
+/// Tile of [`prefill_gemm`], as a single source of truth.
+///
+/// The kernel's own `BM`/`BN`/`BK` constants and **every caller's** padding and
+/// dispatch grids must agree.  They are exported here so a caller cannot drift:
+/// passing 64 where the kernel uses 128 leaves half of each axis uncomputed and
+/// the result is silently wrong rather than an error.
+pub const PREFILL_GEMM_TM: usize = 8;
+pub const PREFILL_GEMM_TN: usize = 8;
+pub const PREFILL_GEMM_BK: usize = 16;
+/// M tile width — `m` must be padded to a multiple of this.
+pub const PREFILL_GEMM_BM: usize = 16 * PREFILL_GEMM_TM;
+/// N tile width — `n` (the weight's row count) must be padded to a multiple.
+pub const PREFILL_GEMM_BN: usize = 16 * PREFILL_GEMM_TN;
+
+/// `bias = 1` adds the per-column `Bias` vector (binding 4) to every output
+/// before the `beta` residual — the audio tower's linears ship with biases and
+/// a plain GEMM silently drops them.
+///
+/// `ldc` = C row stride in elements; `bsa`/`bsb` = per-batch operand strides in
+/// **words** (the shader indexes `array<u32>` directly) and `bsc` = the per-batch
+/// C stride in **elements** (the epilogue divides the flat C index by 2).  Batch
+/// index is `wgid.z`; it is 1 for the plain GEMMs, where the units cannot show,
+/// and 28 for the audio tower's attention — where a `bsc` given as words shifted
+/// every block but the first by half a block.  `transb=1` reads W as a [k, n] f16
+/// matrix instead of [n, k] (attention AV: V is [cur, d]).
+///
+/// `lda` is the A row stride in elements — `k` everywhere except the slabbed AV,
+/// whose A operand (a score slab) is `T` wide while the tile it sweeps is
+/// narrower.  `row0` shifts the B operand's rows (K or V rows = key positions)
+/// and, on the two causal variants, the diagonal they test against.
+///
+/// The tile geometry comes from the `PREFILL_GEMM_*` constants above; callers
+/// must pad `m`, `n` and the operand row strides with those same values.
+pub fn prefill_gemm(transb: bool, beta: bool) -> String {
+    prefill_gemm_impl(transb, beta, false, false, false, false)
+}
+
+/// [`prefill_gemm`] with an **int8-resident** W operand (the M3 decoder
+/// weights).  Only the B side changes: a thread's four weight rows are read as
+/// u32 words (4 int8 per word, `gd.k/4` words per row — the same four-word
+/// loads the f16 form issues), unpacked, scaled by `S8[row]`, rounded to f16 by
+/// `pack2x16float` (the GEMV's own rounding, and the host dequant's), and
+/// stored into the same f32 chunk tile the compute loop consumes.  The A tile,
+/// the compute loop and the epilogue are untouched, so the accumulation order
+/// is the f16 GEMM's.
+///
+/// The byte position within a word is `ck % 4` — a per-thread constant, since
+/// `kx` steps by `BK` (a multiple of 4) and the chunk's `ck` is fixed — and the
+/// four scales are hoisted out of the k loop entirely.
+///
+/// Restricted to the plain weight form (`transb = 0`, no bias, no causal
+/// skip): the attention GEMMs stay f16 and the bias form is unused by the
+/// decoder.  Requires the v4 chunk tile (the default; `QASR_GEMM_V4=0` is the
+/// scalar debug tile and does not have an int8 form).
+pub fn prefill_gemm_w8(beta: bool) -> String {
+    prefill_gemm_impl(false, beta, false, false, false, true)
+}
+
+/// [`prefill_gemm`] with the causal-attention tile skip: a tile wholly above the
+/// diagonal (`n0 + row0 > m0 + BM - 1`, `row0` = the key offset of the score
+/// slab) is entirely masked by the causal softmax, which never reads columns
+/// past `row + 1`, so skipping it is bit-identical — it just stops writing ~half
+/// of the `s × cur` score matrix.
+pub fn prefill_gemm_causal() -> String {
+    prefill_gemm_impl(false, false, false, true, false, false)
+}
+
+/// [`prefill_gemm_bias`]-style AV form (`transb = 1`) with the causal *k* bound:
+/// the A operand is the softmax output, whose columns past `row + 1` are exactly
+/// zero, so a row block only has to sweep `k < m0 + BM - row0` (`row0` = the
+/// slab's key offset; zero on the flat path).  Skipping exact zeros from a sum is
+/// bit-identical.
+pub fn prefill_gemm_causal_av() -> String {
+    prefill_gemm_impl(true, false, false, false, true, false)
+}
+
+/// As [`prefill_gemm`], plus the per-column bias add (binding 4).  A separate
+/// entry point rather than a flag on the shared one: the binding must be
+/// *declared* only for the variants that read it, and a declared-but-unbound
+/// binding fails pipeline validation even when the read is dead code.
+pub fn prefill_gemm_bias(transb: bool, beta: bool) -> String {
+    prefill_gemm_impl(transb, beta, true, false, false, false)
+}
+
+/// `QASR_GEMM_V4` -- the prefill/encoder GEMM's shared-memory tile: the default
+/// (`1`) is the k-major 16-byte chunk tile, `0` restores the scalar per-(row, k)
+/// tile with its row permutation.  Generator-side, read once per pipeline, so it
+/// exists to re-run the A/B rather than to be set in production.  See the note in
+/// [`prefill_gemm_impl`] for the measurements.
+fn gemm_v4() -> bool {
+    std::env::var("QASR_GEMM_V4").map(|s| s != "0").unwrap_or(true)
+}
+
+/// `QASR_GEMM_UNROLL` -- the k-unroll factor for the prefill/encoder GEMM.
+/// `1` is the runtime q-loop (everything before `8x8DU*`), `4` is shipped;
+/// anything not dividing `BK` falls back to `1`.  A generator-side switch, read
+/// once per pipeline creation, so it exists to re-run the A/B, not to be set in
+/// production.  See the unrolling note in [`prefill_gemm_impl`].
+fn gemm_unroll() -> usize {
+    std::env::var("QASR_GEMM_UNROLL")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4)
+}
+
+fn prefill_gemm_impl(
+    transb: bool,
+    beta: bool,
+    bias: bool,
+    causal_skip: bool,
+    causal_k: bool,
+    w8: bool,
+) -> String {
+    let tm = PREFILL_GEMM_TM;
+    let tn = PREFILL_GEMM_TN;
+    let bk = PREFILL_GEMM_BK;
+    let bm = 16 * tm;
+    let bn = 16 * tn;
+    let pad = bk + 1;
+    let n_as = bm * bk / 256;
+    let n_bs = bn * bk / 256;
+
+    // ---- the vec4 (chunk) tile -------------------------------------------
+    //
+    // `gemm_bench`'s `V` column: the tile is stored **k-major in 16-byte
+    // chunks** instead of one f32 per (row, k), so a thread's eight A values
+    // and eight B values each become two `vec4` shared loads instead of eight
+    // scalar ones.  `fma_probe` prices the difference with everything else held
+    // fixed -- 16 scalar loads per 64 FMAs and 4 `vec4` loads per 80, moving the
+    // same two kilobytes per warp per iteration -- at 2.66 against 3.80 TFLOP/s,
+    // and the real GEMM sat at the 2.66 arm before this.  Across `gemm_bench`'s
+    // ten shapes the change is **+26%** (mean 2.31 -> 2.91 TFLOP/s).
+    //
+    // A chunk is four rows at one k.  For A, chunk `q*AQ + r/4` holds rows
+    // `4*(r/4) .. +3` at k = `q`, and a thread wants rows `8*ty .. +7` -- chunks
+    // `q*AQ + 2*ty` and `+1`.  Its address depends only on `ty`, so the eight
+    // lanes of a phase all want the same sixteen bytes: a broadcast.
+    //
+    // For B the same layout would have the sixteen `tx` lanes stride eight
+    // words and land on two bank groups per phase, so the row *groups* are
+    // permuted: chunk `q*BQ + pos(g, s)` holds `8*g + 4*s .. +3` with
+    // `pos(g, s) = (g & 7) + 8*s + 16*(g >> 3)` -- the same job the scalar
+    // form's `16*j + tx` permutation does, for the same reason.
+    //
+    // A `f32` array cannot be read as `vec4`, so the tile is *declared*
+    // `array<vec4<f32>, ..>` and every store writes a whole chunk.  That forces
+    // the load stage to gather four rows at one k per thread, which reads each
+    // global word twice (both k of a word now have their own thread).  These
+    // GEMMs are compute-bound by two orders of magnitude on every shape this
+    // pipeline runs -- `m2304 k1024 n4096` is 1073 FLOP/byte -- so the trade is
+    // free here and would not be for a memory-bound shape.
+    //
+    // Values, accumulation order and FMA count are untouched: bit-identical,
+    // and `gemm_bench` checks that against a CPU matmul on every variant.
+    //
+    // The other operand of a `transb = 1` GEMM (the attention `A@V`, and the
+    // encoder conv stem's im2col operand) is stored `[k][n]`, so four
+    // consecutive `n` at one k is *two* words whose half-word parity alternates
+    // per row instead of being one flag per thread.  That makes its chunk build a
+    // different expression -- two registers and four `halve`s -- rather than a
+    // different constant, and it reads half the words the row-major path does.
+    //
+    // Derived for `TM = TN = 8` (512 chunks over 256 threads is two per thread).
+    let v4 = gemm_v4();
+    let (aq, bq) = (bm / 4, bn / 4);
+    let cstep = bm * bk / 4 / 2;
+    if w8 {
+        assert!(!transb && !bias && !causal_skip && !causal_k,
+            "prefill_gemm_w8 supports only the plain weight operand (the attention GEMMs stay f16)");
+        assert!(v4, "prefill_gemm_w8 requires the v4 chunk tile (QASR_GEMM_V4 != 0)");
+    }
+    assert_eq!(tm, 8, "the vec4 chunk store is derived for TM = 8");
+    assert_eq!(tn, 8, "the vec4 chunk store is derived for TN = 8");
+    assert_eq!(bk % 16, 0, "the vec4 chunk store assumes 8 k per chunk half");
+    assert_eq!(n_as, 8, "the v4 A store assumes two chunks per thread");
+    // Both B layouts move eight rows per thread; the k-major one needs four
+    // words to do it (two per chunk) and the row-major one eight.
+    assert_eq!(n_bs, 8, "the v4 B store assumes two chunks per thread");
+    let mut s = String::new();
+    s.push_str(
+        "struct GDims { m: u32, n: u32, k: u32, ldc: u32, bsa: u32, bsb: u32, bsc: u32, beta: u32, row0: u32, lda: u32, q_off: u32 };\n\
+         @group(0) @binding(0) var<storage, read>       A: array<u32>;\n\
+         @group(0) @binding(1) var<storage, read>       W: array<u32>;\n\
+         @group(0) @binding(2) var<storage, read_write> C: array<u32>;\n\
+         @group(0) @binding(3) var<uniform>             gd: GDims;\n",
+    );
+    if bias {
+        s.push_str("@group(0) @binding(4) var<storage, read> Bias: array<u32>;\n");
+    }
+    if w8 {
+        s.push_str("@group(0) @binding(4) var<storage, read> S8: array<f32>;\n");
+    }
+    s.push_str(&format!(
+        "const BM: u32 = {bm}u;\nconst BN: u32 = {bn}u;\nconst BK: u32 = {bk}u;\n\
+         const PAD: u32 = {pad}u;\nconst TM: u32 = {tm}u;\nconst TN: u32 = {tn}u;\n\
+         const AQ: u32 = {aq}u;\nconst BQ: u32 = {bq}u;\nconst CSTEP: u32 = {cstep}u;\n\
+         const TRANSB: u32 = {}u;\nconst BETA: u32 = {}u;\nconst BIAS: u32 = {}u;\n\
+         const CAUSAL: u32 = {}u;\nconst CAUSAL_K: u32 = {}u;\n",
+        u32::from(transb),
+        u32::from(beta),
+        u32::from(bias),
+        u32::from(causal_skip),
+        u32::from(causal_k),
+    ));
+    if v4 {
+        s.push_str(&format!("var<workgroup> A4: array<vec4<f32>, {}>;\n", bm * bk / 4));
+        s.push_str(&format!("var<workgroup> B4: array<vec4<f32>, {}>;\n", bn * bk / 4));
+    } else {
+        s.push_str(&format!("var<workgroup> As: array<f32, {}>;\n", bm * pad));
+        s.push_str(&format!("var<workgroup> Bs: array<f32, {}>;\n", bn * pad));
+    }
+    s.push_str(
+        "fn halve(w: u32, odd: bool) -> f32 {\n\
+         \x20 let p = unpack2x16float(w);\n\
+         \x20 return select(p.x, p.y, odd);\n\
+         }\n",
+    );
+    if w8 {
+        // The int8 unpack and the f16-rounded dequant — `q8` takes the
+        // left-shift that brings a byte to the top of the word, `wq` the byte
+        // *index* (`24 - 8*by` is its shift) and produces the same
+        // `f16(q * s)` value the host dequant produced for M2 (pack2x16float
+        // rounds to f16 nearest-even).
+        s.push_str(
+            "fn q8(w: u32, sh: u32) -> f32 {\n\
+             \x20 return f32((bitcast<i32>(w << sh)) >> 24u);\n\
+             }\n\
+             fn wq(w: u32, by: u32, sc: f32) -> f32 {\n\
+             \x20 return unpack2x16float(pack2x16float(vec2<f32>(q8(w, 24u - 8u * by) * sc, 0.0))).x;\n\
+             }\n",
+        );
+    }
+
+    s.push_str(&format!(
+        "@compute @workgroup_size(16, 16)\n\
+         fn gemm(@builtin(workgroup_id) wid: vec3<u32>,\n\
+                 @builtin(local_invocation_id) lid: vec3<u32>) {{\n\
+         let tx = lid.x;\n let ty = lid.y;\n\
+         let m0 = wid.y * BM;\n let n0 = wid.x * BN;\n let kk = gd.k / {kkd}u;\n\
+         let alda = gd.lda / 2u;\n\
+         let abase = wid.z * gd.bsa;\n let wb = wid.z * gd.bsb;\n\
+         let cbase = wid.z * gd.bsc;\n\
+         if (CAUSAL == 1u && n0 + gd.row0 > gd.q_off + m0 + BM - 1u) {{ return; }}\n\
+         let klim = select(gd.k, min(gd.k, max(gd.q_off + m0 + BM, gd.row0) - gd.row0), CAUSAL_K == 1u);\n",
+        kkd = if w8 { 4 } else { 2 },
+    ));
+    if v4 {
+        // The chunk index and half-word parity every store path is written in
+        // terms of: thread (tx, ty) owns chunks `c0` and `c0 + CSTEP`, i.e.
+        // `(k, rg) = (c0/AQ, c0%AQ)` and `(k+8, rg)`.  Both are the same four
+        // rows at two `k`, so one parity flag covers all eight global words.
+        // `bop`/`bog`/`bos` invert the B tile's `pos(g, s)` for chunk `c0`.
+        s.push_str(
+            " let c0 = ty * 16u + tx;\n\
+             \x20 let crg = c0 % AQ;\n let ck = c0 / AQ;\n\
+             \x20 let cvodd = ((ck & 1u) == 1u);\n\
+             \x20 let bop = c0 % BQ;\n\
+             \x20 let bog = ((bop >> 4u) << 3u) | (bop & 7u);\n\
+             \x20 let bos = (bop >> 3u) & 1u;\n",
+        );
+        if w8 {
+            // The int8 B tile: the thread's four weight rows (the same rows for
+            // `c0` and `c0 + CSTEP`), their scales, and the byte position —
+            // `kx` steps by `BK` (a multiple of 4), so `ck % 4` is the whole
+            // k loop's byte-in-word index.
+            s.push_str(
+                " let brow = gd.row0 + n0 + 8u * bog + 4u * bos;\n\
+                 \x20 let s0 = S8[brow]; let s1 = S8[brow + 1u]; let s2 = S8[brow + 2u]; let s3 = S8[brow + 3u];\n\
+                 \x20 let by = ck % 4u;\n",
+            );
+        }
+    }
+
+    for i in 0..tm {
+        for j in 0..tn {
+            s.push_str(&format!("var c{i}{j} = 0.0;\n"));
+        }
+    }
+
+    let load_as = |kx: &str| -> String {
+        let mut t = String::new();
+        if v4 {
+            for half in 0..2 {
+                let kw = format!("({kx} + ck + {}u)", half * 8);
+                let mut comps = String::new();
+                for e in 0..4 {
+                    comps.push_str(&format!(
+                        "\x20 halve(A[abase + (m0 + 4u * crg + {e}u) * alda + {kw} / 2u], cvodd),"
+                    ));
+                }
+                t.push_str(&format!(
+                    "  A4[c0{}] = vec4<f32>({comps});\n",
+                    if half == 0 { String::new() } else { " + CSTEP".into() }
+                ));
+            }
+            return t;
+        }
+        for e in 0..n_as {
+            t.push_str(&format!(
+                "  As[(ty + {}u) * PAD + tx] = halve(A[abase + (m0 + ty + {}u) * alda + ({kx} + tx) / 2u], (tx & 1u) == 1u);\n",
+                e * 16, e * 16
+            ));
+        }
+        t
+    };
+    // ---- B tile row permutation -------------------------------------------
+    //
+    // The compute loop reads `Bs[(tx * TN + j) * PAD + q]`, so for a fixed `j`
+    // the sixteen `tx` lanes of a warp stride `TN * PAD = 8 * 17 = 136` words.
+    // `136 mod 32 = 8`, so those lanes land on banks `{0, 8, 16, 24}` -- four
+    // banks for sixteen lanes, a **4-way shared-memory conflict** costing four
+    // LDS cycles per load.  A k-step issues 8 B loads and 64 FMAs, i.e. 32
+    // banks-cycles of shared traffic against 16 issue cycles for the FMAs
+    // (4 warps/SM/clock): shared memory, not FLOPs, set the rate.
+    //
+    // No padding fixes it: `8 * PAD mod 32` is always a multiple of 8, so the
+    // sixteen lanes can never reach more than four banks.  Permuting the tile
+    // does.  Value `B[n0 + 8*tx + j]` is stored in slot `16*j + tx` instead of
+    // slot `8*tx + j`, and the compute read becomes
+    // `Bs[(16*j + tx) * PAD + q]`.  `16 * 17 = 272 mod 32 = 16` moves `j` in
+    // whole sixteen-word blocks while `tx` walks `17*tx mod 32` -- sixteen
+    // distinct banks.  The store's row `v = ty + 16e` therefore goes to slot
+    // `16*(v % tn) + v / tn` -- powers of two, so it folds to a mask and a shift.
+    //
+    // Each thread still reads the same eight values, still accumulates them in
+    // the same order, and issues the same FMAs: bit-identical by construction.
+    // `gemm_bench`'s `P` column prices it at +10% to +29% per shape.
+    let bslot = |e: usize| -> String {
+        format!(
+            "(16u * ((ty + {off}u) % {tn}u) + (ty + {off}u) / {tn}u)",
+            off = e * 16
+        )
+    };
+    let load_bs = |kx: &str| -> String {
+        let mut t = String::new();
+        if v4 {
+            if transb {
+                // The k-major operand: four consecutive `n` at one k is *two*
+                // words, and their half-word parity alternates per row rather
+                // than being one flag per thread.  So this chunk is built from
+                // two registers with the parity spelled out, and it reads half
+                // the words the row-major path does.
+                for half in 0..2 {
+                    let base = format!(
+                        "wb + (gd.row0 + {kx} + ck{}) * (gd.n / 2u)",
+                        if half == 0 { String::new() } else { " + 8u".into() }
+                    );
+                    t.push_str(&format!(
+                        "  B4[c0{cs}] = vec4<f32>(halve(W[{base} + {wo}], false), halve(W[{base} + {wo}], true), halve(W[{base} + {wo} + 1u], false), halve(W[{base} + {wo} + 1u], true));\n",
+                        cs = if half == 0 { String::new() } else { " + CSTEP".into() },
+                        wo = "(n0 + 8u * bog + 4u * bos) / 2u"
+                    ));
+                }
+                return t;
+            }
+            if w8 {
+                // The same four rows at one k, but each value is now a byte of
+                // its row's word `(kx + ck + 8*half) / 4` — the byte position
+                // itself is the per-thread constant `by`.
+                for half in 0..2 {
+                    let wo = format!("({kx} + ck + {}u) / 4u", half * 8);
+                    let mut comps = String::new();
+                    for e in 0..4 {
+                        comps.push_str(&format!(
+                            "\x20 wq(W[wb + (gd.row0 + n0 + 8u * bog + 4u * bos + {e}u) * kk + {wo}], by, s{e}),"
+                        ));
+                    }
+                    t.push_str(&format!(
+                        "  B4[c0{}] = vec4<f32>({comps});\n",
+                        if half == 0 { String::new() } else { " + CSTEP".into() }
+                    ));
+                }
+                return t;
+            }
+            for half in 0..2 {
+                let kw = format!("({kx} + ck + {}u)", half * 8);
+                let mut comps = String::new();
+                for e in 0..4 {
+                    comps.push_str(&format!(
+                        "\x20 halve(W[wb + (gd.row0 + n0 + 8u * bog + 4u * bos + {e}u) * kk + {kw} / 2u], cvodd),"
+                    ));
+                }
+                t.push_str(&format!(
+                    "  B4[c0{}] = vec4<f32>({comps});\n",
+                    if half == 0 { String::new() } else { " + CSTEP".into() }
+                ));
+            }
+            return t;
+        }
+        if !transb {
+            for e in 0..n_bs {
+                t.push_str(&format!(
+                    "  Bs[{slot} * PAD + tx] = halve(W[wb + (gd.row0 + n0 + ty + {row}u) * kk + ({kx} + tx) / 2u], (tx & 1u) == 1u);\n",
+                    slot = bslot(e),
+                    row = e * 16
+                ));
+            }
+        } else {
+            for e in 0..n_bs {
+                t.push_str(&format!(
+                    "  Bs[{slot} * PAD + tx] = halve(W[wb + (gd.row0 + {kx} + tx) * (gd.n / 2u) + (n0 + ty + {row}u) / 2u], ((n0 + ty + {row}u) & 1u) == 1u);\n",
+                    slot = bslot(e),
+                    row = e * 16
+                ));
+            }
+        }
+        t
+    };
+    let pf_as = |kx: &str| -> String {
+        let mut t = String::new();
+        if v4 {
+            for half in 0..2 {
+                let kw = format!("({kx} + ck + {}u)", half * 8);
+                for e in 0..4 {
+                    t.push_str(&format!(
+                        "   pfa{} = A[abase + (m0 + 4u * crg + {e}u) * alda + {kw} / 2u];\n",
+                        half * 4 + e
+                    ));
+                }
+            }
+            return t;
+        }
+        for e in 0..n_as {
+            t.push_str(&format!(
+                "   pfa{e} = A[abase + (m0 + ty + {}u) * alda + ({kx} + tx) / 2u];\n", e * 16
+            ));
+        }
+        t
+    };
+    let pf_bs = |kx: &str| -> String {
+        let mut t = String::new();
+        if v4 {
+            if transb {
+                // Two words per chunk, four registers total.
+                for half in 0..2 {
+                    let base = format!(
+                        "wb + (gd.row0 + {kx} + ck{}) * (gd.n / 2u)",
+                        if half == 0 { String::new() } else { " + 8u".into() }
+                    );
+                    t.push_str(&format!(
+                        "   pfb{} = W[{base} + {wo}];\n   pfb{} = W[{base} + {wo} + 1u];\n",
+                        half * 2,
+                        half * 2 + 1,
+                        wo = "(n0 + 8u * bog + 4u * bos) / 2u"
+                    ));
+                }
+                return t;
+            }
+            if w8 {
+                for half in 0..2 {
+                    let wo = format!("({kx} + ck + {}u) / 4u", half * 8);
+                    for e in 0..4 {
+                        t.push_str(&format!(
+                            "   pfb{} = W[wb + (gd.row0 + n0 + 8u * bog + 4u * bos + {e}u) * kk + {wo}];\n",
+                            half * 4 + e
+                        ));
+                    }
+                }
+                return t;
+            }
+            for half in 0..2 {
+                let kw = format!("({kx} + ck + {}u)", half * 8);
+                for e in 0..4 {
+                    t.push_str(&format!(
+                        "   pfb{} = W[wb + (gd.row0 + n0 + 8u * bog + 4u * bos + {e}u) * kk + {kw} / 2u];\n",
+                        half * 4 + e
+                    ));
+                }
+            }
+            return t;
+        }
+        if !transb {
+            for e in 0..n_bs {
+                t.push_str(&format!(
+                    "   pfb{e} = W[wb + (gd.row0 + n0 + ty + {}u) * kk + ({kx} + tx) / 2u];\n", e * 16
+                ));
+            }
+        } else {
+            for e in 0..n_bs {
+                t.push_str(&format!(
+                    "   pfb{e} = W[wb + (gd.row0 + {kx} + tx) * (gd.n / 2u) + (n0 + ty + {}u) / 2u];\n", e * 16
+                ));
+            }
+        }
+        t
+    };
+    let pf_decl = || {
+        let mut t = String::new();
+        for e in 0..n_as {
+            t.push_str(&format!("  var pfa{e}: u32 = 0u;\n"));
+        }
+        for e in 0..n_bs {
+            t.push_str(&format!("  var pfb{e}: u32 = 0u;\n"));
+        }
+        t
+    };
+    let store_as = || {
+        let mut t = String::new();
+        if v4 {
+            for half in 0..2 {
+                let mut comps = String::new();
+                for e in 0..4 {
+                    comps.push_str(&format!("\x20 halve(pfa{}, cvodd),", half * 4 + e));
+                }
+                t.push_str(&format!(
+                    "   A4[c0{}] = vec4<f32>({comps});\n",
+                    if half == 0 { String::new() } else { " + CSTEP".into() }
+                ));
+            }
+            return t;
+        }
+        for e in 0..n_as {
+            t.push_str(&format!(
+                "   As[(ty + {}u) * PAD + tx] = halve(pfa{e}, (tx & 1u) == 1u);\n", e * 16
+            ));
+        }
+        t
+    };
+    let store_bs = || {
+        let mut t = String::new();
+        if v4 {
+            if transb {
+                for half in 0..2 {
+                    t.push_str(&format!(
+                        "   B4[c0{cs}] = vec4<f32>(halve(pfb{r}, false), halve(pfb{r}, true), halve(pfb{r2}, false), halve(pfb{r2}, true));\n",
+                        cs = if half == 0 { String::new() } else { " + CSTEP".into() },
+                        r = half * 2,
+                        r2 = half * 2 + 1
+                    ));
+                }
+                return t;
+            }
+            if w8 {
+                for half in 0..2 {
+                    let mut comps = String::new();
+                    for e in 0..4 {
+                        comps.push_str(&format!("\x20 wq(pfb{}, by, s{e}),", half * 4 + e));
+                    }
+                    t.push_str(&format!(
+                        "   B4[c0{}] = vec4<f32>({comps});\n",
+                        if half == 0 { String::new() } else { " + CSTEP".into() }
+                    ));
+                }
+                return t;
+            }
+            for half in 0..2 {
+                let mut comps = String::new();
+                for e in 0..4 {
+                    comps.push_str(&format!("\x20 halve(pfb{}, cvodd),", half * 4 + e));
+                }
+                t.push_str(&format!(
+                    "   B4[c0{}] = vec4<f32>({comps});\n",
+                    if half == 0 { String::new() } else { " + CSTEP".into() }
+                ));
+            }
+            return t;
+        }
+        for e in 0..n_bs {
+            let sel = if transb {
+                format!("((n0 + ty + {}u) & 1u) == 1u", e * 16)
+            } else {
+                "(tx & 1u) == 1u".to_string()
+            };
+            t.push_str(&format!(
+                "   Bs[{slot} * PAD + tx] = halve(pfb{e}, {sel});\n",
+                slot = bslot(e)
+            ));
+        }
+        t
+    };
+    // ---- k-step unrolling -------------------------------------------------
+    //
+    // The q-loop was a runtime `loop { if (q >= BK) break; ... q += 1 }`.  Four
+    // steps at a time is worth **5-10% per shape** over the runtime form -- and,
+    // measured separately, so is any other factor: `gemm_bench`'s U2/U4/U8/U16
+    // columns land at 2.29/2.33/2.30/2.36 mean TFLOP/s, i.e. inside each other's
+    // noise.  So the win is not "more unrolling", it is letting the compiler see
+    // past one k-step boundary at all: it can hoist the next step's shared loads
+    // above the current step's FMAs, which a loop that may exit at any iteration
+    // forbids.  Four is the smallest factor that buys it, so four it is.
+    //
+    // It is *only* worth anything together with the B permutation above: the
+    // same unroll on the unpermuted tile measured 1.89 against 2.02
+    // (`8x8DU16` vs `8x8D`), because with four lanes per bank there is nothing
+    // to overlap.  The accumulation order per output is untouched -- each
+    // `c{i}{j}` still takes its k contributions in ascending order -- so this is
+    // bit-identical.
+    let mut unroll_q = gemm_unroll();
+    if unroll_q < 2 {
+        unroll_q = 1;
+    } else if bk % unroll_q != 0 {
+        eprintln!("QASR_GEMM_UNROLL={unroll_q} does not divide BK={bk}; using 1");
+        unroll_q = 1;
+    }
+    let compute = || {
+        let mut t = String::new();
+        // The v4 read: two chunks per operand -- rows `8*ty .. +7` of A and
+        // `8*tx .. +7` of B -- with the same values, the same FMA count and the
+        // same ascending-k accumulation order as the scalar form.
+        let v4_read = |t: &mut String, idx: &str, tag: &str| {
+            t.push_str(&format!("   let av{tag} = A4[{idx} * AQ + ty * 2u];\n"));
+            t.push_str(&format!("   let aw{tag} = A4[{idx} * AQ + ty * 2u + 1u];\n"));
+            t.push_str(&format!(
+                "   let bv{tag} = B4[{idx} * BQ + (tx & 7u) + 16u * (tx >> 3u)];\n"
+            ));
+            t.push_str(&format!(
+                "   let bw{tag} = B4[{idx} * BQ + (tx & 7u) + 8u + 16u * (tx >> 3u)];\n"
+            ));
+        };
+        let v4_fma = |t: &mut String, tag: &str| {
+            for i in 0..tm {
+                let a = if i < 4 {
+                    format!("av{tag}[{i}]")
+                } else {
+                    format!("aw{tag}[{}]", i - 4)
+                };
+                for j in 0..tn {
+                    let b = if j < 4 {
+                        format!("bv{tag}[{j}]")
+                    } else {
+                        format!("bw{tag}[{}]", j - 4)
+                    };
+                    t.push_str(&format!("   c{i}{j} = c{i}{j} + {a} * {b};\n"));
+                }
+            }
+        };
+        if unroll_q == 1 {
+            t.push_str("  var q: u32 = 0u;\n  loop {\n   if (q >= BK) { break; }\n");
+            if v4 {
+                v4_read(&mut t, "q", "");
+                v4_fma(&mut t, "");
+            } else {
+                for i in 0..tm {
+                    t.push_str(&format!(
+                        "   let a{i} = As[(ty * {tm}u + {i}u) * PAD + q];\n"
+                    ));
+                }
+                for j in 0..tn {
+                    t.push_str(&format!(
+                        "   let b{j} = Bs[(16u * {j}u + tx) * PAD + q];\n"
+                    ));
+                }
+                for i in 0..tm {
+                    for j in 0..tn {
+                        t.push_str(&format!("   c{i}{j} = c{i}{j} + a{i} * b{j};\n"));
+                    }
+                }
+            }
+            t.push_str("   q = q + 1u;\n  }\n");
+            return t;
+        }
+        t.push_str("  var q0: u32 = 0u;\n  loop {\n   if (q0 >= BK) { break; }\n");
+        for u in 0..unroll_q {
+            if v4 {
+                v4_read(&mut t, &format!("(q0 + {u}u)"), &format!("_{u}"));
+                v4_fma(&mut t, &format!("_{u}"));
+                continue;
+            }
+            for i in 0..tm {
+                t.push_str(&format!(
+                    "   let a{i}_{u} = As[(ty * {tm}u + {i}u) * PAD + (q0 + {u}u)];\n"
+                ));
+            }
+            for j in 0..tn {
+                t.push_str(&format!(
+                    "   let b{j}_{u} = Bs[(16u * {j}u + tx) * PAD + (q0 + {u}u)];\n"
+                ));
+            }
+            for i in 0..tm {
+                for j in 0..tn {
+                    t.push_str(&format!(
+                        "   c{i}{j} = c{i}{j} + a{i}_{u} * b{j}_{u};\n"
+                    ));
+                }
+            }
+        }
+        t.push_str(&format!("   q0 = q0 + {unroll_q}u;\n  }}\n"));
+        t
+    };
+
+    s.push_str(" var k0: u32 = 0u;\n");
+    s.push_str(&load_as("k0"));
+    s.push_str(&load_bs("k0"));
+    s.push_str(" workgroupBarrier();\n");
+    s.push_str(" loop {\n  if (k0 >= klim) { break; }\n");
+    s.push_str("  let kn = k0 + BK;\n");
+    s.push_str(&pf_decl());
+    s.push_str("  if (kn < klim) {\n");
+    s.push_str(&pf_as("kn"));
+    s.push_str(&pf_bs("kn"));
+    s.push_str("  }\n");
+    s.push_str(&compute());
+    s.push_str("  workgroupBarrier();\n");
+    s.push_str("  if (kn < klim) {\n");
+    s.push_str(&store_as());
+    s.push_str(&store_bs());
+    s.push_str("  }\n  workgroupBarrier();\n");
+    s.push_str("  k0 = kn;\n }\n");
+
+    for i in 0..tm {
+        s.push_str(&format!("let row{i} = m0 + ty * {tm}u + {i}u;\n"));
+    }
+    for i in 0..tm {
+        for e in 0..tn / 2 {
+            let je = 2 * e;
+            let jo = je + 1;
+            s.push_str(&format!(
+                "let we{i}_{e} = (cbase + row{i} * gd.ldc + n0 + tx * {tn}u + {je}u) / 2u;\n"
+            ));
+            s.push_str(&format!(
+                "var v{i}{e} = vec2<f32>(c{i}{je}, c{i}{jo});\n"
+            ));
+            if bias {
+                s.push_str(&format!(
+                    "v{i}{e} = v{i}{e} + unpack2x16float(Bias[(n0 + tx * {tn}u + {je}u) / 2u]);\n"
+                ));
+            }
+            s.push_str(&format!(
+                "if (BETA == 1u) {{\n  let old = unpack2x16float(C[we{i}_{e}]);\n  v{i}{e} = v{i}{e} + old;\n}}\n"
+            ));
+            s.push_str(&format!(
+                "C[we{i}_{e}] = pack2x16float(v{i}{e});\n"
+            ));
+        }
+    }
+    s.push_str("}\n");
+    s
+}
+
+/// Causal scaled softmax over prefill scores — port of
+/// `softmax_scaled_causal_f16`.  One workgroup per score row; block size `bs`
+/// matches `block_for_reduction(n)` so the reduction trees line up.
+/// Row `p` (of the head) attends `min(p + 1 - row0, valid)` positions; columns
+/// `valid..n_w` are written zero so downstream GEMMs read zeros.
+///
+/// `row0` is the column offset of the score block this dispatch covers (0 = the
+/// whole row, the flat path): the row index is still absolute, so the causal
+/// bound is `p + 1 - row0` clamped at zero.  With `row0 = 0` the bound collapses
+/// to `min(p + 1, valid)` — the flat path is untouched.
+/// The flat causal softmax at a **physical** workgroup width of `bp` computing a
+/// **logical** reduction tree of width `bt` (`bt >= bp`, `bt % bp == 0`).
+///
+/// `bt` is the width the arithmetic is defined at -- it sets both the
+/// element-to-lane map (`lane l takes elements l, l+bt, ...`) and the tree's
+/// operand pairing.  `bp` only decides how many threads share the work: each
+/// thread emulates `r = bt/bp` lanes and folds the tree's first `log2(r)` levels
+/// *inside itself*, in the tree's own operand order, so the value that reaches
+/// `red_max[t]` / `red_sum[t]` is the same f32 the wider tree would have built
+/// from those lanes.
+///
+/// The reason to want that: at `bt = 1024` a workgroup is one per SM
+/// (`1024 x ~40 registers`), so the row's 16-barrier tree plus its two cold row
+/// reads run only 15 rows at a time.  That was 80 ms of a 90 s_en prefill when it
+/// was priced, 56 of which the `QASR_SM_BS` physical-width change collected.
+/// Capping the block *changes the tree* and the gate caught it
+/// (`1.7B / 180s_zh` MISMATCH at r22); this changes only the thread count, so the
+/// two are not the same experiment and only one of them is safe.
+///
+/// The max fold is order-free (max is exact); the sum fold must place the
+/// parentheses exactly where the tree would: level 1 pairs lane `k` with lane
+/// `k + r/2`, level 2 with `k + r/4`, and so on, each as `left + right`.
+pub fn softmax_causal_tree(bp: usize, bt: usize, subgroup: bool) -> String {
+    assert!(bt >= bp && bt % bp == 0, "softmax_causal_tree: bt must be a multiple of bp");
+    let r = bt / bp;
+    assert!(r.is_power_of_two(), "softmax_causal_tree: the emulation factor must be a power of two");
+    assert!(bp >= 32, "softmax_causal_tree: the shuffle tail needs 32 lanes");
+    let (max_tail, sum_tail) = if subgroup {
+
+        (
+            "    if (lid.x < 32u) {\n\
+             \x20       var t = red_max[lid.x];\n\
+             \x20       t = max(t, subgroupShuffleXor(t, 16u));\n\
+             \x20       t = max(t, subgroupShuffleXor(t, 8u));\n\
+             \x20       t = max(t, subgroupShuffleXor(t, 4u));\n\
+             \x20       t = max(t, subgroupShuffleXor(t, 2u));\n\
+             \x20       t = max(t, subgroupShuffleXor(t, 1u));\n\
+             \x20       red_max[lid.x] = t;\n\
+             \x20   }\n"
+                .to_string(),
+            "    if (lid.x < 32u) {\n\
+             \x20       var t = red_sum[lid.x];\n\
+             \x20       t = t + subgroupShuffleXor(t, 16u);\n\
+             \x20       t = t + subgroupShuffleXor(t, 8u);\n\
+             \x20       t = t + subgroupShuffleXor(t, 4u);\n\
+             \x20       t = t + subgroupShuffleXor(t, 2u);\n\
+             \x20       t = t + subgroupShuffleXor(t, 1u);\n\
+             \x20       red_sum[lid.x] = t;\n\
+             \x20   }\n"
+                .to_string(),
+        )
+    } else {
+        let keep = "    for (var sh = 16u; sh > 0u; sh = sh >> 1u) {\n\
+                    \x20   if (lid.x < sh) {{ red_{r}[lid.x] = {op}; }}\n\
+                    \x20   workgroupBarrier();\n\
+                    \x20   }\n";
+        (
+            keep.replace("{r}", "max")
+                .replace("{op}", "max(red_max[lid.x], red_max[lid.x + sh])"),
+            keep.replace("{r}", "sum")
+                .replace("{op}", "red_sum[lid.x] + red_sum[lid.x + sh]"),
+        )
+    };
+    // The two row passes.  At `r == 1` this is the original one element per
+    // thread per iteration, emitted unchanged; above it each thread walks its `r`
+    // lanes together, one element each per iteration, so a lane still sees its
+    // elements in ascending order and the fold below is the tree's own first
+    // levels.  Nothing about the values or their order depends on `bp`.
+    let lanes = |op: &str| -> String {
+        if r == 1 {
+            return if op == "max" {
+                "    var lmax = bitcast<f32>(0xFF800000u);\n\
+                 \x20   for (var j = lid.x; j < valid; j = j + {bt}u) {\n\
+                 \x20       let v = half_at(unpack2x16float(X[base_x + (j >> 1u)]), j);\n\
+                 \x20       let sc = v * scale;\n\
+                 \x20       if (sc > lmax) { lmax = sc; }\n\
+                 \x20   }\n\
+                 \x20   red_max[lid.x] = lmax;\n"
+                    .replace("{bt}", &bt.to_string())
+            } else {
+                "    var lsum = 0.0;\n\
+                 \x20   for (var j = lid.x; j < valid; j = j + {bt}u) {\n\
+                 \x20       let v = half_at(unpack2x16float(X[base_x + (j >> 1u)]), j);\n\
+                 \x20       lsum = lsum + exp(v * scale - row_max);\n\
+                 \x20   }\n\
+                 \x20   red_sum[lid.x] = lsum;\n"
+                    .replace("{bt}", &bt.to_string())
+            };
+        }
+        let init = if op == "max" { "bitcast<f32>(0xFF800000u)" } else { "0.0" };
+        // The two passes share a function scope, so the accumulators need
+        // different names (m* and s*, not both *).
+        let pre = if op == "max" { "m" } else { "s" };
+        let mut accl = String::new();
+        for k in 0..r {
+            accl.push_str(&format!("    var {pre}{k} = {init};\n"));
+        }
+        let mut body = String::new();
+        for k in 0..r {
+            body.push_str(&format!("        let j{k} = base + lid.x + {}u;\n", k * bp));
+            body.push_str(&format!("        if (j{k} < valid) {{\n"));
+            body.push_str(&format!(
+                "            let v{k} = half_at(unpack2x16float(X[base_x + (j{k} >> 1u)]), j{k});\n"
+            ));
+            if op == "max" {
+                body.push_str(&format!("            {pre}{k} = max({pre}{k}, v{k} * scale);\n"));
+            } else {
+                body.push_str(&format!(
+                    "            {pre}{k} = {pre}{k} + exp(v{k} * scale - row_max);\n"
+                ));
+            }
+            body.push_str("        }\n");
+        }
+        // Fold the tree's first `log2(r)` levels here, pairing `k` with
+        // `k + half` exactly as the wider tree does.
+        let mut cur: Vec<String> = (0..r).map(|k| format!("{pre}{k}")).collect();
+        while cur.len() > 1 {
+            let half = cur.len() / 2;
+            let mut next = Vec::with_capacity(half);
+            for i in 0..half {
+                next.push(if op == "max" {
+                    format!("max({}, {})", cur[i], cur[i + half])
+                } else {
+                    format!("({} + {})", cur[i], cur[i + half])
+                });
+            }
+            cur = next;
+        }
+        let folded = cur.pop().unwrap();
+        let lname = if op == "max" { "lmax" } else { "lsum" };
+        let arr = if op == "max" { "red_max" } else { "red_sum" };
+        format!(
+            "{accl}    for (var base = 0u; base < valid; base = base + {bt}u) {{\n{body}\
+             \x20   }}\n\
+             \x20   let {lname} = {folded};\n\
+             \x20   {arr}[lid.x] = {lname};\n",
+        )
+    };
+    format!(
+        "{enable}struct Cfg {{ n_w: u32, n_x: u32, valid: u32, m: u32, mp: u32, scale: f32, gx: u32, row0: u32, q_off: u32 }};
+
+@group(0) @binding(0) var<storage, read>       X:   array<u32>;
+@group(0) @binding(1) var<storage, read_write> Out: array<u32>;
+@group(0) @binding(2) var<uniform>             cfg: Cfg;
+
+{HALF_AT}
+var<workgroup> red_max: array<f32, {bp}>;
+var<workgroup> red_sum: array<f32, {bp}>;
+
+@compute @workgroup_size({bp})
+fn softmax(@builtin(workgroup_id) wgid: vec3<u32>,
+           @builtin(local_invocation_id) lid: vec3<u32>) {{
+    // X rows are n_x-strided (tile-padded scores, one row per head*pos);
+    // Out uses the BATCHED [head][mp][cur16] layout the AV GEMM expects.
+    // Two grid axes: `nqh · s` rows overflow the 65535-per-dimension limit for
+    // prefills beyond ~4.2 minutes (x is capped, y continues the row index).
+    let row = wgid.x + wgid.y * cfg.gx;
+    let head = row / cfg.m;
+    let pos = row % cfg.m;
+    let base_x = (head * cfg.mp + pos) * cfg.n_x;
+    let base_o = (head * cfg.mp + pos) * cfg.n_w;
+    let row_in_head = pos;
+    // causal bound inside this dispatch's column window; row0 == 0 (flat path)
+    // leaves `min(row_in_head + 1, valid)` exactly as it was
+    let valid = min(cfg.valid, max(row_in_head + 1u + cfg.q_off, cfg.row0) - cfg.row0);
+    let scale = cfg.scale;
+
+    // A row left of the whole slab has no live column there, but the AV GEMM of
+    // a straddling row block still reads its columns — they have to be zeros.
+    // Only the reductions are skipped; the branch is workgroup-uniform (it
+    // depends on the row alone), so it may skip the barriers.
+    if (valid == 0u) {{
+        for (var w = lid.x; w < cfg.n_w; w = w + {bp}u) {{
+            Out[base_o + w] = 0u;
+        }}
+        return;
+    }}
+
+{load_max}    workgroupBarrier();
+    for (var sh = {bp}u >> 1u; sh > 16u; sh = sh >> 1u) {{
+        if (lid.x < sh) {{ red_max[lid.x] = max(red_max[lid.x], red_max[lid.x + sh]); }}
+        workgroupBarrier();
+    }}
+{max_tail}    workgroupBarrier();
+    let row_max = red_max[0];
+    workgroupBarrier();
+
+{load_sum}    workgroupBarrier();
+    for (var sh = {bp}u >> 1u; sh > 16u; sh = sh >> 1u) {{
+        if (lid.x < sh) {{ red_sum[lid.x] = red_sum[lid.x] + red_sum[lid.x + sh]; }}
+        workgroupBarrier();
+    }}
+{sum_tail}    workgroupBarrier();
+    let inv_sum = 1.0 / red_sum[0];
+    workgroupBarrier();
+
+    // one thread per f16 word — no read-modify-write races, and the per-element
+    // arithmetic is the same as one element per thread
+    for (var w = lid.x; w < cfg.n_w; w = w + {bp}u) {{
+        let j0 = w * 2u;
+        let j1 = j0 + 1u;
+        var e0 = 0.0;
+        var e1 = 0.0;
+        if (j0 < valid) {{
+            let v0 = half_at(unpack2x16float(X[base_x + w]), j0);
+            e0 = exp(v0 * scale - row_max) * inv_sum;
+        }}
+        if (j1 < valid) {{
+            let v1 = half_at(unpack2x16float(X[base_x + w]), j1);
+            e1 = exp(v1 * scale - row_max) * inv_sum;
+        }}
+        Out[base_o + w] = pack2x16float(vec2<f32>(e0, e1));
+    }}
+}}
+",
+        bp = bp,
+        enable = "",
+        load_max = lanes("max"),
+        load_sum = lanes("sum"),
+        max_tail = max_tail,
+        sum_tail = sum_tail,
+    )
+}
+
+/// The shipped flat causal softmax: `bt == bp`, i.e. no lane emulation.
+pub fn softmax_causal(bs: usize, subgroup: bool) -> String {
+    softmax_causal_tree(bs, bs, subgroup)
+}
+
+/// Per-*slab* softmax statistics for the tiled prefill attention: one
+/// `(max, Σexp)` pair per score row per key slab, written to
+/// `Stats[slab][row]` as `(max, sum)` f32 pairs.
+///
+/// The slab width is the workgroup size, so an element is read once and kept in
+/// a register across both reductions; the reduction trees and the exp are the
+/// ones [`softmax_causal`] runs internally, and the causal bound is the same
+/// `min(valid, row + 1 - row0)`.  That is what makes the pair recorded here
+/// exactly the pair the (normed) slab it describes was divided by — the merge
+/// weights are only meaningful under that agreement.
+///
+/// `row0` doubles as the slab index (`row0 / T`), which is how the dispatch
+/// knows its slot without a second uniform field.
+pub fn slab_stats(bs: usize, t: usize) -> String {
+    assert!(t.is_power_of_two(), "slab_stats: the slab width must be a power of two");
+    assert!(bs.is_power_of_two() && bs <= t, "slab_stats: block size");
+    format!(
+        "struct StatsCfg {{ n_x: u32, valid: u32, m: u32, mp: u32, scale: f32, row0: u32, gx: u32, rows: u32, q_off: u32 }};
+
+@group(0) @binding(0) var<storage, read>       X:     array<u32>;
+@group(0) @binding(1) var<storage, read_write> Stats: array<f32>;
+@group(0) @binding(2) var<uniform>             cfg:   StatsCfg;
+
+const BS: u32 = {bs}u;
+const T: u32 = {t}u;
+
+{HALF_AT}
+var<workgroup> red_max: array<f32, BS>;
+var<workgroup> red_sum: array<f32, BS>;
+
+@compute @workgroup_size(BS)
+fn slab_stats(@builtin(workgroup_id) wgid: vec3<u32>,
+              @builtin(local_invocation_id) lid: vec3<u32>) {{
+    // Two grid axes: `nqh · mp` rows pass the 65535-per-dimension limit at a
+    // ~5-minute prefill (the softmax carries the same pair).
+    let row = wgid.x + wgid.y * cfg.gx;
+    let head = row / cfg.m;
+    let pos = row % cfg.m;
+    let base_x = (head * cfg.mp + pos) * cfg.n_x;
+    let valid = min(cfg.valid, max(pos + 1u + cfg.q_off, cfg.row0) - cfg.row0);
+    // rows are the head-major `head·mp + pos` of the score buffer, not the
+    // dispatch's flat row index (those differ: the grid spans `nqh · s`)
+    let r = head * cfg.mp + pos;
+
+    // Most rows of a given slab are entirely left of its first column — the
+    // dispatch covers the full `nqh · s` either way, and running the two
+    // reductions for them was two thirds of a long prefill's attention time.
+    // The branch is workgroup-uniform (`valid` depends on the row only), so it
+    // may skip the barriers.
+    if (valid == 0u) {{
+        if (lid.x == 0u) {{
+            Stats[(cfg.row0 / T * cfg.rows + r) * 2u] = bitcast<f32>(0xFF800000u);
+            Stats[(cfg.row0 / T * cfg.rows + r) * 2u + 1u] = 0.0;
+        }}
+        return;
+    }}
+
+    var lmax = bitcast<f32>(0xFF800000u);
+    for (var j = lid.x; j < valid; j = j + BS) {{
+        let sc = half_at(unpack2x16float(X[base_x + (j >> 1u)]), j) * cfg.scale;
+        if (sc > lmax) {{ lmax = sc; }}
+    }}
+    red_max[lid.x] = lmax;
+    workgroupBarrier();
+    for (var sh = BS >> 1u; sh > 0u; sh = sh >> 1u) {{
+        if (lid.x < sh) {{ red_max[lid.x] = max(red_max[lid.x], red_max[lid.x + sh]); }}
+        workgroupBarrier();
+    }}
+    let row_max = red_max[0];
+    workgroupBarrier();
+
+    var lsum = 0.0;
+    for (var j = lid.x; j < valid; j = j + BS) {{
+        let sc = half_at(unpack2x16float(X[base_x + (j >> 1u)]), j) * cfg.scale;
+        lsum = lsum + exp(sc - row_max);
+    }}
+    red_sum[lid.x] = lsum;
+    workgroupBarrier();
+    for (var sh = BS >> 1u; sh > 0u; sh = sh >> 1u) {{
+        if (lid.x < sh) {{ red_sum[lid.x] = red_sum[lid.x] + red_sum[lid.x + sh]; }}
+        workgroupBarrier();
+    }}
+    if (lid.x == 0u) {{
+        Stats[(cfg.row0 / T * cfg.rows + r) * 2u] = row_max;
+        Stats[(cfg.row0 / T * cfg.rows + r) * 2u + 1u] = red_sum[0];
+    }}
+}}
+",
+    )
+}
+
+/// Merge weights from the per-slab statistics: `w_t = exp(m_t − M) · Σexp_t`
+/// normalised by the row's total, where `M` is the row's global max over slabs.
+/// One thread per row — its own `n_slab` slots, read and written by nobody else.
+///
+/// A slab with no valid column for a row has `m_t = -inf, Σexp = 0`, so
+/// `w_t = 0` with no NaN: `exp(-inf − M)` is 0 and `0 · 0` is 0.  At least one
+/// slab (the first, `row0 = 0`) always has a valid column, so `M` is finite and
+/// the total cannot be zero.
+pub fn slab_weights(bs: usize) -> String {
+    format!(
+        "struct WCfg {{ rows: u32, n_slab: u32, gx: u32, _p: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Stats: array<f32>;
+@group(0) @binding(1) var<storage, read_write> Wt:    array<f32>;
+@group(0) @binding(2) var<uniform>             cfg:   WCfg;
+
+@compute @workgroup_size({bs})
+fn slab_weights(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let row = gid.x + gid.y * (cfg.gx * {bs}u);
+    if (row >= cfg.rows) {{ return; }}
+
+    var m = bitcast<f32>(0xFF800000u);
+    for (var t = 0u; t < cfg.n_slab; t = t + 1u) {{
+        m = max(m, Stats[(t * cfg.rows + row) * 2u]);
+    }}
+    var total = 0.0;
+    for (var t = 0u; t < cfg.n_slab; t = t + 1u) {{
+        total = total + exp(Stats[(t * cfg.rows + row) * 2u] - m) * Stats[(t * cfg.rows + row) * 2u + 1u];
+    }}
+    // rows past the last position have no statistics at all (the stats dispatch
+    // only covers real positions); `total == 0` there, and 0 · (1/0) would be a
+    // NaN the merge would then hand to the padded output rows
+    let inv = select(0.0, 1.0 / total, total > 0.0);
+    for (var t = 0u; t < cfg.n_slab; t = t + 1u) {{
+        Wt[t * cfg.rows + row] =
+            exp(Stats[(t * cfg.rows + row) * 2u] - m) * Stats[(t * cfg.rows + row) * 2u + 1u] * inv;
+    }}
+}}
+",
+        bs = bs,
+    )
+}
+
+/// Weighted merge of the per-slab AV outputs into the attention output:
+/// `out[head][row] = Σ_t w_t[head][row] · part[t][head][row]`, the weights
+/// already normalised by [`slab_weights`].  Elementwise — `n_slab` f16 words
+/// per output word, accumulated in f32 and rounded once.
+///
+/// One grid axis per (row, head-dim word) band with the head on `wgid.y`, so
+/// neither index needs a division.  The two operands are laid out differently —
+/// the statistics/weights are head-major (`head · mp + pos`, one entry per row),
+/// the AV output is position-major (`pos · nqh·hd + head·hd + …`, the AV GEMM's
+/// own C layout) — hence the two independent indices.
+pub fn slab_merge(nqh: usize, hd: usize) -> String {
+    let hd2 = hd / 2;
+    format!(
+        "struct MCfg {{ rows: u32, n_slab: u32, gx: u32, _p: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Part: array<u32>;
+@group(0) @binding(1) var<storage, read>       Wt:   array<f32>;
+@group(0) @binding(2) var<storage, read_write> Out:  array<u32>;
+@group(0) @binding(3) var<uniform>             cfg:  MCfg;
+
+const NQH: u32 = {nqh}u;
+const HD2: u32 = {hd2}u;
+
+@compute @workgroup_size(256)
+fn slab_merge(@builtin(global_invocation_id) gid: vec3<u32>,
+              @builtin(workgroup_id) wgid: vec3<u32>) {{
+    // `rows` = mp (padded positions); the stats/weights rows are `nqh · mp` with
+    // the head-major index `head · rows + row`.
+    let head = wgid.y;
+    let i = gid.x + gid.z * (cfg.gx * 256u);
+    if (i >= cfg.rows * HD2) {{ return; }}
+    let row = i / HD2;
+    let w = i - row * HD2;
+    // weights/stats: [t][head · mp + pos]; AV output: [t][pos][head · hd + col]
+    let wi = head * cfg.rows + row;
+    let pi = row * (NQH * HD2) + head * HD2 + w;
+
+    var acc = vec2<f32>(0.0, 0.0);
+    for (var t = 0u; t < cfg.n_slab; t = t + 1u) {{
+        acc = acc + Wt[t * (cfg.rows * NQH) + wi] * unpack2x16float(Part[t * (cfg.rows * NQH * HD2) + pi]);
+    }}
+    Out[pi] = pack2x16float(acc);
+}}
+",
+        nqh = nqh,
+        hd2 = hd2,
+    )
+}
+
+/// repeat_kv:  K cache `[nkvh, max_seq, hd]` rows `0..cur` duplicated per GQA
+/// group into `[nqh, cur, hd]`.
+pub fn repeat_kv(nrep: usize) -> String {
+    format!(
+        "struct Cfg {{ nkvh: u32, max_seq: u32, cur: u32, hd: u32, npw: u32, gx: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Cache: array<u32>;
+@group(0) @binding(1) var<storage, read_write> Out:   array<u32>;
+@group(0) @binding(2) var<uniform>             cfg:   Cfg;
+
+const NREP: u32 = {nrep}u;
+
+@compute @workgroup_size(256)
+fn repeat_kv(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    // Two grid axes: `nkvh · nrep · cur · hd/2` reaches 65535 words at a
+    // ~19-minute prefill, so x is capped and y continues the index space.
+    let i = gid.x + gid.y * (cfg.gx * 256u);
+    let words_per_head_pos = cfg.hd / 2u;
+    let per_head = cfg.cur * words_per_head_pos;
+    let total = cfg.nkvh * NREP * per_head;
+    if (i >= total) {{ return; }}
+    let qh = i / per_head;
+    let rem = i - qh * per_head;
+    let p = rem / words_per_head_pos;
+    let w = rem - p * words_per_head_pos;
+    let kh = qh / NREP;
+    // out rows are np-padded per head (the GEMM's n tiles read the padding)
+    Out[qh * cfg.npw + p * words_per_head_pos + w] =
+        Cache[(kh * cfg.max_seq + p) * words_per_head_pos + w];
+}}
+",
+        nrep = nrep,
+    )
+}
+
+/// Out-of-plane tap sentinel.  **One definition for both sides** — it is
+/// interpolated into the WGSL below *and* written into the tap table by the
+/// Rust caller, because the two drifting apart is exactly how the gather
+/// silently read every out-of-bounds tap as a valid address (the shader
+/// compared against `0xFFFF` while the table held `0xFFFF_FFFF`).
+pub const TAP_OOB: u32 = 0xFFFF_FFFF;
+
+/// im2col for `conv2d(3×3, stride 2, pad 1)`: a gather driven by a precomputed
+/// tap table, so the inner loop has no divisions and no boundary tests.
+///
+/// **Layout contract** (the one place it is stated; `audio_encoder_gpu.rs`
+/// derives every buffer size and dispatch from the same quantities):
+///
+/// * The operand is `[k_pad][n]` f16 — `n` the position axis — with the row
+///   stride (in words) `n/2`.  That is what `prefill_gemm(transb = true)` reads
+///   as its `B` operand (`W[(k)*(gd.n/2) + n/2]`, half by `n & 1`), and the
+///   GEMM's `n` is the *whole tile*: every chunk's positions laid end to end,
+///   chunk `c` occupying `[c*plane_pad, c*plane_pad + plane)`.
+/// * A thread owns **one `k` and two adjacent positions**, writing one packed
+///   word: `Cols[k*(n/2) + col/2]`.  Consecutive `tx` therefore write
+///   consecutive words of one row — coalesced, with no chance of the
+///   position/k axes aliasing (which is what corrupted this kernel twice).
+/// * `k = ic*9 + kh*3 + kw`, the flattening `weight[c_out, c_in, 3, 3]` uses;
+///   `Taps[p*9 + tap]` is the source offset of that tap inside one input
+///   channel plane, `TAP_OOB` outside it.  The source is
+///   `in_chunk0*in_chunk + ic*in_ic + tap`, which covers both inputs:
+///   the mel (`ic == 0`, `in_chunk` = one chunk's whole image) and a previous
+///   activation (`in_chunk` = one chunk's positions, `in_ic` = the channel
+///   stride, i.e. `n_all` of that level).
+/// * Every element of the operand is **written**: `k >= k_real` (the pad rows
+///   the GEMM's 16-wide k-tile reads), `chunk >= n_chunks` (the chunks a short
+///   final round does not have) and `p >= plane` get an explicit zero, so the
+///   GEMM never accumulates bytes this kernel did not define.
+///
+/// Bindings: 0 = input, 1 = taps, 2 = operand, 3 = `Im2Cfg`.
+pub fn audio_im2col() -> String {
+    format!(
+        "struct Im2Cfg {{ taps: u32, k: u32, k_pad: u32, plane: u32, plane_pad: u32,
+                     n_chunks: u32, n_all: u32, in_chunk: u32, in_ic: u32,
+                     chunk0: u32, bpc: u32, _a: u32 }};
+
+@group(0) @binding(0) var<storage, read>       Input: array<u32>;
+@group(0) @binding(1) var<storage, read>       Taps:  array<u32>;
+@group(0) @binding(2) var<storage, read_write> Cols:  array<u32>;
+@group(0) @binding(3) var<uniform>             cfg:   Im2Cfg;
+
+/// `TAP_OOB` injected from the Rust table builder — see `TAP_OOB`.
+const OOB: u32 = {oob}u;
+
+fn scalar(addr: u32) -> f32 {{
+    let w = unpack2x16float(Input[addr / 2u]);
+    return select(w.x, w.y, (addr & 1u) == 1u);
+}}
+
+@compute @workgroup_size(16, 16)
+fn im2col(@builtin(workgroup_id) wid: vec3<u32>,
+          @builtin(local_invocation_id) lid: vec3<u32>) {{
+    // `bpc` = position-blocks per chunk, so `wid.x` splits into (chunk, block)
+    // with no division inside the element loop; the blocks past `chunks*bpc`
+    // are the tile's tail padding and write zeros.
+    // `wid.x` splits into (chunk, position block) — two *independent* axes.
+    // Treating the position as a single flat counter (`chunk` implicit in the
+    // column) is wrong whenever `plane_pad > plane`: the last block of the last
+    // chunk then looks like padding and gets zeroed.
+    let chunk = wid.x / cfg.bpc;
+    let p = (wid.x % cfg.bpc) * 32u + 2u * lid.x;
+    let col = chunk * cfg.plane_pad + p;
+    let k = wid.y * 16u + lid.y;
+    if (k >= cfg.k_pad || col >= cfg.n_all) {{ return; }}
+    let word = k * (cfg.n_all / 2u) + col / 2u;
+    if (k >= cfg.k || chunk >= cfg.n_chunks || p >= cfg.plane) {{
+        Cols[word] = 0u;
+        return;
+    }}
+    let ic = k / cfg.taps;
+    let base = p * cfg.taps + (k % cfg.taps);
+    let src = (cfg.chunk0 + chunk) * cfg.in_chunk + ic * cfg.in_ic;
+    let a = Taps[base];
+    let b = Taps[base + cfg.taps];
+    var x = vec2<f32>(0.0, 0.0);
+    if (a != OOB) {{ x.x = scalar(src + a); }}
+    if (b != OOB && p + 1u < cfg.plane) {{ x.y = scalar(src + b); }}
+    Cols[word] = pack2x16float(x);
+}}
+",
+        oob = TAP_OOB
+    )
+}
+
+/// `dst[i] = gelu(src[i] + bias[c])` over packed f16, two elements per thread.
+///
+/// `bias` is the per-*channel* vector, padded with zeros to the activation's
+/// channel count and packed as plain f16 (two channels per word) — **not** a
+/// broadcast image, and not one bias per word: reading `Bias[c]` for channel
+/// `c` doubles the channel, which is what made every conv activation wrong.
+/// `cfg.words` is the number of words per channel or per row, and `cfg.mode`
+/// selects `i / words` (channel-major conv activation: one channel per `n_all`
+/// positions, both halves the same channel) or `i % words` (token-major GEMM
+/// output: the halves are adjacent columns of one row).
+/// Broadcasting to an image instead would cost `rows · n_pad` per tensor, which
+/// at `MAX_TOKENS` rows is 117 MB *per FFN layer*.
+///
+/// WGSL has no `erf`, so GELU is the A&S 7.1.26 `tanh`-style rational
+/// approximation with `|ε| ≤ 1.5e-7` — two f32 ulp at the extremes of the
+/// argument range this tower produces, and far below the f16 rounding of the
+/// result.  (The *reference* uses erf-based GELU; matching it to the last f32
+/// bit is pointless when the operand itself is already an f16 GEMM output.)
+///
+/// `n` is the element count; it must be even so a thread's pair never straddles
+/// the channel vector's real/padding boundary.
+///
+/// Bindings: 0 = src, 1 = bias, 2 = dst, 3 = `ScaleCfg { n, words, mode }`.
+pub fn audio_bias_gelu() -> String {
+    "struct ScaleCfg { n: u32, words: u32, mode: u32, gx: u32 };
+
+@group(0) @binding(0) var<storage, read>       Src:  array<u32>;
+@group(0) @binding(1) var<storage, read>       Bias: array<u32>;
+@group(0) @binding(2) var<storage, read_write> Dst:  array<u32>;
+@group(0) @binding(3) var<uniform>             cfg:  ScaleCfg;
+
+const FRAC_1_SQRT_2: f32 = 0.70710678;
+// A&S 7.1.26's `p` = 1/(1 + p|x|).  It was `0.147`, which is not this
+// approximation's constant: the resulting erf was off by ~5 %, i.e. an order of
+// magnitude more than the f16 rounding of the operand it feeds.
+const C_A: f32 = 0.3275911;
+const C_2_SQRT_PI: f32 = 1.128379167;
+
+/// Abramowitz & Stegun 7.1.26: max abs error 1.5e-7.
+fn erf_approx(x: f32) -> f32 {
+    let a = abs(x);
+    let t = 1.0 / (1.0 + C_A * a);
+    let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+                   - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+    return select(-y, y, x >= 0.0);
+}
+
+fn gelu(x: f32) -> f32 {
+    return 0.5 * x * (1.0 + erf_approx(x * FRAC_1_SQRT_2));
+}
+
+@compute @workgroup_size(256)
+fn bias_gelu(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // Two grid axes: a long clip's FFN activation is `tokens · ffn/2` words,
+    // which passes 65535 workgroups well before the 22-minute token cap.
+    let i = gid.x + gid.y * (cfg.gx * 256u);
+    if (i * 2u >= cfg.n) { return; }
+    let s = unpack2x16float(Src[i]);
+    var b = vec2<f32>(0.0, 0.0);
+    if (cfg.mode == 1u) {
+        // Channel-major: both halves of the word are the same channel, one
+        // channel per `words` words, and `Bias` is packed two channels per word
+        // — so the channel's element is one *half* of `Bias[c/2]`, not `Bias[c]`.
+        let c = i / cfg.words;
+        let w = unpack2x16float(Bias[c / 2u]);
+        let b0 = select(w.x, w.y, (c & 1u) == 1u);
+        b = vec2<f32>(b0, b0);
+    } else {
+        // Token-major: the halves are adjacent columns of one row, and the
+        // word's own two halves are exactly those two biases.
+        b = unpack2x16float(Bias[i % cfg.words]);
+    }
+    Dst[i] = pack2x16float(vec2<f32>(gelu(s.x + b.x), gelu(s.y + b.y)));
+}
+"
+    .to_string()
+}
+
+/// `LayerNorm` over the last dim, one workgroup per row.  Serial two-pass
+/// reduction in a single lane — bit-identical to the CPU reference's
+/// `mean`, then `var`, then `(x - mean) * inv_std * w + b`, which matters
+/// because the encoder feeds the decoder f16 embeddings that later layers
+/// amplify.
+///
+/// Bindings: 0 = src, 1 = weight, 2 = bias, 3 = `LnCfg { d, eps, ... }`,
+/// 4 = dst.  (Uniform before storage: wgpu requires the uniform last, so `Dst`
+/// takes binding 4 and the uniform stays at 3.)
+pub fn audio_layernorm() -> String {
+    "struct LnCfg { d: u32, eps: f32, _a: u32, _b: u32 };
+
+@group(0) @binding(0) var<storage, read>       Src: array<u32>;
+@group(0) @binding(1) var<storage, read>       Wgt: array<u32>;
+@group(0) @binding(2) var<storage, read>       Bia: array<u32>;
+@group(0) @binding(3) var<uniform>             cfg: LnCfg;
+@group(0) @binding(4) var<storage, read_write> Dst: array<u32>;
+
+@compute @workgroup_size(32)
+fn layernorm(@builtin(workgroup_id) wid: vec3<u32>,
+             @builtin(local_invocation_id) lid: vec3<u32>) {
+    // One row per lane, 32 rows per warp.
+    //
+    // This used to be `@workgroup_size(1)` -- one thread walking a whole 896-wide
+    // row through three serial passes, so a warp instruction drove one lane and
+    // an SM was pinned at its 32-workgroup ceiling, i.e. 32 one-lane warps.  The
+    // per-row arithmetic and its order are *untouched*: each lane still walks its
+    // own row, element by element, in the same sequence.  Only the lane mapping
+    // changes.  Measured +45.1 ms of a 302 ms transformer, 1.3 GB/s.
+    let d = cfg.d;
+    let base = (wid.x * 32u + lid.x) * (d / 2u);
+    var mean = 0.0;
+    // Word-at-a-time instead of element-at-a-time: the old loop re-read and
+    // re-unpacked the same `Src` word for the even and the odd element it holds.
+    // `x` then `y` is the same accumulation order the element loop had.
+    for (var w: u32 = 0u; w < d / 2u; w = w + 1u) {
+        let s = unpack2x16float(Src[base + w]);
+        mean = mean + s.x;
+        mean = mean + s.y;
+    }
+    mean = mean / f32(d);
+    var var_ = 0.0;
+    for (var w: u32 = 0u; w < d / 2u; w = w + 1u) {
+        let s = unpack2x16float(Src[base + w]);
+        let x = s.x - mean;
+        let y = s.y - mean;
+        var_ = var_ + x * x;
+        var_ = var_ + y * y;
+    }
+    var_ = var_ / f32(d);
+    let inv = 1.0 / sqrt(var_ + cfg.eps);
+    for (var w: u32 = 0u; w < d / 2u; w = w + 1u) {
+        let s = unpack2x16float(Src[base + w]);
+        let g = unpack2x16float(Wgt[w]);
+        let b = unpack2x16float(Bia[w]);
+        Dst[base + w] = pack2x16float(vec2<f32>(
+            (s.x - mean) * inv * g.x + b.x,
+            (s.y - mean) * inv * g.y + b.y,
+        ));
+    }
+}
+"
+    .to_string()
+}
+
+/// Split the fused QKV projection into the attention layouts and add the
+/// sinusoidal positional embedding to Q.
+///
+/// `Qkv` is `[tok, 3·d_model]`; Q/K/V are written as `[tok, nh, hd]` (row
+/// stride `attn_cols`, head-major inside the row), which is exactly the
+/// `[head][tok][hd]` view the attention GEMMs index with a per-head batch
+/// stride.  PE row index is `tok % tpc` (`tpc = feo(n_window*2)`), matching the
+/// CPU reference's `it % t2` broadcast.
+///
+/// Bindings: 0 = qkv, 1 = Q, 2 = K, 3 = V, 5 = `ExCfg`.
+pub fn audio_extract_qkv() -> String {
+    "struct ExCfg { n_tokens: u32, nh: u32, hd: u32, tpc: u32,
+                row_stride: u32, attn_cols: u32, pe_stride: u32, dm: u32 };
+
+@group(0) @binding(0) var<storage, read>       Qkv: array<u32>;
+@group(0) @binding(1) var<storage, read_write> Q:   array<u32>;
+@group(0) @binding(2) var<storage, read_write> K:   array<u32>;
+@group(0) @binding(3) var<storage, read_write> V:   array<u32>;
+@group(0) @binding(5) var<uniform>             cfg: ExCfg;
+
+@compute @workgroup_size(256)
+fn extract(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // gid = (word of a token's q/k/v slice, token).  The token is on `y` and the
+    // word on `x` so adjacent lanes read adjacent words; with the token on `x`
+    // every warp load was 32 lanes at a `3*dm/2`-word stride -- 32 cache lines
+    // for 128 B of use, each line re-fetched once per word that fell in it.
+    // Measured +30.1 ms of a 302 ms transformer, 11.7 GB/s against a 289 GB/s
+    // roof.  `s_pad` alone cannot exceed 65535, so the `s_pad * nh` limit this
+    // used to work around no longer exists.
+    let acols2 = cfg.attn_cols / 2u;
+    let col = gid.x;
+    if (col >= acols2) { return; }
+    let tok = gid.y;
+    if (tok >= cfg.n_tokens) { return; }
+
+    let dm2 = cfg.dm / 2u;
+    let row = tok * (dm2 * 3u);
+    let dst = tok * acols2 + col;
+
+    // No positional embedding here: the reference adds it to the *conv_out
+    // output* (`audio_add_pe`), and adding it twice is not the reference's math.
+    Q[dst] = Qkv[row + col];
+    K[dst] = Qkv[row + dm2 + col];
+    V[dst] = Qkv[row + dm2 * 2u + col];
+}
+"
+    .to_string()
+}
+
+/// Re-pack the projected Q/K/V into the per-`(head, window)` blocks the two
+/// attention GEMMs read.
+///
+/// The projections come out token-major (`[tok][nh·hd]`), but `prefill_gemm`
+/// fixes both operand row strides from `k`: the `A` row stride is `k/2` words
+/// and a `transb` `B` row stride is `n/2`.  A head's slice of a token row is
+/// `nh·hd` halves wide, so neither GEMM can read it in place — this kernel is
+/// what makes the strides line up:
+///
+/// ```text
+///   qp[z][row][j]   row stride hd/2 words   (scores A, m = token)
+///   kt[z][j][row]   row stride wpad/2 words (scores B, transb, n = token)
+///   vp[z][row][j]   row stride 64 words     (AV B, transb, n = 128 = hd_pad)
+/// ```
+///
+/// `z = head·n_win + win` and rows are `win·wlen + row` in the global token
+/// axis; rows/keys past a short last window are **zeroed**, which is what lets
+/// the softmax mask them by a loop bound.  The `j` axis is padded to `hd_pad`
+/// (= `GEMM_BN`) because the AV GEMM's `n` must be a whole 128-wide tile.
+///
+/// Bindings: 0 = Q, 1 = K, 2 = V, 3 = qp, 4 = kt, 5 = vp, 6 = `WinCfg`.
+pub fn audio_win_pack() -> String {
+    "struct WinCfg { wlen: u32, wpad: u32, hd: u32, n_win: u32, s: u32, acols: u32,
+                pad_n: u32, _a: u32 };
+
+@group(0) @binding(0) var<storage, read>       Q:  array<u32>;
+@group(0) @binding(1) var<storage, read>       K:  array<u32>;
+@group(0) @binding(2) var<storage, read>       V:  array<u32>;
+@group(0) @binding(3) var<storage, read_write> Qp: array<u32>;
+@group(0) @binding(4) var<storage, read_write> Kt: array<u32>;
+@group(0) @binding(5) var<storage, read_write> Vp: array<u32>;
+@group(0) @binding(6) var<uniform>             cfg: WinCfg;
+
+@compute @workgroup_size(16, 16)
+fn win_pack(@builtin(workgroup_id) wid: vec3<u32>,
+            @builtin(local_invocation_id) lid: vec3<u32>) {
+    let z = wid.z;
+    let head = z / cfg.n_win;
+    let win = z - head * cfg.n_win;
+    let rp = wid.x * 16u + lid.x;          // token pair inside the window
+    let jw = wid.y * 16u + lid.y;          // head-dim word (two j values)
+    let hd2 = cfg.hd / 2u;
+    let wpad2 = cfg.wpad / 2u;
+    if (2u * rp >= cfg.wpad) { return; }
+    let valid = min(cfg.wlen, cfg.s - win * cfg.wlen);
+    let j0 = 2u * jw;
+    let in_range = j0 < cfg.hd;            // the head-dim padding stays zero
+
+    var q0 = vec2<f32>(0.0, 0.0);
+    var k0 = q0; var v0 = q0; var q1 = q0; var k1 = q0; var v1 = q0;
+    if (in_range) {
+        let t0 = win * cfg.wlen + 2u * rp;
+        let i0 = t0 * (cfg.acols / 2u) + head * hd2 + jw;
+        if (2u * rp < valid) {
+            q0 = unpack2x16float(Q[i0]);
+            k0 = unpack2x16float(K[i0]);
+            v0 = unpack2x16float(V[i0]);
+        }
+        if (2u * rp + 1u < valid) {
+            let i1 = i0 + cfg.acols / 2u;
+            q1 = unpack2x16float(Q[i1]);
+            k1 = unpack2x16float(K[i1]);
+            v1 = unpack2x16float(V[i1]);
+        }
+    }
+
+    // vp: one row per token, `pad_n/2` words wide, so the head-dim padding is
+    // *inside* the row and these threads write the zeros for it.
+    let vp = z * (cfg.wpad * (cfg.pad_n / 2u)) + (2u * rp) * (cfg.pad_n / 2u) + jw;
+    Vp[vp] = pack2x16float(v0);
+    Vp[vp + cfg.pad_n / 2u] = pack2x16float(v1);
+
+    // qp: the row is exactly `hd2` words with no padding, so a `jw` past the
+    // row must not write at all — `Qp[qp]` would land in the *next* token's row
+    // and this thread's zeros would race the writes of that row's own thread
+    // (whichever workgroup the hardware ran last decided whether a Q row was
+    // real or zero).
+    if (in_range) {
+        let qp = z * (cfg.wpad * hd2) + (2u * rp) * hd2 + jw;
+        Qp[qp] = pack2x16float(q0);
+        Qp[qp + hd2] = pack2x16float(q1);
+    }
+
+    // kt: the transpose — row `j`, and the token pair in one word.  Only the
+    // real `hd` rows exist; the rest would run into the next block.
+    if (in_range) {
+        let kt = z * (cfg.hd * wpad2) + j0 * wpad2 + rp;
+        Kt[kt] = pack2x16float(vec2<f32>(k0.x, k1.x));
+        Kt[kt + wpad2] = pack2x16float(vec2<f32>(k0.y, k1.y));
+    }
+}
+"
+    .to_string()
+}
+
+/// Windowed attention softmax — one thread per `(head, window, token)` row,
+/// serial over the window's valid keys.
+///
+/// Blocks are **dense**: `[z][wpad][wpad]` with `z = head·n_win + win`, so the
+/// batched GEMMs' block strides are all `wpad²/2` words.  (The old layout mixed
+/// a per-head `s_pad` stride with a per-window one, which is why its `A`
+/// operand addressing never lined up.)
+///
+/// The reference runs each window over `min(wlen, s - win·wlen)` tokens, so a
+/// short last window must **not** see the padded keys: the loops run to `valid`
+/// and everything past it is written zero.
+///
+/// Bindings: 0 = scores, 1 = probs, 2 = `SmCfg { s, wlen, wpad, n_win, scale }`.
+pub fn audio_window_softmax() -> String {
+    "struct SmCfg { s: u32, wlen: u32, wpad: u32, n_win: u32, scale: f32,
+                _a: u32, _b: u32, _c: u32 };
+
+@group(0) @binding(0) var<storage, read>       Sc:  array<u32>;
+@group(0) @binding(1) var<storage, read_write> Out: array<u32>;
+@group(0) @binding(2) var<uniform>             cfg: SmCfg;
+
+fn half_at(v: vec2<f32>, i: u32) -> f32 { return select(v.x, v.y, (i & 1u) == 1u); }
+
+@compute @workgroup_size(128)
+fn softmax(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // gid.x = token inside the window; gid.y = head·n_win + window
+    let row = gid.x;
+    if (row >= cfg.wpad) { return; }
+    let z = gid.y;
+    let win = z % cfg.n_win;
+    let valid = min(cfg.wlen, cfg.s - win * cfg.wlen);
+    let base = z * (cfg.wpad * (cfg.wpad / 2u)) + row * (cfg.wpad / 2u);
+    // Keys past `valid` contribute nothing even for a live row, and a row past
+    // `valid` has no consumer at all — write both as zero.
+    if (row >= valid) {
+        for (var w: u32 = 0u; w < cfg.wpad / 2u; w = w + 1u) { Out[base + w] = 0u; }
+        return;
+    }
+
+    // Element-at-a-time, and deliberately so: the word-at-a-time rewrite that
+    // paid off in the audio layer norm (half the loads and unpacks) measured
+    // *slower* here -- +3 ms on a 243 ms transformer, 3 reps each -- so it was
+    // reverted.  The two passes below are only ~15 ms of the transformer between
+    // them, which is inside this probe's resolution.
+    var mx = -3.0e38;
+    for (var j: u32 = 0u; j < valid; j = j + 1u) {
+        mx = max(mx, half_at(unpack2x16float(Sc[base + j / 2u]), j) * cfg.scale);
+    }
+    var sum = 0.0;
+    for (var j: u32 = 0u; j < valid; j = j + 1u) {
+        sum = sum + exp(half_at(unpack2x16float(Sc[base + j / 2u]), j) * cfg.scale - mx);
+    }
+    let inv = 1.0 / sum;
+    for (var w: u32 = 0u; w < cfg.wpad / 2u; w = w + 1u) {
+        let j0 = w * 2u;
+        let j1 = j0 + 1u;
+        let v = unpack2x16float(Sc[base + w]);
+        let p0 = select(0.0, exp(v.x * cfg.scale - mx) * inv, j0 < valid);
+        let p1 = select(0.0, exp(v.y * cfg.scale - mx) * inv, j1 < valid);
+        Out[base + w] = pack2x16float(vec2<f32>(p0, p1));
+    }
+}
+"
+    .to_string()
+}
+
+/// Conv-stem epilogue: `h = conv_out + PE`.  `h` is `[tokens, d]` with token
+/// stride `s_pad` (the transformer's operand layout); `dst` is the packed
+/// `[tokens, d]` conv-stem output.  Both get the same value so the embedding
+/// dump and the transformer consume identical bytes.
+///
+/// Bindings: 0 = h, 1 = PE `[tpc, d]`, 2 = dst, 3 = `PeCfg { d, tpc, s_pad }`.
+pub fn audio_add_pe() -> String {
+    "struct PeCfg { d: u32, tpc: u32, s_pad: u32, _a: u32 };
+
+@group(0) @binding(0) var<storage, read>       H:   array<u32>;
+@group(0) @binding(1) var<storage, read>       Pe:  array<u32>;
+@group(0) @binding(2) var<storage, read_write> Dst: array<u32>;
+@group(0) @binding(3) var<uniform>             cfg: PeCfg;
+
+@compute @workgroup_size(16, 16)
+fn add_pe(@builtin(workgroup_id) wid: vec3<u32>,
+          @builtin(local_invocation_id) lid: vec3<u32>) {
+    // 256 words per workgroup, so the y grid has to walk the row: `d_model/2`
+    // is 448 words and the old single-workgroup row left 192 of them unwritten.
+    let w = wid.y * 256u + lid.x + 16u * lid.y;
+    let d2 = cfg.d / 2u;
+    if (w >= d2) { return; }
+    let tok = wid.x;
+    let v = unpack2x16float(H[tok * (cfg.s_pad / 2u) + w])
+          + unpack2x16float(Pe[(tok % cfg.tpc) * d2 + w]);
+    let packed = pack2x16float(v);
+    Dst[tok * (cfg.s_pad / 2u) + w] = packed;
+}
+"
+    .to_string()
+}
+
+/// Gather the conv3 activation `[c][pos]` into the `conv_out` operand
+/// `[tok, c·f]`.
+///
+/// `audio_conv`'s GEMM writes its `C` as `[m][n]` with `m` the **channel** and
+/// `n` the flattened position, so a chunk's plane for channel `c` starts at
+/// `c*n_all` and holds `plane_pad` positions per chunk.  Position
+/// `p = f*t3 + ti` (`ti` fastest — the GEMM's tile wrote `(h_out, w_out)` in
+/// row-major order), and the chunk's token `ti` is the `t3`-th part of the
+/// token index.  A packed row element `j = c*f_dim + f` therefore reads
+///
+/// ```text
+///   src = c*n_all + chunk*plane_pad + f*t3 + ti
+/// ```
+///
+/// The positional embedding is **not** added here: the reference adds it to the
+/// `conv_out` *output* (`d_model` wide), not to this `c·f` operand — see
+/// [`audio_add_pe`].
+///
+/// Bindings: 0 = c3, 1 = packed, 2 = `PmCfg`.
+pub fn audio_permute_pe() -> String {
+    "struct PmCfg { c: u32, f: u32, t3: u32, s_pad: u32, n_all: u32, plane_pad: u32,
+                tok0: u32, n_tokens: u32 };
+
+@group(0) @binding(0) var<storage, read>       C3:  array<u32>;
+@group(0) @binding(1) var<storage, read_write> Dst: array<u32>;
+@group(0) @binding(2) var<uniform>             cfg: PmCfg;
+
+fn half_at(addr: u32) -> f32 {
+    let v = unpack2x16float(C3[addr / 2u]);
+    return select(v.x, v.y, (addr & 1u) == 1u);
+}
+
+@compute @workgroup_size(16, 16)
+fn permute_pe(@builtin(workgroup_id) wid: vec3<u32>,
+              @builtin(local_invocation_id) lid: vec3<u32>) {
+    let cf = cfg.c * cfg.f;
+    // 256 words per workgroup, so `wid.y` walks the row: `c·f/2` is 3840 words
+    // and a single block would leave all but the first 256 unwritten.
+    let w = wid.y * 256u + lid.x + 16u * lid.y;
+    if (w * 2u >= cf) { return; }
+    // `wid.x` is the token inside this tile, spanning `plane_pad / t3` chunks;
+    // the grid is padded to a GEMM `m` tile so the rows past the clip — which
+    // the `conv_out` GEMM still reads — are written zero rather than left as
+    // whatever the allocator handed us.
+    let tok = wid.x;
+    if (cfg.tok0 + tok >= cfg.n_tokens) {
+        // The destination row is the *global* token: using the tile-local `tok`
+        // zeroed the wrong rows whenever a round did not start at token 0 (it
+        // wiped the previous round's tail and its own head).
+        Dst[(cfg.tok0 + tok) * (cfg.s_pad / 2u) + w] = 0u;
+        return;
+    }
+    let chunk = (cfg.tok0 + tok) / cfg.t3 - cfg.tok0 / cfg.t3;
+    let ti = (cfg.tok0 + tok) % cfg.t3;
+    var x = vec2<f32>(0.0, 0.0);
+    for (var e: u32 = 0u; e < 2u; e = e + 1u) {
+        let j = w * 2u + e;
+        let c = j / cfg.f;
+        let f = j - c * cfg.f;
+        let src = c * cfg.n_all + chunk * cfg.plane_pad + f * cfg.t3 + ti;
+        let v = half_at(src);
+        if (e == 0u) { x.x = v; } else { x.y = v; }
+    }
+    Dst[(cfg.tok0 + tok) * (cfg.s_pad / 2u) + w] = pack2x16float(x);
+}
+"
+    .to_string()
+}
+
+/// Flatten the per-`(head, window)` attention output into the token-major
+/// `[tok, nh·hd]` operand `out_proj` wants.
+///
+/// The AV GEMM writes `[z][row][hd_pad]` blocks (`z = head·n_win + win`); a
+/// destination word covers two adjacent `j`, which stay inside one head, so the
+/// copy is word-for-word — only the two index maps (row → global token, head →
+/// block) change.
+///
+/// Bindings: 0 = src blocks, 1 = dst, 2 = `CpCfg { cols, wlen, wpad, hd, n_win,
+/// rows, ... }`.
+pub fn audio_attn_flat() -> String {
+    "struct CpCfg { cols: u32, wlen: u32, wpad: u32, hd: u32, n_win: u32, rows: u32,
+                _a: u32, _b: u32 };
+
+@group(0) @binding(0) var<storage, read>       Src: array<u32>;
+@group(0) @binding(1) var<storage, read_write> Dst: array<u32>;
+@group(0) @binding(2) var<uniform>             cfg: CpCfg;
+
+@compute @workgroup_size(256)
+fn attn_flat(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;                       // word index into the destination
+    let cols2 = cfg.cols / 2u;
+    if (i >= cfg.rows * cols2) { return; }
+    let tok = i / cols2;
+    let w = i - tok * cols2;
+    let win = tok / cfg.wlen;
+    let row = tok - win * cfg.wlen;
+    let hd2 = cfg.hd / 2u;
+    let head = w / hd2;
+    let z = head * cfg.n_win + win;
+    let src = z * (cfg.wpad * 64u) + row * 64u + (w - head * hd2);
+    Dst[i] = Src[src];
+}
+"
+    .to_string()
+}

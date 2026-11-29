@@ -16,23 +16,17 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:logging/logging.dart';
+import 'package:enjoy_player/core/logging/log.dart';
+import 'package:enjoy_player/features/local_components/data/component_store.dart';
+import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
-final Logger _log = Logger('sherpa-streaming');
+final _log = logNamed('sherpa-streaming');
 
-/// Directory that holds the streaming model (next to the exe).
-Directory? streamingModelDir() {
-  final exe = Platform.resolvedExecutable;
-  final dir = exe.substring(0, exe.lastIndexOf(Platform.pathSeparator));
-  final d = Directory(
-    '$dir${Platform.pathSeparator}components'
-    '${Platform.pathSeparator}live-asr',
-  );
-  return d.existsSync() &&
-          File('${d.path}${Platform.pathSeparator}tokens.txt').existsSync()
-      ? d
-      : null;
+Directory? streamingModelDir({ComponentStore? store}) {
+  final components = store ?? ComponentStore(rootOverride: null);
+  final spec = specOf(ComponentKind.liveAsr);
+  return components.isInstalled(spec) ? components.installDir(spec) : null;
 }
 
 bool get streamingAsrInstalled => streamingModelDir() != null;
@@ -40,6 +34,7 @@ bool get streamingAsrInstalled => streamingModelDir() != null;
 /// One live recognizer bound to a capture source.
 final class SherpaStreamingAsr {
   SherpaStreamingAsr._(this._recognizer, this._stream);
+  static bool _bindingsReady = false;
 
   final sherpa.OnlineRecognizer _recognizer;
   final sherpa.OnlineStream _stream;
@@ -50,12 +45,17 @@ final class SherpaStreamingAsr {
 
   /// Creates the recognizer from the installed model dir.
   /// Returns null when the streaming component is not installed.
-  static SherpaStreamingAsr? tryCreate() {
-    final dir = streamingModelDir();
+  static SherpaStreamingAsr? tryCreate({ComponentStore? store}) {
+    final dir = streamingModelDir(store: store);
     if (dir == null) return null;
     final p = '${dir.path}${Platform.pathSeparator}';
+    sherpa.OnlineRecognizer? recognizer;
     try {
-      final recognizer = sherpa.OnlineRecognizer(
+      if (!_bindingsReady) {
+        sherpa.initBindings();
+        _bindingsReady = true;
+      }
+      recognizer = sherpa.OnlineRecognizer(
         sherpa.OnlineRecognizerConfig(
           model: sherpa.OnlineModelConfig(
             transducer: sherpa.OnlineTransducerModelConfig(
@@ -64,6 +64,7 @@ final class SherpaStreamingAsr {
               joiner: '${p}joiner.int8.onnx',
             ),
             tokens: '${p}tokens.txt',
+            provider: 'cpu',
             debug: false,
           ),
           enableEndpoint: true,
@@ -74,6 +75,7 @@ final class SherpaStreamingAsr {
       _log.info('sherpa streaming recognizer ready (${dir.path})');
       return SherpaStreamingAsr._(recognizer, recognizer.createStream());
     } on Object catch (e, st) {
+      recognizer?.free();
       _log.warning('sherpa init failed: $e', e, st);
       return null;
     }
@@ -114,7 +116,10 @@ final class SherpaStreamingAsr {
   void close() {
     if (_closed) return;
     _closed = true;
-    _stream.free();
-    _recognizer.free();
+    try {
+      _stream.free();
+    } finally {
+      _recognizer.free();
+    }
   }
 }

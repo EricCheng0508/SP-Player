@@ -1,4 +1,4 @@
-/// Persisted transcript typeface: Book (Literata, default) or Clean (Geist).
+/// Persisted shared subtitle typeface; missing values use Clean.
 ///
 /// Stored as the [SettingsKeys.transcriptCleanTypeface] device flag.
 library;

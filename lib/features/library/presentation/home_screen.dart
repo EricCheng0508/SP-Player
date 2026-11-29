@@ -25,10 +25,6 @@ import 'package:enjoy_player/core/theme/widgets/skeleton.dart';
 import 'package:enjoy_player/features/library/application/continue_practice_provider.dart';
 import 'package:enjoy_player/features/library/presentation/continue_practice_card.dart';
 import 'package:enjoy_player/features/local_components/presentation/setup_wizard.dart';
-import 'package:enjoy_player/features/onboarding/application/onboarding_controller.dart';
-import 'package:enjoy_player/features/onboarding/application/practice_tip_trigger.dart';
-import 'package:enjoy_player/features/onboarding/domain/onboarding_tip_id.dart';
-import 'package:enjoy_player/features/onboarding/presentation/onboarding_target.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 import '../application/library_media_provider.dart';
@@ -51,9 +47,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (!mounted) return;
       // 首次配置向导:组件缺失且未完成过时弹出(每会话一次)。
       maybeShowSetupWizard(context, ref);
-      ref
-          .read(practiceTipTriggerProvider)
-          .startHomeEntries(routePath: GoRouterState.of(context).uri.path);
     });
   }
 
@@ -220,63 +213,45 @@ class _HomeHeader extends ConsumerWidget {
 }
 
 /// Home header trailing actions — Craft entry + Import.
-class _HomeHeaderActions extends ConsumerWidget {
+class _HomeHeaderActions extends StatelessWidget {
   const _HomeHeaderActions({required this.onCraft, required this.onImport});
 
   final VoidCallback onCraft;
   final void Function(BuildContext? anchor) onImport;
 
-  void _act(WidgetRef ref, OnboardingTipId tip, VoidCallback action) {
-    unawaited(
-      ref.read(onboardingControllerProvider.notifier).onTargetActed(tip),
-    );
-    action();
-  }
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final t = EnjoyThemeTokens.of(context);
     final narrow = MediaQuery.sizeOf(context).width < t.breakpointCompact;
-    void craft() => _act(ref, OnboardingTipId.homeCraft, onCraft);
-    void import(BuildContext anchor) =>
-        _act(ref, OnboardingTipId.homeImport, () => onImport(anchor));
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        OnboardingTarget(
-          tipId: OnboardingTipId.homeCraft,
-          onTargetAction: onCraft,
-          child: narrow
-              ? EnjoyIconButton(
-                  icon: EnjoyIcons.pencil,
-                  tooltip: l10n.homeCraftAction,
-                  onPressed: craft,
-                )
-              : EnjoyButton.secondary(
-                  icon: EnjoyIcons.pencil,
-                  onPressed: craft,
-                  child: Text(l10n.homeCraftAction),
-                ),
-        ),
+        narrow
+            ? EnjoyIconButton(
+                icon: EnjoyIcons.pencil,
+                tooltip: l10n.homeCraftAction,
+                onPressed: onCraft,
+              )
+            : EnjoyButton.secondary(
+                icon: EnjoyIcons.pencil,
+                onPressed: onCraft,
+                child: Text(l10n.homeCraftAction),
+              ),
         SizedBox(width: t.space8),
-        OnboardingTarget(
-          tipId: OnboardingTipId.homeImport,
-          onTargetAction: () => onImport(null),
-          child: Builder(
-            builder: (anchor) => narrow
-                ? EnjoyIconButton(
-                    icon: EnjoyIcons.add,
-                    tooltip: l10n.actionImport,
-                    variant: EnjoyButtonVariant.brand,
-                    onPressed: () => import(anchor),
-                  )
-                : EnjoyButton.brand(
-                    icon: EnjoyIcons.add,
-                    onPressed: () => import(anchor),
-                    child: Text(l10n.actionImport),
-                  ),
-          ),
+        Builder(
+          builder: (anchor) => narrow
+              ? EnjoyIconButton(
+                  icon: EnjoyIcons.add,
+                  tooltip: l10n.actionImport,
+                  variant: EnjoyButtonVariant.brand,
+                  onPressed: () => onImport(anchor),
+                )
+              : EnjoyButton.brand(
+                  icon: EnjoyIcons.add,
+                  onPressed: () => onImport(anchor),
+                  child: Text(l10n.actionImport),
+                ),
         ),
       ],
     );

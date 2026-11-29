@@ -23,6 +23,8 @@ import 'package:enjoy_player/features/transcript/application/video_row_for_media
 import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_search_controller.dart';
 import 'package:enjoy_player/features/transcript/presentation/dictate_hint_pill.dart';
+import 'package:enjoy_player/features/transcript/application/dictate_hint_visibility.dart';
+import 'package:enjoy_player/features/transcript/presentation/subtitle_display_controls.dart';
 import 'package:enjoy_player/features/transcript/presentation/import_subtitle_file.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_align_entry.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_empty_state.dart';
@@ -104,6 +106,15 @@ class _TranscriptPanelState extends ConsumerState<TranscriptPanel> {
       children: [
         AsrGenerationProgressBanner(mediaId: mediaId),
         FullTranslateProgressBanner(mediaId: mediaId),
+        if (linesAsync.asData?.value.isNotEmpty == true)
+          const SubtitleDisplayControls(),
+        if (linesAsync.asData?.value.isNotEmpty == true &&
+            ref.watch(transcriptBlurModeProvider) &&
+            ref.watch(dictateHintVisibleProvider))
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: DictateHintPill(),
+          ),
         // Ctrl+F：搜索栏常驻面板顶部；有查询词时结果列表替代常规字幕列表。
         if (searchOpen) TranscriptSearchBar(mediaId: mediaId),
         Expanded(
@@ -208,20 +219,7 @@ class _TranscriptPanelState extends ConsumerState<TranscriptPanel> {
               if (searchOpen && searchQuery.isNotEmpty) {
                 return TranscriptSearchResults(mediaId: mediaId);
               }
-              if (!ref.watch(transcriptBlurModeProvider)) return list;
-              return Stack(
-                children: [
-                  list,
-                  const Positioned(
-                    top: 14,
-                    left: 16,
-                    right: 16,
-                    child: IgnorePointer(
-                      child: Center(child: DictateHintPill()),
-                    ),
-                  ),
-                ],
-              );
+              return list;
             },
             loading: () => const SkeletonTranscript(),
             error: (e, _) => Center(

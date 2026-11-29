@@ -1,0 +1,32 @@
+[package]
+name = "sp-qwen-asr-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+exclude = ["vendor/qwen3-asr-wgpu", "vendor/qwen3-aligner-wgpu", "vendor/nagisa-rs"]
+
+[dependencies]
+anyhow = "1"
+multipart = { version = "0.18", default-features = false, features = ["server"] }
+qwen3-asr-wgpu = { path = "vendor/qwen3-asr-wgpu" }
+qwen3-aligner-wgpu = { path = "vendor/qwen3-aligner-wgpu" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tiny_http = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug"] }
+
+[profile.release]
+strip = "debuginfo"
+
+[package.metadata.upstream]
+qwen3-asr-wgpu-repository = "https://github.com/eclipse005/qwen3-asr-wgpu"
+qwen3-asr-wgpu-revision = "db80d2cd2d0c960fb4978ae04e8bab19b2754fe2"
+qwen3-aligner-wgpu-repository = "https://github.com/eclipse005/qwen3-aligner-wgpu"
+qwen3-aligner-wgpu-revision = "b83033832767ec0bd7e6d84ad44948fb531fb47a"
+nagisa-rs-repository = "https://github.com/eclipse005/nagisa-rs"
+nagisa-rs-revision = "cd7726e78ede8451c72cc0fabfd55d2c4ed62442"

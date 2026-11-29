@@ -3131,10 +3131,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerDictationLegendCorrect => '正确';
 
   @override
-  String get playerDictationLegendMissed => '遗漏';
+  String get playerDictationLegendMissed => '漏写';
 
   @override
-  String get playerDictationLegendExtra => '多余';
+  String get playerDictationLegendExtra => '多写';
 
   @override
   String playerDictationStatsCorrect(int count) {
@@ -3143,12 +3143,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String playerDictationStatsMissed(int count) {
-    return '$count 个遗漏';
+    return '$count 个漏写';
   }
 
   @override
   String playerDictationStatsExtra(int count) {
-    return '$count 个多余';
+    return '$count 个多写';
   }
 
   @override
@@ -3181,6 +3181,238 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsSectionLocalComponentsHint => '管理离线识别 / 翻译的模型组件（下载、删除）。';
+
+  @override
+  String get setupWizardAsrDescription =>
+      'Qwen3-ASR-0.6B + ForcedAligner-0.6B · 识别与词级对齐模型共 3.43 GB；运行时随程序提供';
+
+  @override
+  String get cloudLlmConfigured => '已配置';
+
+  @override
+  String get cloudLlmNotConfigured => '未配置';
+
+  @override
+  String get cloudLlmSaved => '已保存';
+
+  @override
+  String get cloudLlmCurrentConfiguration => '当前配置';
+
+  @override
+  String get cloudLlmApiKeyHint => '仅相同当前端点可留空沿用密钥';
+
+  @override
+  String get cloudLlmRemoveSavedHint => '删除仅移除已保存条目，不停用当前配置，也不删除密钥。';
+
+  @override
+  String get playerDictationShowHint => '听写说明';
+
+  @override
+  String get playerDictationCloseHint => '关闭听写说明';
+
+  @override
+  String get playerDictationLegendWrong => '错写';
+
+  @override
+  String playerDictationStatsWrong(int count) {
+    return '$count 个错写';
+  }
+
+  @override
+  String get liveEngineTitle => '实时字幕引擎';
+
+  @override
+  String get liveEngineNemotron => 'Nemotron（流式）';
+
+  @override
+  String get liveEngineWhisper => 'Whisper（本地）';
+
+  @override
+  String get liveEngineReady => '已就绪';
+
+  @override
+  String get liveEngineChecking => '正在检查所选引擎…';
+
+  @override
+  String get liveEngineNeedsStart => 'Whisper 已安装，请先启动本地服务再开始监听。';
+
+  @override
+  String get liveEngineLoadFailed => '所选引擎加载失败，请重新检查或启动服务；仍失败时重新安装对应组件。';
+
+  @override
+  String get liveEngineNemotronMissing =>
+      'Nemotron 组件缺失或不完整，请安装下方组件；无需安装 Whisper。';
+
+  @override
+  String get liveEngineWhisperMissing =>
+      'Whisper 需要自己的运行时（约 2.1 GB）和 large-v3-turbo 模型（约 1.7 GB），请安装下方缺失组件。';
+
+  @override
+  String get liveEngineStartWhisper => '启动 Whisper 服务';
+
+  @override
+  String get liveEngineCheckAgain => '重新检查';
+
+  @override
+  String get liveEngineImportZip => '导入 ZIP';
+
+  @override
+  String get liveEngineArchiveImported => '组件压缩包已导入，请检查引擎后再开始监听。';
+
+  @override
+  String get asrErrorQwenRuntimeMissing =>
+      '随程序提供的 Qwen 运行时缺失，请更新或重新安装程序；无需另行下载运行时 ZIP。';
+
+  @override
+  String get asrErrorQwenModelMissing =>
+      'Qwen 识别模型缺失或损坏，请在 AI 设置中下载模型组，或校验已有文件。';
+
+  @override
+  String get asrErrorQwenAlignerMissing =>
+      'Qwen 对齐模型缺失或损坏，请在 AI 设置中下载模型组，或校验已有文件。';
+
+  @override
+  String get asrErrorQwenLoadFailed =>
+      'Qwen 模型加载失败，请关闭占用显存的程序，在 AI 设置中重试加载；仍失败时校验模型文件。';
+
+  @override
+  String get asrErrorQwenPortBusy => 'Qwen 本地端口被其他服务占用，请关闭冲突服务后，在 AI 设置中重试加载。';
+
+  @override
+  String get asrErrorQwenConnection =>
+      '与 Qwen 本地服务的连接中断，请在 AI 设置中重试加载，再重新生成字幕。';
+
+  @override
+  String get asrErrorQwenAlignment => 'Qwen 词级对齐失败，请在 AI 设置中校验对齐模型，再重新生成字幕。';
+
+  @override
+  String get asrErrorQwenChanged =>
+      '任务期间 Qwen 组件目录发生变化，请等待新目录中的模型加载就绪后，重新生成字幕。';
+
+  @override
+  String get asrErrorQwenBusy => 'Qwen 正在处理其他任务，请等待其完成或取消该任务后，再生成字幕。';
+
+  @override
+  String get qwenRuntimeBundled => 'Qwen 运行时 · 随程序提供';
+
+  @override
+  String get qwenModelGroup => 'Qwen 识别与词级对齐模型组';
+
+  @override
+  String get qwenLoading => '模型加载中…';
+
+  @override
+  String qwenLoadStatus(String status) {
+    return 'Qwen 模型加载：$status';
+  }
+
+  @override
+  String qwenHardware(String asrDevice, String alignerDevice) {
+    return '识别设备：$asrDevice · 对齐设备：$alignerDevice';
+  }
+
+  @override
+  String get qwenVerifyFiles => '校验已有模型文件';
+
+  @override
+  String get qwenRetryLoading => '重试模型加载';
+
+  @override
+  String get localComponentVerified => '已校验已安装';
+
+  @override
+  String get localComponentMissing => '未安装或未校验';
+
+  @override
+  String get localComponentPartial => '已安装部分模型';
+
+  @override
+  String get localComponentDownload => '下载安装';
+
+  @override
+  String get localComponentResume => '继续安装';
+
+  @override
+  String get localComponentCancel => '取消';
+
+  @override
+  String get localComponentCancelled => '已取消，已下载部分保留，可重试续传。';
+
+  @override
+  String get localComponentDelete => '删除';
+
+  @override
+  String localComponentDeleteTitle(String name) {
+    return '删除 $name？';
+  }
+
+  @override
+  String get localComponentDeleteDescription =>
+      '删除后对应离线功能需重新下载。其他组件及已保存的云端密钥不受影响。';
+
+  @override
+  String get localComponentInstallFailed => '请检查网络及磁盘剩余空间后重试，将继续已下载的部分。';
+
+  @override
+  String localComponentFailure(String detail) {
+    return '安装未完成：$detail';
+  }
+
+  @override
+  String get localComponentsEngineSettings =>
+      'Qwen 模型组及当前所选实时字幕引擎请在 AI 设置中管理；已有 Whisper 文件保留。';
+
+  @override
+  String liveEngineSelected(String engine) {
+    return '当前所选引擎：$engine';
+  }
+
+  @override
+  String liveEngineSwitching(String engine) {
+    return '正在切换至 $engine… 尚未启用。';
+  }
+
+  @override
+  String get qwenSetupTitle => '首次配置';
+
+  @override
+  String get qwenSetupDescription => '选择翻译偏好，再安装并加载 Qwen 模型。';
+
+  @override
+  String get qwenSetupTranslation => '翻译方式（可选）';
+
+  @override
+  String get qwenSetupCloud => '云端 AI';
+
+  @override
+  String get qwenSetupCloudDescription => '保留已保存的云端配置与密钥；之后可在设置中配置云端翻译。';
+
+  @override
+  String get qwenSetupLocal => '本地翻译 · 现在下载';
+
+  @override
+  String get qwenSetupLocalDescription => 'TranslateGemma 4B · 离线翻译 · 约 2.6 GB';
+
+  @override
+  String get qwenSetupInstall => '安装 Qwen 模型组（共 3.43 GB）';
+
+  @override
+  String get qwenSetupReady => 'Qwen 两个模型已校验并实际加载就绪，可以开始使用。';
+
+  @override
+  String get qwenSetupWaiting => '安装完成不等于就绪，请等待 Qwen 两个模型实际加载成功。';
+
+  @override
+  String get qwenSetupLater => '稍后配置';
+
+  @override
+  String get qwenSetupBack => '上一步';
+
+  @override
+  String get qwenSetupNext => '下一步';
+
+  @override
+  String get qwenSetupFinish => '开始使用';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6007,4 +6239,236 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get settingsSectionLocalComponentsHint => '管理离线识别 / 翻译的模型组件（下载、删除）。';
+
+  @override
+  String get setupWizardAsrDescription =>
+      'Qwen3-ASR-0.6B + ForcedAligner-0.6B · 识别与词级对齐模型共 3.43 GB；运行时随程序提供';
+
+  @override
+  String get cloudLlmConfigured => '已配置';
+
+  @override
+  String get cloudLlmNotConfigured => '未配置';
+
+  @override
+  String get cloudLlmSaved => '已保存';
+
+  @override
+  String get cloudLlmCurrentConfiguration => '当前配置';
+
+  @override
+  String get cloudLlmApiKeyHint => '仅相同当前端点可留空沿用密钥';
+
+  @override
+  String get cloudLlmRemoveSavedHint => '删除仅移除已保存条目，不停用当前配置，也不删除密钥。';
+
+  @override
+  String get playerDictationShowHint => '听写说明';
+
+  @override
+  String get playerDictationCloseHint => '关闭听写说明';
+
+  @override
+  String get playerDictationLegendWrong => '错写';
+
+  @override
+  String playerDictationStatsWrong(int count) {
+    return '$count 个错写';
+  }
+
+  @override
+  String get liveEngineTitle => '实时字幕引擎';
+
+  @override
+  String get liveEngineNemotron => 'Nemotron（流式）';
+
+  @override
+  String get liveEngineWhisper => 'Whisper（本地）';
+
+  @override
+  String get liveEngineReady => '已就绪';
+
+  @override
+  String get liveEngineChecking => '正在检查所选引擎…';
+
+  @override
+  String get liveEngineNeedsStart => 'Whisper 已安装，请先启动本地服务再开始监听。';
+
+  @override
+  String get liveEngineLoadFailed => '所选引擎加载失败，请重新检查或启动服务；仍失败时重新安装对应组件。';
+
+  @override
+  String get liveEngineNemotronMissing =>
+      'Nemotron 组件缺失或不完整，请安装下方组件；无需安装 Whisper。';
+
+  @override
+  String get liveEngineWhisperMissing =>
+      'Whisper 需要自己的运行时（约 2.1 GB）和 large-v3-turbo 模型（约 1.7 GB），请安装下方缺失组件。';
+
+  @override
+  String get liveEngineStartWhisper => '启动 Whisper 服务';
+
+  @override
+  String get liveEngineCheckAgain => '重新检查';
+
+  @override
+  String get liveEngineImportZip => '导入 ZIP';
+
+  @override
+  String get liveEngineArchiveImported => '组件压缩包已导入，请检查引擎后再开始监听。';
+
+  @override
+  String get asrErrorQwenRuntimeMissing =>
+      '随程序提供的 Qwen 运行时缺失，请更新或重新安装程序；无需另行下载运行时 ZIP。';
+
+  @override
+  String get asrErrorQwenModelMissing =>
+      'Qwen 识别模型缺失或损坏，请在 AI 设置中下载模型组，或校验已有文件。';
+
+  @override
+  String get asrErrorQwenAlignerMissing =>
+      'Qwen 对齐模型缺失或损坏，请在 AI 设置中下载模型组，或校验已有文件。';
+
+  @override
+  String get asrErrorQwenLoadFailed =>
+      'Qwen 模型加载失败，请关闭占用显存的程序，在 AI 设置中重试加载；仍失败时校验模型文件。';
+
+  @override
+  String get asrErrorQwenPortBusy => 'Qwen 本地端口被其他服务占用，请关闭冲突服务后，在 AI 设置中重试加载。';
+
+  @override
+  String get asrErrorQwenConnection =>
+      '与 Qwen 本地服务的连接中断，请在 AI 设置中重试加载，再重新生成字幕。';
+
+  @override
+  String get asrErrorQwenAlignment => 'Qwen 词级对齐失败，请在 AI 设置中校验对齐模型，再重新生成字幕。';
+
+  @override
+  String get asrErrorQwenChanged =>
+      '任务期间 Qwen 组件目录发生变化，请等待新目录中的模型加载就绪后，重新生成字幕。';
+
+  @override
+  String get asrErrorQwenBusy => 'Qwen 正在处理其他任务，请等待其完成或取消该任务后，再生成字幕。';
+
+  @override
+  String get qwenRuntimeBundled => 'Qwen 运行时 · 随程序提供';
+
+  @override
+  String get qwenModelGroup => 'Qwen 识别与词级对齐模型组';
+
+  @override
+  String get qwenLoading => '模型加载中…';
+
+  @override
+  String qwenLoadStatus(String status) {
+    return 'Qwen 模型加载：$status';
+  }
+
+  @override
+  String qwenHardware(String asrDevice, String alignerDevice) {
+    return '识别设备：$asrDevice · 对齐设备：$alignerDevice';
+  }
+
+  @override
+  String get qwenVerifyFiles => '校验已有模型文件';
+
+  @override
+  String get qwenRetryLoading => '重试模型加载';
+
+  @override
+  String get localComponentVerified => '已校验已安装';
+
+  @override
+  String get localComponentMissing => '未安装或未校验';
+
+  @override
+  String get localComponentPartial => '已安装部分模型';
+
+  @override
+  String get localComponentDownload => '下载安装';
+
+  @override
+  String get localComponentResume => '继续安装';
+
+  @override
+  String get localComponentCancel => '取消';
+
+  @override
+  String get localComponentCancelled => '已取消，已下载部分保留，可重试续传。';
+
+  @override
+  String get localComponentDelete => '删除';
+
+  @override
+  String localComponentDeleteTitle(String name) {
+    return '删除 $name？';
+  }
+
+  @override
+  String get localComponentDeleteDescription =>
+      '删除后对应离线功能需重新下载。其他组件及已保存的云端密钥不受影响。';
+
+  @override
+  String get localComponentInstallFailed => '请检查网络及磁盘剩余空间后重试，将继续已下载的部分。';
+
+  @override
+  String localComponentFailure(String detail) {
+    return '安装未完成：$detail';
+  }
+
+  @override
+  String get localComponentsEngineSettings =>
+      'Qwen 模型组及当前所选实时字幕引擎请在 AI 设置中管理；已有 Whisper 文件保留。';
+
+  @override
+  String liveEngineSelected(String engine) {
+    return '当前所选引擎：$engine';
+  }
+
+  @override
+  String liveEngineSwitching(String engine) {
+    return '正在切换至 $engine… 尚未启用。';
+  }
+
+  @override
+  String get qwenSetupTitle => '首次配置';
+
+  @override
+  String get qwenSetupDescription => '选择翻译偏好，再安装并加载 Qwen 模型。';
+
+  @override
+  String get qwenSetupTranslation => '翻译方式（可选）';
+
+  @override
+  String get qwenSetupCloud => '云端 AI';
+
+  @override
+  String get qwenSetupCloudDescription => '保留已保存的云端配置与密钥；之后可在设置中配置云端翻译。';
+
+  @override
+  String get qwenSetupLocal => '本地翻译 · 现在下载';
+
+  @override
+  String get qwenSetupLocalDescription => 'TranslateGemma 4B · 离线翻译 · 约 2.6 GB';
+
+  @override
+  String get qwenSetupInstall => '安装 Qwen 模型组（共 3.43 GB）';
+
+  @override
+  String get qwenSetupReady => 'Qwen 两个模型已校验并实际加载就绪，可以开始使用。';
+
+  @override
+  String get qwenSetupWaiting => '安装完成不等于就绪，请等待 Qwen 两个模型实际加载成功。';
+
+  @override
+  String get qwenSetupLater => '稍后配置';
+
+  @override
+  String get qwenSetupBack => '上一步';
+
+  @override
+  String get qwenSetupNext => '下一步';
+
+  @override
+  String get qwenSetupFinish => '开始使用';
 }

@@ -11,6 +11,8 @@ import 'package:enjoy_player/core/interaction/mouse_tracker_safe.dart';
 import 'package:enjoy_player/core/platform/mobile_platform.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/typography.dart';
+import 'package:enjoy_player/data/subtitle/subtitle_text_content.dart';
+import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
 import 'package:enjoy_player/core/transcript/transcript_lens_metrics.dart';
 import 'package:enjoy_player/data/subtitle/current_transcript_word.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
@@ -187,7 +189,16 @@ class _TranscriptLineTileState extends ConsumerState<TranscriptLineTile> {
       transcriptCueRevealProvider(widget.mediaId, cueId),
     );
 
-    final resolvedSecondaryText = inLens ? null : widget.secondaryText;
+    final inlineTranslation = SubtitleTextContent.parse(
+      widget.line.text,
+    ).translation;
+    final secondaryText = widget.secondaryText ?? inlineTranslation;
+    final resolvedSecondaryText =
+        inLens ||
+            secondaryText == null ||
+            !ref.watch(subtitleTranslationVisibleProvider)
+        ? null
+        : secondaryText;
 
     return ValueListenableBuilder<bool>(
       valueListenable: _hover,

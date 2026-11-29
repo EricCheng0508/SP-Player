@@ -4,6 +4,19 @@
 
 Accepted（2026-11-27，用户确认实施）
 
+## 实施修订：Windows 原生打包与验证（2026-11-28）
+
+本节覆盖下文初始提案中与实际实施不一致的默认回退、运行时 ZIP、可选对齐器、许可与验收表述；下文保留为历史设计背景，不将未验收的路线图当作已完成功能。
+
+- **离线字幕生成固定 Qwen**：Windows 本地生成只用 Qwen3-ASR-0.6B → Qwen3-ForcedAligner-Ultra（含 local head），无 Whisper 或远程引擎自动 fallback。GPU/CPU backend 选择不是识别引擎替换。实时监听仍保留 **Nemotron / Whisper 显式选择**，所选组件未就绪直接失败，不静默替换。
+- **原生 sidecar 随包**：`sp-qwen-asr-server.exe` 由 Rust/wgpu 构建，安装到 `build/windows/x64/runner/Release/`，与 `sp_player.exe` 同级，不能放入会被安装器排除的 `components/`。复用现有随包 `ffmpeg.exe`，不再分发 Qwen Python / runtime ZIP。普通用户无需 Rust/Python；开发和 CI 明确需要 Rust MSVC（本轮 1.100.1）。
+- **权重独立安装**：组件根目录下 `asr-models/qwen3-asr-0.6b` 与 `asr-models/qwen3-forced-aligner-ultra`，两组共 **10 文件、3,424,981,595 bytes**。源 revision / 文件长度 / SHA-256 钉住，全部校验和实际模型加载后才就绪。Ultra 不再是默认生成的可选附加下载。模型不随安装器 / 便携包，Qwen bundled runtime 不下载 ZIP。
+- **可复现构建入口**：本地 CMake、CI 与 release helper 使用 `cargo build --locked --release`；引擎与 nagisa 固定本地 vendor，保留 `Cargo.lock`，`native/qwen_asr_runtime/target/` 忽略但必要 vendor 源码不忽略。`SP_QWEN_CARGO` 环境变量 / CMake FILEPATH 可指定绝对 cargo 路径，另可从 `CARGO_HOME/bin` 发现；不要求修改全局 PATH。详见 [原生构建说明](../../native/qwen_asr_runtime/README.md)。
+- **进程契约**：静默启动、带 token 的 loopback 健康检查、验证 engine/protocol/模型身份、任务串行与阶段进度、真实词级对齐和退出回收。端口可连接不等于组件就绪。
+- **上游与许可证逐项核实**：OneAsr `ff1248be78accb60ecdcccaf0b8cb887069a799c` 是 MIT；ASR `db80d2cd2d0c960fb4978ae04e8bab19b2754fe2` 与 aligner `b83033832767ec0bd7e6d84ad44948fb531fb47a` 的 LICENSE / Cargo.toml 实际均为 **Apache-2.0，不是 MIT**。nagisa `cd7726e78ede8451c72cc0fabfd55d2c4ed62442` 其 README 明确沿用原 nagisa 项目的许可；已从该项目取得 MIT `LICENSE.txt`（Copyright (c) 2018 taishi-i），以 `UPSTREAM_LICENSE.txt` 保留原文并随包提供，既不擅改许可也不移除内嵌模型/字典。两份 soxr 是 LGPL-2.1-or-later 且静态链接，许可证、对应源码及重链接义务必须落实；完整现存声明随包保留，见 [THIRD_PARTY_NOTICES](../../native/qwen_asr_runtime/THIRD_PARTY_NOTICES)。
+
+**已验证的范围**：原生 Release target 实际编译成功，5 个 Rust tests 通过；10 个真实模型文件下载完成并通过 SHA-256；RTX 4070 Ti（Vulkan）上识别并对齐**合成英语 WAV**成功，返回非均匀真实词时间戳，并验证鉴权、并发拒绝和 PE 无控制台子系统。这不是人工录音、长视频性能基准、CPU/其他 GPU/DX12 证据，也**不是完整 Flutter UI/保存字幕/安装器链路验收**；全树 Flutter build/test 由应用侧独立执行。
+
 ## Scope & invariants（范围与不变式）
 
 - **产品定位**：英语识别 → 中文翻译。不做多语言路由，不做日语/粤语等长尾语种决策。
@@ -23,7 +36,7 @@ Accepted（2026-11-27，用户确认实施）
 参考实现：[OneAsr](https://github.com/eclipse005/OneAsr)（MIT）验证了 Qwen3-ASR 在消费级桌面 GPU 上的可行性，其引擎
 [qwen3-asr-wgpu](https://github.com/eclipse005/qwen3-asr-wgpu)、
 [ctc-forced-aligner-wgpu](https://github.com/eclipse005/ctc-forced-aligner-wgpu)
-均为 MIT 许可的独立 Rust/wgpu 实现（NVIDIA / AMD / Intel / Apple Silicon，无 Python 依赖）。
+均为独立 Rust/wgpu 实现（NVIDIA / AMD / Intel / Apple Silicon，无 Python 依赖）；许可逐库核实，本轮固定 ASR / Ultra 引擎是 Apache-2.0，不能由 OneAsr 的 MIT 推断。
 
 **硬性约束**：体积小、启动快、代码质量高；页面结构不重设计，只加入口级 UI。
 
@@ -35,7 +48,7 @@ Accepted（2026-11-27，用户确认实施）
 
 | 实现 | 引擎 | 定位 | 许可 |
 |---|---|---|---|
-| `LocalQwenEngine` | qwen3-asr-wgpu（原生 sidecar） | **默认**，英语识别（GigaSpeech 8.88 vs Whisper 9.76，RTF≈0.05 @4090） | MIT（引擎），Qwen3-ASR 权重条款随模型 |
+| `LocalQwenEngine` | qwen3-asr-wgpu（原生 sidecar） | **默认**，英语识别（GigaSpeech 8.88 vs Whisper 9.76，RTF≈0.05 @4090） | Apache-2.0（引擎），Qwen3-ASR 权重条款随模型 |
 | `LocalWhisperEngine` | 现有 sp-asr-server（faster-whisper large-v3-turbo） | **过渡期保留，验证后整体移除**：Qwen 引擎稳定运行 1–2 周后，删 large-v3-turbo 模型（1.7GB）+ faster-whisper Python sidecar（2.1GB），合计省约 3.8GB 并甩掉 Python/CUDA 依赖；UI 目录不再展示双选 | 现状不变 |
 | `RemoteEngine` | OpenAI 兼容 / Azure（现有 BYOK 路径） | 用户自带端点 | 现状不变 |
 
@@ -43,7 +56,7 @@ Accepted（2026-11-27，用户确认实施）
 
 ### 2. 时间戳管线：VAD → ASR → 对齐 → 断句
 
-新增可选对齐阶段，两个候选引擎（均为同作者 MIT wgpu 引擎，OneAsr 1.5.0 的用法可参考）：
+新增可选对齐阶段，两个候选引擎（同作者 wgpu 实现，许可以固定源的声明为准，OneAsr 1.5.0 的用法可参考）：
 
 - **识别后对齐**（主流水线）：`qwen3-aligner-wgpu`（Qwen3-ForcedAligner-Ultra，~1.8GB，词级，OneAsr 1.5.0 起为其默认对齐器），产出词级时间戳喂给现有 `asr_timeline_builder`（断句逻辑不动——它已经够好）；
 - **台本对齐**（跳过识别）：`ctc-forced-aligner-wgpu`（omniASR-CTC-300M，~1.3GB，帧同步 CTC）——已校对的 SRT/TXT 直接 CTC 对齐，产出文字 100% 准确的词级时间轴；此场景 CTC 是 OneAsr 的专用选择。
@@ -108,5 +121,9 @@ Whisper 路径强制 `vad_filter=true`（需确认 sidecar 传参），抑制音
 - **体积**：默认路径（Qwen 0.6B + 对齐器）约 3.4GB，比现在的单 Whisper 2GiB 大，但换来质量/速度跃升；Whisper 改可选后，纯中文用户的总占用可控。量化版本（如 MLX 5-bit 在 Apple 上 1.03GB）留作后续观察，wgpu 引擎的量化支持以 qwen3-asr-wgpu 实际能力为准。
 - **启动**：wgpu 引擎为几十 MB 原生二进制，冷启动远快于 PyInstaller；Whisper 引擎保持按需静默拉起 + 退出回收（沿用 ADR 中本地组件托管机制）。
 - **代码质量**：路由、断句、导出全部走纯函数 + 单测（fixtures 已有 `test_assets/fixtures/asr`）；引擎适配层不做业务逻辑；不新增 UI 框架/状态管理依赖。
-- **风险**：qwen3-asr-wgpu 为单作者项目，需 pin 版本 + 自托管 fork 兜底；1.7B 档的显存需求（≥6GB）需在模型卡中标注；license 义务：MIT 引擎保留版权声明，Qwen3-ASR 权重条款随模型分发一并展示。
+- **风险**：qwen3-asr-wgpu 为单作者项目，需 pin 版本 + 自托管 fork 兜底；1.7B 档的显存需求（≥6GB）需在模型卡中标注；license 义务：按各组件实际许可保留版权和完整条款（本轮 ASR / Ultra 为 Apache-2.0，OneAsr 为 MIT）；nagisa 与静态 soxr 的发行条件见实施修订，Qwen3-ASR 权重条款随模型分发一并展示。
 - **明确不做**：不引入说话人分离、不做批量字幕工厂队列——与播放器定位无关；不从上游 enjoy_player 合并。
+
+## 完成验证补记（2026-11-29）
+
+原生测试现为 7 项全部通过。隔离的完整 Windows Release 保留主播放器原有 Vulkan 开发版 DLL，千问进程通过 System32 DLL 搜索策略避开该加载冲突；主播放器依赖未删改。合成英语短 WAV、45 秒重复 WAV、M4A 均已走通真实 Dart 控制器、原版千问识别、Ultra 音频对齐、字幕写入和读回；长样本 111 词，最后字幕到 43.855 秒。未打开可见主窗口，未将合成样本称为人工录音或其他硬件的验证。完整结果与验证边界见 [ASR 功能说明](../features/asr.md#windows-release-verification-2026-11-29)。

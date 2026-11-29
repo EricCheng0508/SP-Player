@@ -39,42 +39,56 @@ void main() {
       ]);
     });
 
-    test('handles missed and extra tokens correctly', () {
+    test('distinguishes omitted words from replaced words', () {
       final res = computeDictationDiff('the quick brown fox', 'the fast fox');
       expect(res.correctWords, 2);
-      expect(res.missedWords, 2);
-      expect(res.extraWords, 1);
-      expect(res.accuracy, 40);
+      expect(res.missedWords, 1);
+      expect(res.wrongWords, 1);
+      expect(res.extraWords, 0);
+      expect(res.accuracy, 50);
+      expect(
+        res.tokens.any(
+          (token) =>
+              token.word == 'brown' && token.op == DictationWordDiffOp.missed,
+        ),
+        isTrue,
+      );
+      expect(
+        res.tokens.any(
+          (token) =>
+              token.word == 'quick' &&
+              token.userWord == 'fast' &&
+              token.op == DictationWordDiffOp.wrong,
+        ),
+        isTrue,
+      );
+    });
 
-      expect(
-        res.tokens.any(
-          (t) => t.word == 'quick' && t.op == DictationWordDiffOp.missed,
-        ),
-        isTrue,
+    test('embedded translation never counts as an omitted English word', () {
+      const english = "But doctor, if I'm not able to keep any food down.";
+      final res = computeDictationDiff('$english\n[可是医生，我要是吃什么都吐。]', english);
+      expect(res.correctWords, 11);
+      expect(res.missedWords, 0);
+      expect(res.wrongWords, 0);
+      expect(res.extraWords, 0);
+      expect(res.accuracy, 100);
+    });
+
+    test('one wrong word is not also missed and extra', () {
+      final res = computeDictationDiff(
+        'keep any food down',
+        'keep any foot down',
       );
+      expect(res.correctWords, 3);
+      expect(res.wrongWords, 1);
+      expect(res.missedWords, 0);
+      expect(res.extraWords, 0);
+      expect(res.accuracy, 75);
       expect(
-        res.tokens.any(
-          (t) => t.word == 'brown' && t.op == DictationWordDiffOp.missed,
-        ),
-        isTrue,
-      );
-      expect(
-        res.tokens.any(
-          (t) => t.word == 'fast' && t.op == DictationWordDiffOp.extra,
-        ),
-        isTrue,
-      );
-      expect(
-        res.tokens.any(
-          (t) => t.word == 'the' && t.op == DictationWordDiffOp.correct,
-        ),
-        isTrue,
-      );
-      expect(
-        res.tokens.any(
-          (t) => t.word == 'fox' && t.op == DictationWordDiffOp.correct,
-        ),
-        isTrue,
+        res.tokens
+            .singleWhere((token) => token.op == DictationWordDiffOp.wrong)
+            .userWord,
+        'foot',
       );
     });
 

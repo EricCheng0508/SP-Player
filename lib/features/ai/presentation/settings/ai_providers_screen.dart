@@ -1,5 +1,4 @@
 import 'package:enjoy_player/core/theme/widgets/enjoy_segmented_control.dart';
-import 'dart:async';
 
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
@@ -10,19 +9,13 @@ import 'package:enjoy_player/core/layout/enjoy_page_kind.dart';
 import 'package:enjoy_player/core/notices/app_notice.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_page.dart';
-import 'package:enjoy_player/data/api/byok_secret_store.dart';
 import 'package:enjoy_player/features/ai/application/ai_modality_config_controller.dart';
-import 'package:enjoy_player/features/ai/data/cloud_profiles_repository.dart';
-import 'package:enjoy_player/features/ai/domain/ai_provider.dart';
-import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';
-import 'package:enjoy_player/features/ai/domain/cloud_profile.dart';
-import 'package:enjoy_player/features/ai/domain/llm_api_spec.dart';
-import 'package:enjoy_player/features/ai/domain/modality_byok_config.dart';
-import 'package:enjoy_player/features/ai/domain/modality_kind.dart';
+import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
+import 'package:enjoy_player/features/ai/presentation/settings/byok_validation_messages.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/widgets/asr_local_components.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/widgets/cloud_profile_dialog.dart';
-import 'package:enjoy_player/features/local_components/data/managed_llama_server.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
+import 'package:enjoy_player/features/live_captions/presentation/live_engine_selector.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 /// AI engines screen — two functional blocks:
@@ -40,129 +33,44 @@ class AiEnginesBody extends ConsumerStatefulWidget {
 }
 
 class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
-  bool _mtCloud = true; // translation defaults to cloud (recommended)
-
-  CloudLlmProfile? _llmProfile;
+  bool? _cloudPaneOverride;
   bool _applying = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _hydrate();
-  }
-
-  void _hydrate() {
-    final configs = ref.read(aiModalityConfigCtrlProvider);
-    final llm = configs.llm.llmByok;
-    final isLocalLlm =
-        llm != null &&
-        llm.baseUrl.startsWith('http://127.0.0.1') &&
-        llm.baseUrl.contains('8760');
-    // Cloud is the recommended default: only an explicitly local llama
-    // endpoint (127.0.0.1:8760) switches this to local; no config at all keeps
-    // the cloud pane visible (its box then says 未配置).
-    _mtCloud = llm == null || !isLocalLlm;
-
-    final profiles = ref.read(cloudProfilesProvider).value;
-    if (profiles != null) {
-      _matchProfiles(profiles);
-    } else {
-      unawaited(
-        ref.read(cloudProfilesProvider.future).then((loaded) {
-          if (!mounted) return;
-          setState(() => _matchProfiles(loaded));
-        }),
-      );
-    }
-  }
-
-  void _matchProfiles(CloudProfiles profiles) {
-    final configs = ref.read(aiModalityConfigCtrlProvider);
-    final llm = configs.llm.llmByok;
-    if (_mtCloud && llm != null) {
-      for (final p in profiles.llm) {
-        if (_endpointMatches(p.endpoint, p.region, llm.baseUrl)) {
-          _llmProfile = p;
-          break;
-        }
-      }
-    }
-  }
-
-  bool _endpointMatches(String endpoint, String region, String baseUrl) {
-    if (endpoint.isNotEmpty && endpoint == baseUrl) return true;
-    if (region.isNotEmpty && baseUrl.contains(region)) return true;
-    return false;
-  }
 
   Future<void> _pickLlm() async {
     final selection = await showCloudProfileDialog(
       context: context,
       ref: ref,
       speech: false,
-      selectedId: _llmProfile?.id,
     );
-    if (!mounted) return;
-    final picked = selection?.llm;
-    if (picked == null) return;
-    await _applyLlm(picked, selection!.apiKey);
-  }
-
-  Future<void> _applyLlm(CloudLlmProfile p, String? key) async {
-    setState(() => _applying = true);
-    try {
-      final secrets = ref.read(byokSecretStoreProvider);
-      if (key != null && key.isNotEmpty) {
-        await secrets.writeApiKey(ModalityKind.llm, key);
-      }
-      final baseUrl = p.vendor == CloudVendor.azure && p.endpoint.isEmpty
-          ? 'https://${p.region}.openai.azure.com/openai/v1'
-          : p.endpoint;
-      await ref
-          .read(aiModalityConfigCtrlProvider.notifier)
-          .saveModality(
-            modality: ModalityKind.llm,
-            config: AIServiceConfig(
-              provider: AIProvider.byok,
-              llmByok: LlmByokConfig(
-                apiSpec: LlmApiSpec.openAiCompatible,
-                baseUrl: baseUrl,
-                model: p.model,
-              ),
-            ),
-            apiKey: key,
-          );
-      if (!mounted) return;
-      setState(() {
-        _llmProfile = p;
-        _mtCloud = true;
-      });
-      AppNotice.success(context, '已启用：${p.name}');
-    } finally {
-      if (mounted) setState(() => _applying = false);
-    }
+    if (!mounted || selection?.llm == null) return;
+    setState(() => _cloudPaneOverride = true);
   }
 
   Future<void> _useLocalTranslation() async {
-    await ref
-        .read(aiModalityConfigCtrlProvider.notifier)
-        .saveModality(
-          modality: ModalityKind.llm,
-          config: const AIServiceConfig(
-            provider: AIProvider.byok,
-            llmByok: LlmByokConfig(
-              apiSpec: LlmApiSpec.openAiCompatible,
-              baseUrl: kLocalLlmBaseUrl,
-              model: kLocalLlmModelId,
-            ),
+    setState(() => _applying = true);
+    try {
+      final result = await ref.read(cloudLlmConfigActionsProvider).useLocal();
+      if (!mounted) return;
+      if (!result.isValid) {
+        AppNotice.error(
+          context,
+          formatByokValidationErrors(
+            AppLocalizations.of(context)!,
+            result.errors,
           ),
-          apiKey: 'local',
         );
-    if (!mounted) return;
-    setState(() {
-      _mtCloud = false;
-      _llmProfile = null;
-    });
+        return;
+      }
+      setState(() => _cloudPaneOverride = false);
+    } on Object {
+      if (mounted)
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.errorGenericLoadFailed,
+        );
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
   }
 
   @override
@@ -171,6 +79,12 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
     final t = EnjoyThemeTokens.of(context);
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    final cloudState = ref.watch(cloudLlmConfigStateProvider);
+    final state = cloudState.value;
+    ref.listen(aiModalityConfigCtrlProvider, (_, _) {
+      if (_cloudPaneOverride != null) setState(() => _cloudPaneOverride = null);
+    });
+    final mtCloud = _cloudPaneOverride ?? !(state?.isLocal ?? false);
 
     return Container(
       decoration: ShapeDecoration(
@@ -184,20 +98,18 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ① 字幕翻译与语言模型（默认云端）
           _EngineSection(
             icon: EnjoyIcons.sparkle,
             title: '字幕翻译与语言模型',
             subtitle: '字幕翻译、词典与语境翻译共用这一份配置',
             cloudFirst: true,
-            isLocal: !_mtCloud,
+            isLocal: !mtCloud,
             onChanged: (local) async {
+              if (_applying) return;
               if (local) {
                 await _useLocalTranslation();
               } else {
-                // Switching the pane must not auto-open the dialog — the
-                // user opens it by tapping the cloud box.
-                setState(() => _mtCloud = true);
+                setState(() => _cloudPaneOverride = true);
               }
             },
             localBody: Column(
@@ -213,19 +125,27 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                 const SizedBox(height: 8),
                 const AsrLocalComponents(
                   kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+                  allowArchiveImport: true,
                 ),
               ],
             ),
             cloudBody: _CloudBox(
               title: '云端语言模型',
-              meta: _llmProfile?.summary ?? '未配置 · 点击设置（推荐，显著提升翻译质量）',
-              configured: _llmProfile != null,
+              meta: cloudState.isLoading
+                  ? l10n.loading
+                  : cloudState.hasError
+                  ? l10n.errorGenericLoadFailed
+                  : state?.summary ?? '未配置 · 点击设置（推荐，显著提升翻译质量）',
+              configured: state?.configured ?? false,
+              status: cloudState.isLoading
+                  ? l10n.loading
+                  : state?.configured == true
+                  ? l10n.cloudLlmConfigured
+                  : l10n.cloudLlmNotConfigured,
               onTap: _applying ? null : _pickLlm,
             ),
           ),
           Divider(height: t.space24 + 16, color: t.line),
-          // ② 语音服务（识别 + 合成）— 本地-only：Azure 云端区块已按
-          // ADR-0106 移除，Whisper 过渡对不在界面出现（代码内兜底）。
           _LocalOnlySection(
             icon: EnjoyIcons.waveform,
             title: '语音服务（识别与合成）',
@@ -233,14 +153,15 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Qwen 运行时+模型合并为一行（uiGroup）；Whisper 对不再展示。
                 const AsrLocalComponents(
                   kinds: [
                     ComponentKind.qwenAsrRuntime,
                     ComponentKind.qwenAsrModel,
-                    ComponentKind.liveAsr,
+                    ComponentKind.qwenAlignerModel,
                   ],
                 ),
+                const SizedBox(height: 12),
+                const LiveEngineSelector(),
                 const _OptionalComponentsGroup(),
                 const SizedBox(height: 6),
                 Text(
@@ -436,7 +357,6 @@ class _OptionalComponentsGroupState extends State<_OptionalComponentsGroup> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Divider(height: 1, color: t.line),
-                  // CTC 引擎+模型合并为一行（uiGroup）。
                   const AsrLocalComponents(
                     kinds: [
                       ComponentKind.vocalSeparation,
@@ -558,12 +478,14 @@ class _CloudBox extends StatelessWidget {
     required this.title,
     required this.meta,
     required this.configured,
+    required this.status,
     this.onTap,
   });
 
   final String title;
   final String meta;
   final bool configured;
+  final String status;
   final VoidCallback? onTap;
 
   @override
@@ -616,7 +538,7 @@ class _CloudBox extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                configured ? '已配置' : '未配置',
+                status,
                 style: tt.labelSmall?.copyWith(
                   fontSize: 11,
                   color: configured ? cs.onPrimaryContainer : t.ink3,

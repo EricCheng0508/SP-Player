@@ -1,0 +1,54 @@
+[workspace]
+
+[package]
+name = "qwen3-aligner-wgpu"
+version = "0.1.0"
+edition = "2021"
+description = "Qwen3-ForcedAligner in Rust — wgpu and CPU inference"
+license = "Apache-2.0"
+repository = "https://github.com/eclipse005/qwen3-aligner-wgpu"
+readme = "README.md"
+keywords = ["forced-alignment", "asr", "wgpu", "gpu", "qwen"]
+categories = ["multimedia::audio", "science"]
+
+[lib]
+name = "qwen3_aligner_wgpu"
+path = "src/lib.rs"
+
+[[bin]]
+name = "align"
+path = "src/bin/align.rs"
+
+[features]
+default = ["ja"]
+# Japanese word segmentation, via a pure-Rust nagisa.  Optional because it
+# pulls a git dependency with a ~25 MB embedded model; without it the crate
+# still builds and aligns every other language.
+ja = ["dep:nagisa_rs"]
+
+[dependencies]
+wgpu = "30.0.1"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+half = "2"
+anyhow = "1"
+memmap2 = "0.9"
+bytes = "1.11"
+safetensors = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokenizers = { version = "0.22", features = ["onig"] }
+hound = "3"
+rustfft = "6"
+gemm = "0.18"
+rayon = "1.10"
+libm = "0.2"
+unicode-general-category = "1.1.0"
+nagisa_rs = { path = "../nagisa-rs", optional = true }
+thiserror = "2.0.20"
+
+[build-dependencies]
+cmake = "0.1"
+
+[profile.release]
+debug = false

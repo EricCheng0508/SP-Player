@@ -49,6 +49,7 @@ List<TranscriptLine> buildAsrTranscriptLines({
   }
 
   final segments = result.segments;
+  result.validateRequiredWordTimings();
   if (segments != null && segments.isNotEmpty) {
     final firstWithWords = segments
         .where((s) => s.words != null && s.words!.isNotEmpty)
@@ -100,7 +101,7 @@ List<TranscriptLine> _groupFromWords({
 
   final lines = <_Line>[];
   final first = words.first;
-  var current = _Line(words: <_Word>[first]);
+  var current = _Line(words: <_Word>[first], hasWordTimings: true);
   var currentTextLength = first.text.length;
   var currentEndsTerminated = _endsWithTerminator(first.text);
   for (var i = 1; i < words.length; i++) {
@@ -117,7 +118,7 @@ List<TranscriptLine> _groupFromWords({
 
     if (shouldBreak && current.words.isNotEmpty) {
       lines.add(current);
-      current = _Line(words: <_Word>[next]);
+      current = _Line(words: <_Word>[next], hasWordTimings: true);
       currentTextLength = next.text.length;
     } else {
       current.words.add(next);
@@ -222,7 +223,22 @@ TranscriptLine _lineToTranscriptLine(_Line line) {
   final endMs = line.words.last.endMs;
   final durationMs = (endMs - startMs).clamp(0, 1 << 31);
   final text = line.text.trimRight();
-  return TranscriptLine(text: text, startMs: startMs, durationMs: durationMs);
+  return TranscriptLine(
+    text: text,
+    startMs: startMs,
+    durationMs: durationMs,
+    timeline: line.hasWordTimings
+        ? line.words
+              .map(
+                (word) => TranscriptWord(
+                  text: word.text,
+                  startMs: word.startMs - startMs,
+                  durationMs: word.endMs - word.startMs,
+                ),
+              )
+              .toList(growable: false)
+        : null,
+  );
 }
 
 String _wordText(String s) {
@@ -242,7 +258,8 @@ class _Word {
 }
 
 class _Line {
-  _Line({required this.words});
+  _Line({required this.words, this.hasWordTimings = false});
+  final bool hasWordTimings;
   final List<_Word> words;
   String get text => words.map((w) => w.text).join(' ');
 }

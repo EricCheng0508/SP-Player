@@ -51,6 +51,7 @@ class AsrGenerationJob {
     this.completedAt,
     this.trackId,
     this.creditsCharged,
+    this.engineName,
   });
 
   final String mediaId;
@@ -82,6 +83,7 @@ class AsrGenerationJob {
 
   /// Credits charged for a completed Enjoy long-form job, when reported.
   final int? creditsCharged;
+  final String? engineName;
 
   AsrGenerationJob copyWith({
     AsrGenerationPhase? phase,
@@ -92,6 +94,7 @@ class AsrGenerationJob {
     DateTime? completedAt,
     String? trackId,
     int? creditsCharged,
+    String? engineName,
 
     /// Drops [progress] back to `null` — phase changes carry no fraction, and
     /// a stale 1.0 from extraction would otherwise pin the next bar at full.
@@ -108,6 +111,7 @@ class AsrGenerationJob {
       completedAt: completedAt ?? this.completedAt,
       trackId: trackId ?? this.trackId,
       creditsCharged: creditsCharged ?? this.creditsCharged,
+      engineName: engineName ?? this.engineName,
     );
   }
 }

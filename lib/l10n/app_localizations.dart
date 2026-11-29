@@ -6032,6 +6032,420 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Manage offline transcription / translation model components.'**
   String get settingsSectionLocalComponentsHint;
+
+  /// No description provided for @setupWizardAsrDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen3-ASR-0.6B + ForcedAligner-0.6B · Recognition and word alignment models · 3.43 GB; runtime included with the application'**
+  String get setupWizardAsrDescription;
+
+  /// No description provided for @cloudLlmConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Configured'**
+  String get cloudLlmConfigured;
+
+  /// No description provided for @cloudLlmNotConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Not configured'**
+  String get cloudLlmNotConfigured;
+
+  /// No description provided for @cloudLlmSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get cloudLlmSaved;
+
+  /// No description provided for @cloudLlmCurrentConfiguration.
+  ///
+  /// In en, this message translates to:
+  /// **'Current configuration'**
+  String get cloudLlmCurrentConfiguration;
+
+  /// No description provided for @cloudLlmApiKeyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave blank only to keep the current endpoint’s key'**
+  String get cloudLlmApiKeyHint;
+
+  /// No description provided for @cloudLlmRemoveSavedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting a saved profile does not disable the current configuration or delete its key.'**
+  String get cloudLlmRemoveSavedHint;
+
+  /// No description provided for @playerDictationShowHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Dictation help'**
+  String get playerDictationShowHint;
+
+  /// No description provided for @playerDictationCloseHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Close dictation help'**
+  String get playerDictationCloseHint;
+
+  /// No description provided for @playerDictationLegendWrong.
+  ///
+  /// In en, this message translates to:
+  /// **'Wrong'**
+  String get playerDictationLegendWrong;
+
+  /// No description provided for @playerDictationStatsWrong.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} wrong'**
+  String playerDictationStatsWrong(int count);
+
+  /// No description provided for @liveEngineTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Live caption engine'**
+  String get liveEngineTitle;
+
+  /// No description provided for @liveEngineNemotron.
+  ///
+  /// In en, this message translates to:
+  /// **'Nemotron (streaming)'**
+  String get liveEngineNemotron;
+
+  /// No description provided for @liveEngineWhisper.
+  ///
+  /// In en, this message translates to:
+  /// **'Whisper (local)'**
+  String get liveEngineWhisper;
+
+  /// No description provided for @liveEngineReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready'**
+  String get liveEngineReady;
+
+  /// No description provided for @liveEngineChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking the selected engine…'**
+  String get liveEngineChecking;
+
+  /// No description provided for @liveEngineNeedsStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Whisper is installed. Start the local service before listening.'**
+  String get liveEngineNeedsStart;
+
+  /// No description provided for @liveEngineLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The selected engine could not load. Retry loading or starting the service, or reinstall its components.'**
+  String get liveEngineLoadFailed;
+
+  /// No description provided for @liveEngineNemotronMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Nemotron components are missing or incomplete. Install them below. Whisper is not required.'**
+  String get liveEngineNemotronMissing;
+
+  /// No description provided for @liveEngineWhisperMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Whisper requires its runtime (~2.1 GB) and large-v3-turbo model (~1.7 GB). Install the missing components below.'**
+  String get liveEngineWhisperMissing;
+
+  /// No description provided for @liveEngineStartWhisper.
+  ///
+  /// In en, this message translates to:
+  /// **'Start Whisper service'**
+  String get liveEngineStartWhisper;
+
+  /// No description provided for @liveEngineCheckAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Check again'**
+  String get liveEngineCheckAgain;
+
+  /// No description provided for @liveEngineImportZip.
+  ///
+  /// In en, this message translates to:
+  /// **'Import ZIP'**
+  String get liveEngineImportZip;
+
+  /// No description provided for @liveEngineArchiveImported.
+  ///
+  /// In en, this message translates to:
+  /// **'Component archive imported. Check the engine before listening.'**
+  String get liveEngineArchiveImported;
+
+  /// No description provided for @asrErrorQwenRuntimeMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The bundled Qwen runtime is missing. Update or reinstall the application; do not download a separate runtime ZIP.'**
+  String get asrErrorQwenRuntimeMissing;
+
+  /// No description provided for @asrErrorQwenModelMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The Qwen recognition model is missing or damaged. Download the model group or verify existing files in AI settings.'**
+  String get asrErrorQwenModelMissing;
+
+  /// No description provided for @asrErrorQwenAlignerMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The Qwen alignment model is missing or damaged. Download the model group or verify existing files in AI settings.'**
+  String get asrErrorQwenAlignerMissing;
+
+  /// No description provided for @asrErrorQwenLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen could not load both models. Close other GPU-intensive applications and retry loading in AI settings; verify the model files if it still fails.'**
+  String get asrErrorQwenLoadFailed;
+
+  /// No description provided for @asrErrorQwenPortBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen\'s local port is occupied by another service. Close the conflicting service, then retry loading in AI settings.'**
+  String get asrErrorQwenPortBusy;
+
+  /// No description provided for @asrErrorQwenConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'The connection to Qwen was interrupted. Retry loading in AI settings, then generate the subtitles again.'**
+  String get asrErrorQwenConnection;
+
+  /// No description provided for @asrErrorQwenAlignment.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen word alignment failed. Verify the alignment model in AI settings and retry subtitle generation.'**
+  String get asrErrorQwenAlignment;
+
+  /// No description provided for @asrErrorQwenChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The Qwen component directory changed during this task. Wait for the new models to load, then generate the subtitles again.'**
+  String get asrErrorQwenChanged;
+
+  /// No description provided for @asrErrorQwenBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen is processing another task. Wait for it to finish or cancel it before generating more subtitles.'**
+  String get asrErrorQwenBusy;
+
+  /// No description provided for @qwenRuntimeBundled.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen runtime · Included with the application'**
+  String get qwenRuntimeBundled;
+
+  /// No description provided for @qwenModelGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen recognition + word alignment models'**
+  String get qwenModelGroup;
+
+  /// No description provided for @qwenLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading models…'**
+  String get qwenLoading;
+
+  /// No description provided for @qwenLoadStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen model loading: {status}'**
+  String qwenLoadStatus(String status);
+
+  /// No description provided for @qwenHardware.
+  ///
+  /// In en, this message translates to:
+  /// **'Recognition: {asrDevice} · Alignment: {alignerDevice}'**
+  String qwenHardware(String asrDevice, String alignerDevice);
+
+  /// No description provided for @qwenVerifyFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify existing model files'**
+  String get qwenVerifyFiles;
+
+  /// No description provided for @qwenRetryLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry model loading'**
+  String get qwenRetryLoading;
+
+  /// No description provided for @localComponentVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified and installed'**
+  String get localComponentVerified;
+
+  /// No description provided for @localComponentMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Not installed or not verified'**
+  String get localComponentMissing;
+
+  /// No description provided for @localComponentPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Partially installed'**
+  String get localComponentPartial;
+
+  /// No description provided for @localComponentDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download and install'**
+  String get localComponentDownload;
+
+  /// No description provided for @localComponentResume.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue installation'**
+  String get localComponentResume;
+
+  /// No description provided for @localComponentCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get localComponentCancel;
+
+  /// No description provided for @localComponentCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled. Downloaded parts are kept; retry to resume.'**
+  String get localComponentCancelled;
+
+  /// No description provided for @localComponentDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get localComponentDelete;
+
+  /// No description provided for @localComponentDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {name}?'**
+  String localComponentDeleteTitle(String name);
+
+  /// No description provided for @localComponentDeleteDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'The corresponding offline feature will require another download. Other components and saved cloud keys are kept.'**
+  String get localComponentDeleteDescription;
+
+  /// No description provided for @localComponentInstallFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your network and free disk space, then retry. Downloaded parts will be resumed.'**
+  String get localComponentInstallFailed;
+
+  /// No description provided for @localComponentFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Installation failed: {detail}'**
+  String localComponentFailure(String detail);
+
+  /// No description provided for @localComponentsEngineSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage Qwen models and the selected live caption engine in AI settings. Existing Whisper files are kept.'**
+  String get localComponentsEngineSettings;
+
+  /// No description provided for @liveEngineSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected engine: {engine}'**
+  String liveEngineSelected(String engine);
+
+  /// No description provided for @liveEngineSwitching.
+  ///
+  /// In en, this message translates to:
+  /// **'Switching to {engine}… Not enabled yet.'**
+  String liveEngineSwitching(String engine);
+
+  /// No description provided for @qwenSetupTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Initial setup'**
+  String get qwenSetupTitle;
+
+  /// No description provided for @qwenSetupDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose translation preferences, then install and load the Qwen models.'**
+  String get qwenSetupDescription;
+
+  /// No description provided for @qwenSetupTranslation.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation method (optional)'**
+  String get qwenSetupTranslation;
+
+  /// No description provided for @qwenSetupCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud AI'**
+  String get qwenSetupCloud;
+
+  /// No description provided for @qwenSetupCloudDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep your saved cloud configuration and keys. You can configure cloud translation later in settings.'**
+  String get qwenSetupCloudDescription;
+
+  /// No description provided for @qwenSetupLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Local translation · Download now'**
+  String get qwenSetupLocal;
+
+  /// No description provided for @qwenSetupLocalDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'TranslateGemma 4B · Offline translation · About 2.6 GB'**
+  String get qwenSetupLocalDescription;
+
+  /// No description provided for @qwenSetupInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Install the Qwen model group (3.43 GB)'**
+  String get qwenSetupInstall;
+
+  /// No description provided for @qwenSetupReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Both Qwen models are verified and loaded. You can start using the application.'**
+  String get qwenSetupReady;
+
+  /// No description provided for @qwenSetupWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Installation alone does not mean ready. Wait for both Qwen models to load successfully.'**
+  String get qwenSetupWaiting;
+
+  /// No description provided for @qwenSetupLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up later'**
+  String get qwenSetupLater;
+
+  /// No description provided for @qwenSetupBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get qwenSetupBack;
+
+  /// No description provided for @qwenSetupNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get qwenSetupNext;
+
+  /// No description provided for @qwenSetupFinish.
+  ///
+  /// In en, this message translates to:
+  /// **'Start using the app'**
+  String get qwenSetupFinish;
 }
 
 class _AppLocalizationsDelegate

@@ -44,7 +44,8 @@ void main() {
   });
 
   test('unknown duration still gets a ceiling-bound bar', () {
-    final p = AsrRecognitionProgress(audioSeconds: 0);
+    final clock = _Clock();
+    final p = AsrRecognitionProgress(audioSeconds: 0, clock: clock.call);
     expect(p.progress, 0.0);
     expect(p.expected.inSeconds, 1200);
   });

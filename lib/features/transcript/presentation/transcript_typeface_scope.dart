@@ -24,10 +24,13 @@ class TranscriptTypefaceScope extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final typeface =
         ref.watch(transcriptTypefaceSettingsProvider).valueOrNull ??
-        TranscriptTypeface.book;
-    if (typeface == TranscriptTypeface.book) return child;
+        TranscriptTypeface.clean;
     final theme = Theme.of(context);
-    final clean = TranscriptTypographyTokens.of(context).clean();
+    final clean = TranscriptTypographyTokens.build(
+      useSerif: typeface == TranscriptTypeface.book,
+      base: theme.textTheme,
+      scheme: theme.colorScheme,
+    );
     return Theme(
       data: theme.copyWith(
         extensions: [

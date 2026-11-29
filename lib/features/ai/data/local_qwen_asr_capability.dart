@@ -1,12 +1,6 @@
-/// Native-bundle Qwen ASR capability: talks to `sp-qwen-asr-server.exe`
-/// (qwen3-asr-wgpu sidecar, ADR-0106) on `127.0.0.1:8010`.
-///
-/// English-primary engine (WER ≈ 8.9%, ~8× faster than large-v3-turbo, native
-/// cold start). The sidecar answers with Whisper-style verbose JSON —
-/// segments + word timestamps in seconds — so `AsrResult.fromJson` and the
-/// timeline builder work unchanged. Falls back gracefully at the resolver
-/// level ([local_qwen_asr_service] throws StateError when not installed).
 library;
+
+import 'dart:async';
 
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/data/api/api_exception.dart';
@@ -15,84 +9,141 @@ import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/ai/domain/capabilities/asr_capability.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_request.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_result.dart';
+import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:http/http.dart' as http;
-import 'package:logging/logging.dart';
 
-final Logger _log = logNamed('local.qwen');
-
-/// Parses one `GET /v1/progress` event (ADR-0106 §6 protocol). Pure —
-/// unit-testable; unknown stages map to `null` so the UI can ignore them.
 ({String stage, int percent})? parseQwenAsrProgressEvent(
   Map<String, dynamic> json,
 ) {
-  final stage = json['stage'] as String?;
+  final stage = json['stage'];
   final percent = json['percent'];
-  if (stage == null || percent is! num) return null;
-  final clamped = percent.toInt().clamp(0, 100);
-  return (stage: stage, percent: clamped);
+  if (stage is! String ||
+      !{'asr', 'align', 'segment'}.contains(stage) ||
+      percent is! num ||
+      !percent.isFinite) {
+    return null;
+  }
+  return (stage: stage, percent: percent.toInt().clamp(0, 100));
 }
 
 final class LocalQwenAsrCapability implements AsrCapability {
-  LocalQwenAsrCapability({http.Client? httpClient}) : _httpClient = httpClient;
+  LocalQwenAsrCapability({
+    http.Client? httpClient,
+    Future<QwenAsrService> Function()? resolveService,
+  }) : _httpClient = httpClient,
+       _resolveService = resolveService;
 
   static const baseUrl = 'http://127.0.0.1:$kQwenAsrPort/v1';
   static const model = 'qwen3-asr-0.6b';
-
   final http.Client? _httpClient;
+  final Future<QwenAsrService> Function()? _resolveService;
 
   @override
   Future<AsrResult> transcribe(AsrRequest request) async {
-    final watch = Stopwatch()..start();
-    try {
-      await ensureQwenAsrService();
-    } on Object catch (e) {
-      _log.warning('ensureQwenAsrService failed: $e');
-      throw const ApiException(
-        message:
-            '千问识别引擎未能自动启动:请到「设置 → 本地组件」确认已安装「千问识别运行时」和'
-            '「千问识别模型」,然后点「重试识别」。',
-        statusCode: 503,
+    if (request.shouldCancel?.call() == true) {
+      throw const QwenAsrFailure('asrStatusCancelled');
+    }
+    final service = _resolveService != null
+        ? await _resolveService()
+        : QwenAsrService.forStore(ComponentStore(rootOverride: null));
+    if (_resolveService == null) service.activate();
+    await service.ensure();
+    if (request.shouldCancel?.call() == true) {
+      throw const QwenAsrFailure('asrStatusCancelled');
+    }
+    final jobId = QwenAsrService.newRequestId();
+    final client = _QwenRequestClient(_httpClient ?? service.client, jobId);
+    final cancelled = Completer<Map<String, dynamic>>();
+    var polling = false;
+    var finished = false;
+    void cancelRequest(QwenAsrFailure error) {
+      if (!cancelled.isCompleted) cancelled.completeError(error);
+      unawaited(
+        service.cancel(jobId).catchError((Object error) {
+          logNamed('local.qwen').fine('native cancel unavailable: $error');
+        }),
       );
     }
-    _log.info(
-      'transcribe start: path=${request.audioPath} '
-      'bytes=${request.audioBytes?.length} lang=${request.language}',
-    );
 
-    final Map<String, dynamic> map;
+    final ticker = Timer.periodic(const Duration(milliseconds: 250), (_) async {
+      if (polling || finished) return;
+      polling = true;
+      try {
+        service.requireCurrent();
+        if (request.shouldCancel?.call() == true) {
+          cancelRequest(const QwenAsrFailure('asrStatusCancelled'));
+          return;
+        }
+        final json = await service.progress(jobId);
+        if (finished || json == null) return;
+        final progress = parseQwenAsrProgressEvent(json);
+        if (progress != null) {
+          request.onLocalProgress?.call(progress.stage, progress.percent);
+        }
+      } on QwenAsrFailure catch (error) {
+        if (!finished) cancelRequest(error);
+      } on Object catch (error) {
+        logNamed('local.qwen').fine('native progress unavailable: $error');
+      } finally {
+        polling = false;
+      }
+    });
     try {
-      map = await postWhisperTranscription(
-        baseUrl: baseUrl,
-        // 本地服务不校验 key;Bearer 头仅需非空。
-        apiKey: 'local',
-        audioBytes: request.audioBytes,
-        audioPath: request.audioPath,
-        filename: request.filename,
-        model: model,
-        language: request.language,
-        // Qwen3-ASR has no initial_prompt mechanism; hotwords were dropped
-        // from scope (ADR-0106 §6). Pass through silently when set.
-        prompt: request.prompt,
-        // Whisper-style verbose JSON keeps the timeline builder untouched.
-        responseFormat: 'verbose_json',
-        client: _httpClient,
+      final map = await Future.any([
+        postWhisperTranscription(
+          baseUrl: service.baseUrl,
+          apiKey: service.token,
+          audioBytes: request.audioBytes,
+          audioPath: request.audioPath,
+          filename: request.filename,
+          model: model,
+          language: request.language,
+          prompt: request.prompt,
+          responseFormat: 'verbose_json',
+          client: client,
+        ),
+        cancelled.future,
+      ]);
+      service.requireCurrent();
+      if (map['engine'] != kQwenAsrEngine ||
+          map['alignment'] != kQwenAlignmentEngine) {
+        throw const QwenAsrFailure('asrErrorQwenAlignment');
+      }
+      final result = AsrResult.fromJson(map);
+      result.validateRequiredWordTimings();
+      logNamed('local.qwen').info(
+        'native transcription and alignment completed: segments=${result.segments?.length ?? 0}',
       );
-    } on http.ClientException catch (e) {
-      _log.warning(
-        'transcribe ClientException after ${watch.elapsedMilliseconds}ms: $e',
-      );
-      throw const ApiException(
-        message:
-            '千问识别引擎连接失败:服务可能已退出,请到「设置 → 本地组件」检查,'
-            '然后点「重试识别」。',
-        statusCode: 503,
-      );
+      return result;
+    } on FormatException catch (error) {
+      throw QwenAsrFailure('asrErrorQwenAlignment', '$error');
+    } on TypeError catch (error) {
+      throw QwenAsrFailure('asrErrorQwenAlignment', '$error');
+    } on ApiException catch (error) {
+      final details = (error.body ?? error.message).toString().toLowerCase();
+      final key = error.statusCode == 409
+          ? 'asrErrorQwenBusy'
+          : ['align', 'word_time', 'word_duration'].any(details.contains)
+          ? 'asrErrorQwenAlignment'
+          : 'asrErrorQwenConnection';
+      throw QwenAsrFailure(key, error.message);
+    } on http.ClientException catch (error) {
+      throw QwenAsrFailure('asrErrorQwenConnection', '$error');
+    } finally {
+      finished = true;
+      ticker.cancel();
     }
-    final segments = map['segments'];
-    _log.info(
-      'transcribe done in ${watch.elapsedMilliseconds}ms '
-      'segments=${segments is List ? segments.length : '?'}',
-    );
-    return AsrResult.fromJson(map);
+  }
+}
+
+final class _QwenRequestClient extends http.BaseClient {
+  _QwenRequestClient(this.inner, this.jobId);
+  final http.Client inner;
+  final String jobId;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.headers['X-SP-Request-Id'] = jobId;
+    return inner.send(request);
   }
 }

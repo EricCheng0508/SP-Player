@@ -33,3 +33,19 @@ The Dictate lens itself (shape bars, hover / hold reveal, the `H` hotkey) is doc
 
 - The Dictate lens (and therefore dictation) is disabled without transcript lines, like Echo.
 - Voice retell additionally requires a working ASR service; text mode has no service dependency.
+
+## Original-only reference and replacement markers
+
+References exclude an embedded translation but retain the original language.
+The historical database rows are not bulk rewritten; their visible results are
+recomputed from stored reference/input with a weak per-row cache. A replacement
+has its own Wrong operation and retains both expected and entered words. It no
+longer also contributes to Missed and Extra. Accuracy uses correct reference words
+over reference words plus actual inserted words.
+
+The sentence has no inline Chinese category labels: missed words are amber,
+replacements show the expected word above the struck-out input in red, and actual
+extra words are purple and struck out. Chinese category labels remain below in
+statistics. The existing SQLite schema stays intact; the legacy missed count
+stores the total uncorrect reference words, and the UI derives separate wrong
+counts from the word alignment. Pronunciation assessment models are unchanged.

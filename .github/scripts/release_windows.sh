@@ -58,11 +58,26 @@ if [[ "${RELEASE_SKIP_BUILD}" != true ]]; then
   bash "${root}/tool/prefetch_sqlite3_libs.sh" windows \
     || echo "prefetch_sqlite3_libs: skipped; the dart_build hook will fetch on its own" >&2
 
+  echo ">>> Build native Qwen sidecar (Rust required for release builders)"
+  bash "${root}/native/qwen_asr_runtime/build_windows.sh"
+
   echo ">>> Build Windows release (direct channel)"
   release_pwsh "${root}/windows/scripts/fetch_ffmpeg.ps1"
   flutter build windows --release --dart-define=DISTRIBUTION_CHANNEL=direct ${defines[@]+"${defines[@]}"}
 
+  bundle="${root}/build/windows/x64/runner/Release"
+  for binary in sp_player.exe sp-qwen-asr-server.exe ffmpeg.exe; do
+    [[ -s "${bundle}/${binary}" ]] || {
+      echo "Missing Windows bundle file: ${bundle}/${binary}" >&2
+      exit 1
+    }
+  done
+
   if [[ "${BUILD_INSTALLER}" == true ]]; then
+    if [[ -d "${bundle}/components" ]] && ! grep -Eq 'Excludes:.*components' "${root}/windows/installer/enjoy_player.iss"; then
+      echo "Refusing to package model components: the legacy installer must exclude components before packaging this bundle." >&2
+      exit 1
+    fi
     echo ">>> Build Inno Setup installer"
     bash "${root}/.github/scripts/sync_release_version.sh"
     release_pwsh "${root}/.github/scripts/ensure_inno_setup.ps1"

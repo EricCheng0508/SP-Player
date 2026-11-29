@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:enjoy_player/features/dictation/domain/dictation_models.dart';
+import 'package:enjoy_player/data/subtitle/subtitle_text_content.dart';
 
 final RegExp _apostropheRegExp = RegExp(r"['’]");
 final RegExp _punctRegExp = RegExp(r'[.,!?;:"()[\]{}<>—–-]');
@@ -39,7 +40,9 @@ DictationDiffResult computeDictationDiff(
   String referenceText,
   String userInput,
 ) {
-  final refRawTokens = tokenizeDictationWords(referenceText);
+  final refRawTokens = tokenizeDictationWords(
+    SubtitleTextContent.parse(referenceText).scoringText,
+  );
   final userRawTokens = tokenizeDictationWords(userInput);
 
   final m = refRawTokens.length;
@@ -92,6 +95,7 @@ DictationDiffResult computeDictationDiff(
   var correct = 0;
   var missed = 0;
   var extra = 0;
+  var wrong = 0;
 
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0) {
@@ -132,18 +136,12 @@ DictationDiffResult computeDictationDiff(
     } else {
       reversedTokens.add(
         DictationDiffToken(
-          word: userRawTokens[j - 1],
-          op: DictationWordDiffOp.extra,
-        ),
-      );
-      extra++;
-      reversedTokens.add(
-        DictationDiffToken(
           word: refRawTokens[i - 1],
-          op: DictationWordDiffOp.missed,
+          userWord: userRawTokens[j - 1],
+          op: DictationWordDiffOp.wrong,
         ),
       );
-      missed++;
+      wrong++;
       i--;
       j--;
     }
@@ -161,5 +159,6 @@ DictationDiffResult computeDictationDiff(
     correctWords: correct,
     missedWords: missed,
     extraWords: extra,
+    wrongWords: wrong,
   );
 }

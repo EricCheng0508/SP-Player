@@ -1,14 +1,3 @@
-/// Live progress banner for an in-flight ASR generation pass.
-///
-/// ADR-0106 §5: instead of a bare spinner the pipeline renders as a stage
-/// breadcrumb — 提取音频 → 识别 → 对齐 → 断句 — with a determinate bar, an
-/// engine/elapsed info line and a cancel action, pinned above the transcript
-/// panel body. Extraction gets no real fraction from the ffmpeg CLI, so it
-/// shows an indeterminate bar; the local recognition step rides the
-/// controller's wall-clock estimate (`AsrRecognitionProgress`) — a
-/// 22-minute episode transcribing in ~2–3 minutes used to look hung behind
-/// a spinner and a ticking clock alone. Terminal transitions surface a
-/// transient 完成/取消/失败 note that auto-dismisses.
 library;
 
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
@@ -25,8 +14,6 @@ import 'package:enjoy_player/features/asr/application/asr_failure_messages.dart'
 import 'package:enjoy_player/features/asr/application/asr_generation_controller.dart';
 import 'package:enjoy_player/features/asr/application/asr_generation_job.dart';
 import 'package:enjoy_player/features/asr/application/asr_stage_pipeline.dart';
-import 'package:enjoy_player/features/local_components/data/component_store.dart';
-import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
@@ -41,16 +28,9 @@ const _activePhases = {
 };
 
 class AsrGenerationProgressBanner extends ConsumerStatefulWidget {
-  const AsrGenerationProgressBanner({
-    required this.mediaId,
-    this.alignInstalledProbe,
-    super.key,
-  });
+  const AsrGenerationProgressBanner({required this.mediaId, super.key});
 
   final String mediaId;
-
-  /// Injectable aligner-install probe (tests); null → real component store.
-  final bool Function()? alignInstalledProbe;
 
   @override
   ConsumerState<AsrGenerationProgressBanner> createState() =>
@@ -64,12 +44,22 @@ class _AsrGenerationProgressBannerState
   String? _note;
   Color? _noteColor;
   IconData? _noteIcon;
+  String? _taskEngine;
+  DateTime? _taskStartedAt;
+  bool _qwenTask = false;
+  bool _alignmentObserved = false;
 
   @override
   void initState() {
     super.initState();
-    // One-second heartbeat so the elapsed readout ticks even when the
-    // controller state itself does not change during a long phase.
+    final initial = ref
+        .read(asrGenerationControllerProvider(widget.mediaId))
+        .valueOrNull;
+    if (initial != null)
+      _captureTask(
+        initial,
+        identifyEngine: initial.phase == AsrGenerationPhase.extracting,
+      );
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -118,23 +108,19 @@ class _AsrGenerationProgressBannerState
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 
-  /// Engine label for the info line — local capabilities only; cloud BYOK
-  /// paths hide the row rather than lie about which engine is running.
-  String? _engineLabel() {
+  void _captureTask(AsrGenerationJob job, {required bool identifyEngine}) {
+    _taskStartedAt = job.startedAt;
+    _taskEngine = null;
+    _qwenTask = false;
+    _alignmentObserved = job.phase == AsrGenerationPhase.aligning;
+    if (!identifyEngine) return;
     final capability = ref.read(asrCapabilityProvider);
     if (capability is LocalQwenAsrCapability) {
-      return localAsrEngineLabel(qwenInstalled: true);
+      _taskEngine = localAsrEngineLabel(qwenInstalled: true);
+      _qwenTask = true;
+    } else if (capability is LocalSubgenAsrCapability) {
+      _taskEngine = localAsrEngineLabel(qwenInstalled: false);
     }
-    if (capability is LocalSubgenAsrCapability) {
-      return localAsrEngineLabel(qwenInstalled: false);
-    }
-    return null;
-  }
-
-  bool _alignerInstalled() {
-    final store = ComponentStore(rootOverride: null);
-    return store.isInstalled(specOf(ComponentKind.ctcAlignerRuntime)) &&
-        store.isInstalled(specOf(ComponentKind.ctcAlignerModel));
   }
 
   @override
@@ -144,9 +130,6 @@ class _AsrGenerationProgressBannerState
         .valueOrNull;
     final phase = job?.phase;
 
-    // Terminal-phase transition → transient completion note. Observed via
-    // listen so the note only appears for runs seen from this banner (not
-    // when reopening a page whose job finished long ago).
     ref.listen(asrGenerationControllerProvider(widget.mediaId), (
       previous,
       next,
@@ -154,6 +137,14 @@ class _AsrGenerationProgressBannerState
       final prevPhase = previous?.valueOrNull?.phase;
       final nextPhase = next.valueOrNull?.phase;
       if (nextPhase == null || identical(prevPhase, nextPhase)) return;
+      final nextJob = next.valueOrNull!;
+      if (_activePhases.contains(nextPhase)) {
+        if (nextJob.startedAt != _taskStartedAt ||
+            !_activePhases.contains(prevPhase)) {
+          _captureTask(nextJob, identifyEngine: true);
+        }
+        if (nextPhase == AsrGenerationPhase.aligning) _alignmentObserved = true;
+      }
       if (nextPhase == AsrGenerationPhase.success ||
           nextPhase == AsrGenerationPhase.cancelled ||
           nextPhase == AsrGenerationPhase.error) {
@@ -167,13 +158,15 @@ class _AsrGenerationProgressBannerState
 
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final progress = job!.progress;
-    // Recognition rides a wall-clock estimate (determinate); extraction gets
-    // no real fraction from the ffmpeg CLI (0 → 100 with nothing between), so
-    // it shows an indeterminate bar instead of a lying percentage. Upload/
-    // poll/persist are single steps and stay indeterminate too.
+    if (job!.engineName case final engine?) {
+      _taskEngine = engine;
+      _qwenTask = engine == 'Qwen3-ASR';
+    }
+    final progress = job.progress;
     final determinate =
-        progress != null && phase == AsrGenerationPhase.recognizing;
+        progress != null &&
+        (phase == AsrGenerationPhase.recognizing ||
+            phase == AsrGenerationPhase.aligning);
     final percent = determinate ? '${(progress * 100).round()}%' : null;
     final startedAt = job.startedAt;
     final elapsed = startedAt == null
@@ -182,13 +175,16 @@ class _AsrGenerationProgressBannerState
     final phaseText = asrMessageForKey(l10n, asrPhaseMessageKey(phase));
     final stages = asrStageViews(
       phase,
-      alignInstalled: widget.alignInstalledProbe?.call() ?? _alignerInstalled(),
+      alignInstalled:
+          _qwenTask ||
+          _alignmentObserved ||
+          phase == AsrGenerationPhase.aligning,
     );
 
     final infoParts = <String>[
       if (elapsed != null)
         '${l10n.asrBannerElapsed} ${_formatElapsed(elapsed)}',
-      if (_engineLabel() case final engine?) l10n.asrBannerEngine(engine),
+      if (_taskEngine case final engine?) l10n.asrBannerEngine(engine),
       if (percent != null) percent,
       phaseText,
     ];

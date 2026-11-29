@@ -741,3 +741,22 @@ The YouTube InnerTube caption fetch runs on `dart:io` and follows the OS system 
 
 - Multiple languages, cue add / delete / reorder, export — parity with web
   `TranscriptDisplay`.
+
+## Shared subtitle presentation and temporary language display
+
+The video overlay and transcript use the same Book/Clean typography rule. Clean
+sans is the device default when no explicit preference exists; existing saved
+Book/Clean choices remain supported. Video captions use larger 36/28 base sizes
+with real black stroked text, not unpositioned duplicate glyphs.
+
+The transcript header exposes Original/Bilingual. It is a session-only display
+override shared with the video overlay, keeps an explicitly disabled overlay off,
+and never deletes translations or triggers a new translation request. An explicit
+overlay-mode change clears the temporary override. Dictate blur continues to hide
+answers regardless of this toggle.
+
+Embedded cross-script bilingual cue text is split for display and scoring. The
+parser retains same-language wrapped lines, Chinese originals, and ambiguous
+mixed-language originals rather than deleting Chinese characters. A bounded L1
+cache keeps parsing out of repeated render work. The hint sits above the list,
+can be dismissed for the session, and can be restored from the header help icon.

@@ -33,6 +33,9 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Native Qwen build output; keep Cargo.lock and vendored sources/assets.
+/native/qwen_asr_runtime/target/
+
 # Flutter golden comparator dumps (`matchesGoldenFile` writes these next to
 # the test when a snapshot mismatches). Keep goldens/; do not commit failures/.
 **/failures/

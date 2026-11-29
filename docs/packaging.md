@@ -136,6 +136,7 @@ flutter test
 - **PowerShell 7+** (`pwsh`)
 - **NuGet CLI** on `PATH` — WebView2 native restore ([README](../README.md))
 - **Inno Setup 6** — installer build (script can install via Chocolatey on CI)
+- **Rust MSVC** (`x86_64-pc-windows-msvc`, tested with 1.100.1) + VS 2022 C++ tools / CMake — native Qwen sidecar build; not required on end-user machines. Set process-local `SP_QWEN_CARGO` to an absolute cargo.exe path, with `CARGO_HOME` / `RUSTUP_HOME` for non-default toolchains; no global PATH edit is needed.
 
 ### Linux (Android)
 
@@ -420,7 +421,25 @@ pwsh ./release.ps1                      # checks + build + installer
 pwsh ./release.ps1 -SkipChecks          # faster iteration
 ```
 
-Builds: `flutter build windows --release`, fetches FFmpeg, runs Inno Setup.
+Builds the native Qwen sidecar with `cargo build --locked --release` (via
+`native/qwen_asr_runtime/build_windows.sh`), fetches the existing FFmpeg, runs
+`flutter build windows --release`, then Inno Setup. CMake rebuilds the locked
+native source incrementally and installs `sp-qwen-asr-server.exe` next to
+`sp_player.exe` in `build/windows/x64/runner/Release/`, not in `components/`.
+The bundle includes `licenses/qwen_asr_runtime/`; users need no Rust/Python
+for Qwen. Model weights remain separate, pinned downloads under
+`components/asr-models/qwen3-asr-0.6b` and
+`components/asr-models/qwen3-forced-aligner-ultra` (or the configured component
+root). No Qwen runtime ZIP is downloaded. See the
+[native runbook](../native/qwen_asr_runtime/README.md) and
+[license inventory / release caveats](../native/qwen_asr_runtime/THIRD_PARTY_NOTICES).
+
+Both installers (`windows/installer.iss` and
+`windows/installer/enjoy_player.iss`) and the portable ZIP exclude `components/`.
+The local release helper verifies that exclusion before building an installer
+when cached models are present. Packaging does not delete the user's model
+cache. The native sidecar and its notices remain beside the player and cannot
+be omitted just because model directories are excluded.
 
 `ensure_inno_setup.ps1` may install Inno Setup via Chocolatey, but on CI it appends
 the install directory to `GITHUB_PATH`, which only reaches *later* workflow steps —

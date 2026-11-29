@@ -152,6 +152,32 @@ void main() {
     },
   );
 
+  test('rejects unaligned Qwen text before writing any transcript', () async {
+    final source = File('${tempDir.path}/audio.wav')
+      ..writeAsBytesSync([1, 2, 3]);
+    final container = containerFor(
+      const _ResultAsrCapability(
+        AsrResult(
+          text: 'Hello.',
+          engine: 'qwen3-asr-wgpu',
+          alignment: 'qwen3-forced-aligner-ultra',
+        ),
+      ),
+    );
+    addTearDown(container.dispose);
+    await container
+        .read(asrGenerationControllerProvider('audio-1').notifier)
+        .generateTranscript(mediaSourceUri: source.path, kind: MediaKind.audio);
+    expect(
+      container
+          .read(asrGenerationControllerProvider('audio-1'))
+          .valueOrNull
+          ?.errorMessage,
+      'asrErrorQwenAlignment',
+    );
+    expect(await db.transcriptDao.listForTarget('Audio', 'audio-1'), isEmpty);
+  });
+
   test('maps missing BYOK configuration to a friendly error', () async {
     final source = File('${tempDir.path}/audio.wav')
       ..writeAsBytesSync([1, 2, 3]);

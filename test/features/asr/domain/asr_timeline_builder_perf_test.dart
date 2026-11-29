@@ -36,7 +36,8 @@ class _LegacyWord {
 }
 
 class _LegacyLine {
-  _LegacyLine({required this.words});
+  _LegacyLine({required this.words, this.hasWordTimings = false});
+  final bool hasWordTimings;
   final List<_LegacyWord> words;
   String get text => words.map((w) => w.text).join(' ');
 }
@@ -46,7 +47,22 @@ TranscriptLine _legacyLineToTranscriptLine(_LegacyLine line) {
   final endMs = line.words.last.endMs;
   final durationMs = (endMs - startMs).clamp(0, 1 << 31);
   final text = line.text.trimRight();
-  return TranscriptLine(text: text, startMs: startMs, durationMs: durationMs);
+  return TranscriptLine(
+    text: text,
+    startMs: startMs,
+    durationMs: durationMs,
+    timeline: line.hasWordTimings
+        ? line.words
+              .map(
+                (word) => TranscriptWord(
+                  text: word.text,
+                  startMs: word.startMs - startMs,
+                  durationMs: word.endMs - word.startMs,
+                ),
+              )
+              .toList(growable: false)
+        : null,
+  );
 }
 
 List<TranscriptLine> _legacyBuildAsrTranscriptLines({
@@ -112,7 +128,10 @@ List<TranscriptLine> _legacyGroupFromWords({
   if (words.isEmpty) return const <TranscriptLine>[];
 
   final lines = <_LegacyLine>[];
-  var current = _LegacyLine(words: <_LegacyWord>[words.first]);
+  var current = _LegacyLine(
+    words: <_LegacyWord>[words.first],
+    hasWordTimings: true,
+  );
   for (var i = 1; i < words.length; i++) {
     final next = words[i];
     final gap = next.startMs - current.words.last.endMs;
@@ -127,7 +146,7 @@ List<TranscriptLine> _legacyGroupFromWords({
 
     if (shouldBreak && current.words.isNotEmpty) {
       lines.add(current);
-      current = _LegacyLine(words: <_LegacyWord>[next]);
+      current = _LegacyLine(words: <_LegacyWord>[next], hasWordTimings: true);
     } else {
       current.words.add(next);
     }

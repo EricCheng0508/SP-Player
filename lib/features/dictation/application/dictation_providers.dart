@@ -162,7 +162,7 @@ class DictationSessionCtrl extends _$DictationSessionCtrl {
       userInput: userInput,
       accuracy: diff.accuracy,
       correctWords: diff.correctWords,
-      missedWords: diff.missedWords,
+      missedWords: diff.missedWords + diff.wrongWords,
       extraWords: diff.extraWords,
       createdAt: now,
       updatedAt: now,

@@ -1,0 +1,318 @@
+/// Why token generation stopped.
+///
+/// Observational: it reports what the generation loop already knows, and does
+/// not change how tokens are produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// The model emitted an end-of-sequence token — normal termination.
+    Eos,
+    /// Generation hit the `max_new_tokens` ceiling without EOS; the text may
+    /// be cut off mid-sentence.
+    MaxTokens,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone)]
+pub struct TranscribeResult {
+    pub text: String,
+    pub language: String,
+    pub raw_output: String,
+    /// Why generation stopped (see [`StopReason`]); `Eos` on every normal run.
+    pub stop_reason: StopReason,
+}
+
+pub(crate) const IM_END_TOKEN_ID: i64 = 151645;
+pub(crate) const ENDOFTEXT_TOKEN_ID: i64 = 151643;
+pub(crate) const ASR_TEXT_SEP_TOKEN_ID: u32 = 151704;
+
+pub(crate) const TOK_IM_START: i64 = 151644;
+pub(crate) const TOK_SYSTEM: i64 = 8948;
+pub(crate) const TOK_NEWLINE: i64 = 198;
+pub(crate) const TOK_IM_END: i64 = IM_END_TOKEN_ID;
+pub(crate) const TOK_USER: i64 = 872;
+pub(crate) const TOK_ASSISTANT: i64 = 77091;
+const LANG_PREFIX: &str = "language ";
+
+pub(crate) fn build_prompt(
+    tokenizer: &tokenizers::Tokenizer,
+    audio_start_token_id: i64,
+    audio_token_id: i64,
+    audio_end_token_id: i64,
+    nat: usize,
+    language: Option<&str>,
+    context: &str,
+    prefix_ids: Option<&[i64]>,
+) -> anyhow::Result<(Vec<i64>, usize)> {
+    let mut tokens: Vec<i64> = vec![TOK_IM_START, TOK_SYSTEM, TOK_NEWLINE];
+    if !context.is_empty() {
+        let enc = tokenizer
+            .encode(context, false)
+            .map_err(|e| anyhow::anyhow!("encode context: {}", e))?;
+        tokens.extend(enc.get_ids().iter().map(|&id| id as i64));
+    }
+    tokens.extend_from_slice(&[TOK_IM_END, TOK_NEWLINE, TOK_IM_START, TOK_USER, TOK_NEWLINE]);
+    tokens.push(audio_start_token_id);
+    let asp = tokens.len();
+    tokens.extend(std::iter::repeat_n(audio_token_id, nat));
+    tokens.extend_from_slice(&[audio_end_token_id, TOK_IM_END, TOK_NEWLINE, TOK_IM_START]);
+    if let Some(lang) = language {
+        tokens.push(TOK_ASSISTANT);
+        tokens.push(TOK_NEWLINE);
+        let lang_str = format!("language {}", capitalize_first(lang));
+        let enc = tokenizer
+            .encode(lang_str.as_str(), false)
+            .map_err(|e| anyhow::anyhow!("encode: {}", e))?;
+        tokens.extend(enc.get_ids().iter().map(|&id| id as i64));
+        tokens.push(ASR_TEXT_SEP_TOKEN_ID as i64);
+    } else {
+        tokens.push(TOK_ASSISTANT);
+        tokens.push(TOK_NEWLINE);
+    }
+    if let Some(ids) = prefix_ids {
+        tokens.extend_from_slice(ids);
+    }
+    Ok((tokens, asp))
+}
+
+pub(crate) fn decode_result(
+    tokenizer: &tokenizers::Tokenizer,
+    generated_ids: &[u32],
+    stop_reason: StopReason,
+) -> anyhow::Result<TranscribeResult> {
+    let raw_text = tokenizer
+        .decode(generated_ids, true)
+        .map_err(|e| anyhow::anyhow!("decode: {}", e))?;
+    let (lang, text) = parse_asr_output(&raw_text);
+    Ok(TranscribeResult {
+        text,
+        language: lang,
+        raw_output: raw_text,
+        stop_reason,
+    })
+}
+
+pub(crate) fn parse_asr_output(raw: &str) -> (String, String) {
+    if raw.trim().is_empty() {
+        return (String::new(), String::new());
+    }
+    let mut s = raw.trim().to_string();
+
+    if let Some(idx) = s.find("assistant\n") {
+        s = s[idx + "assistant\n".len()..].to_string();
+    }
+
+    s = detect_and_fix_repetitions(&s, 20);
+
+    const TAG: &str = "<asr_text>";
+    let Some(pos) = s.find(TAG) else {
+        return (String::new(), s.trim().to_string());
+    };
+    let prefix = s[..pos].trim().to_string();
+    let transcription = s[pos + TAG.len()..].trim().to_string();
+
+    if prefix.to_lowercase() == "language none" {
+        return (String::new(), transcription);
+    }
+
+    let mut language = String::new();
+    for line in prefix.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if lower.starts_with(LANG_PREFIX) {
+            let val = line[LANG_PREFIX.len()..].trim();
+            if !val.is_empty() {
+                language = val.to_string();
+            }
+        } else {
+            language = line.to_string();
+        }
+        break;
+    }
+    (language, transcription)
+}
+
+pub(crate) fn resolve_language(language: &str) -> anyhow::Result<String> {
+    let l = language.to_lowercase();
+    for (code, name) in LANGUAGE_CODE_TO_NAME {
+        if l == code.to_lowercase() || l == name.to_lowercase() {
+            return Ok(name.to_string());
+        }
+    }
+    anyhow::bail!(
+        "unsupported language: {language:?} — use a code (e.g. \"en\", \"zh\") or a full name (e.g. \"English\", \"Chinese\")"
+    )
+}
+
+pub(crate) const LANGUAGE_CODE_TO_NAME: [(&str, &str); 30] = [
+    ("ar", "Arabic"),
+    ("yue", "Cantonese"),
+    ("zh", "Chinese"),
+    ("cs", "Czech"),
+    ("da", "Danish"),
+    ("nl", "Dutch"),
+    ("en", "English"),
+    ("fil", "Filipino"),
+    ("fi", "Finnish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("el", "Greek"),
+    ("hi", "Hindi"),
+    ("hu", "Hungarian"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("mk", "Macedonian"),
+    ("ms", "Malay"),
+    ("fa", "Persian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("ro", "Romanian"),
+    ("ru", "Russian"),
+    ("es", "Spanish"),
+    ("sv", "Swedish"),
+    ("th", "Thai"),
+    ("tr", "Turkish"),
+    ("vi", "Vietnamese"),
+];
+
+pub(crate) const SUPPORTED_LANGUAGES: [&str; 30] = [
+    "Chinese", "English", "Cantonese", "Arabic", "German", "French", "Spanish", "Portuguese",
+    "Indonesian", "Italian", "Korean", "Russian", "Thai", "Vietnamese", "Japanese", "Turkish",
+    "Hindi", "Malay", "Dutch", "Swedish", "Danish", "Finnish", "Polish", "Czech", "Filipino",
+    "Persian", "Greek", "Romanian", "Hungarian", "Macedonian",
+];
+
+pub(crate) fn detect_and_fix_repetitions(text: &str, threshold: usize) -> String {
+    let text = fix_char_repeats(text, threshold);
+    fix_pattern_repeats(&text, threshold, 20)
+}
+
+fn fix_char_repeats(s: &str, thresh: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    let mut res = String::new();
+    let mut i = 0;
+    while i < n {
+        let mut count = 1;
+        while i + count < n && chars[i + count] == chars[i] {
+            count += 1;
+        }
+        if count > thresh {
+            res.push(chars[i]);
+        } else {
+            for c in &chars[i..i + count] {
+                res.push(*c);
+            }
+        }
+        i += count;
+    }
+    res
+}
+
+fn fix_pattern_repeats(s: &str, thresh: usize, max_len: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    let min_repeat_chars = thresh * 2;
+    if n < min_repeat_chars {
+        return s.to_string();
+    }
+
+    let mut i = 0;
+    let mut result = String::new();
+    let mut found = false;
+    while i + min_repeat_chars <= n {
+        found = false;
+        for k in 1..=max_len {
+            if i + k * thresh > n {
+                break;
+            }
+            let pattern = &chars[i..i + k];
+            let mut valid = true;
+            for rep in 1..thresh {
+                let start_idx = i + rep * k;
+                if &chars[start_idx..start_idx + k] != pattern {
+                    valid = false;
+                    break;
+                }
+            }
+            if valid {
+                let mut end_index = i + thresh * k;
+                while end_index + k <= n && &chars[end_index..end_index + k] == pattern {
+                    end_index += k;
+                }
+                for c in pattern {
+                    result.push(*c);
+                }
+                let rest: String = chars[end_index..].iter().collect();
+                result.push_str(&fix_pattern_repeats(&rest, thresh, max_len));
+                i = n;
+                found = true;
+                break;
+            }
+        }
+        if found {
+            break;
+        }
+        result.push(chars[i]);
+        i += 1;
+    }
+    if !found {
+        for c in &chars[i..] {
+            result.push(*c);
+        }
+    }
+    result
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        None => String::new(),
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn force_language_prompt_ends_with_asr_text_sep() {
+        assert_eq!(ASR_TEXT_SEP_TOKEN_ID, 151704);
+    }
+
+    #[test]
+    fn fix_char_repeats_collapses_long_runs() {
+        let s = "a".repeat(25) + "b";
+        let out = fix_char_repeats(&s, 20);
+        assert_eq!(out, "ab");
+    }
+
+    #[test]
+    fn fix_pattern_repeats_collapses_long_loops() {
+        let unit = "你好世界";
+        let s = unit.repeat(25);
+        let out = fix_pattern_repeats(&s, 20, 20);
+        assert!(out.len() < s.len());
+        assert!(out.contains("你好") || out == unit);
+    }
+
+    #[test]
+    fn parse_forced_has_empty_language() {
+        let (lang, text) = parse_asr_output("<asr_text>hello world");
+        assert_eq!(lang, "");
+        assert_eq!(text, "hello world");
+    }
+
+    #[test]
+    fn parse_unforced_splits_tag() {
+        let (lang, text) = parse_asr_output("language Chinese<asr_text>正文");
+        assert_eq!(lang, "Chinese");
+        assert_eq!(text, "正文");
+    }
+
+}

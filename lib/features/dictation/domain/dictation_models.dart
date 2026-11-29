@@ -11,7 +11,7 @@ enum DictationAttemptStatus {
   failed,
 }
 
-enum DictationWordDiffOp { correct, missed, extra }
+enum DictationWordDiffOp { correct, missed, wrong, extra }
 
 @immutable
 class DictationScope {
@@ -56,10 +56,15 @@ class DictationScope {
 
 @immutable
 class DictationDiffToken {
-  const DictationDiffToken({required this.word, required this.op});
+  const DictationDiffToken({
+    required this.word,
+    required this.op,
+    this.userWord,
+  });
 
   final String word;
   final DictationWordDiffOp op;
+  final String? userWord;
 
   @override
   bool operator ==(Object other) =>
@@ -67,10 +72,11 @@ class DictationDiffToken {
       other is DictationDiffToken &&
           runtimeType == other.runtimeType &&
           word == other.word &&
-          op == other.op;
+          op == other.op &&
+          userWord == other.userWord;
 
   @override
-  int get hashCode => Object.hash(word, op);
+  int get hashCode => Object.hash(word, op, userWord);
 }
 
 @immutable
@@ -81,6 +87,7 @@ class DictationDiffResult {
     required this.correctWords,
     required this.missedWords,
     required this.extraWords,
+    this.wrongWords = 0,
   });
 
   final List<DictationDiffToken> tokens;
@@ -88,6 +95,7 @@ class DictationDiffResult {
   final int correctWords;
   final int missedWords;
   final int extraWords;
+  final int wrongWords;
 
   @override
   bool operator ==(Object other) =>
@@ -98,7 +106,8 @@ class DictationDiffResult {
           accuracy == other.accuracy &&
           correctWords == other.correctWords &&
           missedWords == other.missedWords &&
-          extraWords == other.extraWords;
+          extraWords == other.extraWords &&
+          wrongWords == other.wrongWords;
 
   @override
   int get hashCode => Object.hash(
@@ -107,6 +116,7 @@ class DictationDiffResult {
     correctWords,
     missedWords,
     extraWords,
+    wrongWords,
   );
 }
 

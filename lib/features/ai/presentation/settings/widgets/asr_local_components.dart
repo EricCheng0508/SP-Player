@@ -39,11 +39,18 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
     }.contains(kind),
   );
 
+  bool get _translation => widget.kinds.any(
+    (kind) =>
+        const {ComponentKind.mtRuntime, ComponentKind.mtModel}.contains(kind),
+  );
+
   List<_ComponentUnit> get _units {
     final kinds = {
       ...widget.kinds,
       if (_qwen) ComponentKind.qwenAsrModel,
       if (_qwen) ComponentKind.qwenAlignerModel,
+      if (_translation) ComponentKind.mtRuntime,
+      if (_translation) ComponentKind.mtModel,
     };
     final units = <_ComponentUnit>[];
     final byId = <String, _ComponentUnit>{};
@@ -419,7 +426,7 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
                   children: [
                     Text(unit.label(l10n), style: theme.textTheme.bodyMedium),
                     Text(
-                      '$status · ${unit.sizeHint}',
+                      '$status · ${unit.sizeHint(l10n)}',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -491,10 +498,14 @@ class _ComponentUnit {
   _ComponentUnit(this.id, this.specs);
   final String id;
   final List<ComponentSpec> specs;
-  String label(AppLocalizations l10n) => id == 'qwenAsr'
-      ? l10n.qwenModelGroup
-      : specs.first.uiGroupLabel ?? specs.first.displayName;
-  String get sizeHint => specs.first.uiGroupSizeHint ?? specs.first.sizeHint;
+  String label(AppLocalizations l10n) => switch (id) {
+    'qwenAsr' => l10n.qwenModelGroup,
+    'localTranslation' => l10n.localTranslationGroup,
+    _ => specs.first.uiGroupLabel ?? specs.first.displayName,
+  };
+  String sizeHint(AppLocalizations l10n) => id == 'localTranslation'
+      ? l10n.localTranslationGroupSize
+      : specs.first.uiGroupSizeHint ?? specs.first.sizeHint;
 
   (ComponentSpec, ComponentProgress)? activeProgress(
     Map<ComponentKind, ComponentProgress> map,

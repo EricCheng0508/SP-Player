@@ -2406,5 +2406,7 @@
   "qwenSetupLater": "Set up later",
   "qwenSetupBack": "Back",
   "qwenSetupNext": "Next",
-  "qwenSetupFinish": "Start using the app"
+  "qwenSetupFinish": "Start using the app",
+  "localTranslationGroup": "Local translation · TranslateGemma 4B",
+  "localTranslationGroupSize": "~2.6 GB"
 }

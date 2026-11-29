@@ -147,6 +147,40 @@ void main() {
   });
 
   test(
+    'complete translation cache installs without another network request',
+    () async {
+      final fileName = specOf(ComponentKind.mtModel).files.single.relativePath;
+      final spec = ComponentSpec(
+        kind: ComponentKind.mtModel,
+        displayName: 'translation fixture',
+        installDirName: 'mt-models',
+        host: 'http://127.0.0.1:${server.port}',
+        files: [
+          ComponentFile(
+            remotePath: 'model',
+            relativePath: fileName,
+            minBytes: bytes.length,
+            expectedBytes: bytes.length,
+          ),
+        ],
+        sizeHint: '',
+      );
+      await write(cached(spec), bytes);
+      final updates = <ComponentProgress>[];
+      await store.install(spec, updates.add);
+      expect(requests, isEmpty);
+      expect(await target(spec).readAsBytes(), bytes);
+      expect(cached(spec).existsSync(), isFalse);
+      expect(store.isInstalled(spec), isTrue);
+      expect(updates.last.phase, ComponentDownloadPhase.done);
+      final before = await target(spec).lastModified();
+      await store.install(spec, (_) {});
+      expect(requests, isEmpty);
+      expect(await target(spec).lastModified(), before);
+    },
+  );
+
+  test(
     'interrupted download keeps its prefix and retries with Range',
     () async {
       final spec = model();

@@ -127,12 +127,29 @@ void main() {
     );
   });
 
+  test('local translation is one group with the exact GGUF byte length', () {
+    final runtime = specOf(ComponentKind.mtRuntime);
+    final model = specOf(ComponentKind.mtModel);
+    expect(runtime.uiGroupId, 'localTranslation');
+    expect(model.uiGroupId, runtime.uiGroupId);
+    expect(
+      kComponentSpecs
+          .where((spec) => spec.uiGroupId == runtime.uiGroupId)
+          .map((spec) => spec.kind),
+      [ComponentKind.mtRuntime, ComponentKind.mtModel],
+    );
+    expect(model.files.single.relativePath, 'translategemma-4b-it-Q4_K_M.gguf');
+    expect(model.files.single.minBytes, 2489909312);
+    expect(model.files.single.expectedBytes, 2489909312);
+  });
+
   test('legacy specs retain their file and archive contracts', () {
     for (final spec in kComponentSpecs.where(
       (spec) => !{
         ComponentKind.qwenAsrRuntime,
         ComponentKind.qwenAsrModel,
         ComponentKind.qwenAlignerModel,
+        ComponentKind.mtModel,
       }.contains(spec.kind),
     )) {
       expect(spec.isBundled, isFalse);

@@ -1428,5 +1428,7 @@
   "qwenSetupLater": "稍后配置",
   "qwenSetupBack": "上一步",
   "qwenSetupNext": "下一步",
-  "qwenSetupFinish": "开始使用"
+  "qwenSetupFinish": "开始使用",
+  "localTranslationGroup": "本地翻译 TranslateGemma 4B",
+  "localTranslationGroupSize": "约 2.6 GB"
 }

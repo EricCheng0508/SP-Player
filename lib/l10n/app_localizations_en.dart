@@ -3592,4 +3592,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qwenSetupFinish => 'Start using the app';
+
+  @override
+  String get localTranslationGroup => 'Local translation · TranslateGemma 4B';
+
+  @override
+  String get localTranslationGroupSize => '~2.6 GB';
 }

@@ -3413,6 +3413,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get qwenSetupFinish => '开始使用';
+
+  @override
+  String get localTranslationGroup => '本地翻译 TranslateGemma 4B';
+
+  @override
+  String get localTranslationGroupSize => '约 2.6 GB';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6471,4 +6477,10 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get qwenSetupFinish => '开始使用';
+
+  @override
+  String get localTranslationGroup => '本地翻译 TranslateGemma 4B';
+
+  @override
+  String get localTranslationGroupSize => '约 2.6 GB';
 }

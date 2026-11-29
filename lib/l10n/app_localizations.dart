@@ -6446,6 +6446,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start using the app'**
   String get qwenSetupFinish;
+
+  /// No description provided for @localTranslationGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Local translation · TranslateGemma 4B'**
+  String get localTranslationGroup;
+
+  /// No description provided for @localTranslationGroupSize.
+  ///
+  /// In en, this message translates to:
+  /// **'~2.6 GB'**
+  String get localTranslationGroupSize;
 }
 
 class _AppLocalizationsDelegate

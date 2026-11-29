@@ -395,6 +395,7 @@ const kComponentSpecs = <ComponentSpec>[
         'https://github.com/ggml-org/llama.cpp/releases/download/$_kLlamaCppTag',
     extract: true,
     archiveEntry: 'llama-server.exe',
+    uiGroupId: 'localTranslation',
     files: [
       ComponentFile(
         remotePath: 'llama-$_kLlamaCppTag-bin-win-vulkan-x64.zip',
@@ -410,12 +411,14 @@ const kComponentSpecs = <ComponentSpec>[
     installDirName: 'mt-models',
     host: kHfOfficial,
     optional: true,
+    uiGroupId: 'localTranslation',
     files: [
       ComponentFile(
         remotePath:
             'bullerwins/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it-Q4_K_M.gguf',
         relativePath: 'translategemma-4b-it-Q4_K_M.gguf',
-        minBytes: 2490 * 1024 * 1024 ~/ 1,
+        minBytes: 2489909312,
+        expectedBytes: 2489909312,
       ),
     ],
     sizeHint: '约 2.5 GB',

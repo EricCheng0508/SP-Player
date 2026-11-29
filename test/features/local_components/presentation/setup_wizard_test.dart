@@ -297,7 +297,85 @@ void main() {
     },
   );
 
-  testWidgets('model-only entries never offer runtime ZIP import', (
+  testWidgets('translation has one action that installs runtime then model', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      child: const AsrLocalComponents(
+        kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+      ),
+    );
+    expect(find.text(l10n.localTranslationGroup), findsOneWidget);
+    expect(
+      find.text(specOf(ComponentKind.mtRuntime).displayName),
+      findsNothing,
+    );
+    expect(find.text(specOf(ComponentKind.mtModel).displayName), findsNothing);
+    expect(find.text(l10n.localComponentDownload), findsOneWidget);
+    expect(find.textContaining(l10n.localTranslationGroupSize), findsOneWidget);
+    await tester.tap(find.text(l10n.localComponentDownload));
+    await tester.pump();
+    expect(store.installs, [ComponentKind.mtRuntime]);
+    installed[ComponentKind.mtRuntime] = true;
+    store.report!(const ComponentProgress(phase: ComponentDownloadPhase.done));
+    store.pending.complete();
+    await tester.pumpAndSettle();
+    expect(store.installs, [ComponentKind.mtRuntime, ComponentKind.mtModel]);
+    installed[ComponentKind.mtModel] = true;
+    store.report!(const ComponentProgress(phase: ComponentDownloadPhase.done));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(l10n.localComponentVerified), findsOneWidget);
+    expect(find.text(l10n.localComponentDownload), findsNothing);
+  });
+
+  testWidgets(
+    'translation skips the installed runtime from one resume action',
+    (tester) async {
+      installed[ComponentKind.mtRuntime] = true;
+      await pump(
+        tester,
+        child: const AsrLocalComponents(
+          kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+        ),
+      );
+      expect(find.text(l10n.localTranslationGroup), findsOneWidget);
+      expect(find.text(l10n.localComponentResume), findsOneWidget);
+      await tester.tap(find.text(l10n.localComponentResume));
+      await tester.pump();
+      expect(store.installs, [ComponentKind.mtModel]);
+      installed[ComponentKind.mtModel] = true;
+      store.report!(
+        const ComponentProgress(phase: ComponentDownloadPhase.done),
+      );
+      store.pending.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining(l10n.localComponentVerified), findsOneWidget);
+    },
+  );
+
+  testWidgets('translation cancellation never starts the queued model', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      child: const AsrLocalComponents(
+        kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+      ),
+    );
+    await tester.tap(find.text(l10n.localComponentDownload));
+    await tester.pump();
+    await tester.tap(find.text(l10n.localComponentCancel));
+    await tester.pumpAndSettle();
+    expect(store.installs, [ComponentKind.mtRuntime]);
+    expect(store.cancellations, [
+      ComponentKind.mtRuntime,
+      ComponentKind.mtModel,
+    ]);
+    expect(find.text(l10n.retry), findsOneWidget);
+  });
+
+  testWidgets('translation model request includes its runtime ZIP dependency', (
     tester,
   ) async {
     await pump(
@@ -307,7 +385,8 @@ void main() {
         allowArchiveImport: true,
       ),
     );
-    expect(find.text(l10n.liveEngineImportZip), findsNothing);
+    expect(find.text(l10n.localTranslationGroup), findsOneWidget);
+    expect(find.text(l10n.liveEngineImportZip), findsOneWidget);
   });
 
   testWidgets(

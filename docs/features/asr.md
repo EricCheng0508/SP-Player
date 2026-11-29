@@ -50,6 +50,20 @@ ordinary model downloads retain progress, retry and verification. Other
 optional components keep their own supported archive/import actions. Existing
 Whisper files are not deleted simply because local generation uses Qwen.
 
+## Local translation installation
+
+Settings and setup share one **Local translation · TranslateGemma 4B** row and
+one install/resume action. That action installs the llama-server runtime and
+then the GGUF model, skipping either component that is already installed.
+Cancellation stops the current component and prevents the queued one from
+starting. The runtime ZIP import remains available when the runtime is missing.
+
+The model's validated byte length is **2,489,909,312**, not 2,490 MiB. Both its
+minimum and exact expected length use that byte count. A complete cached GGUF
+is reused and moved into the model directory without another HTTP download;
+this avoids an invalid EOF Range retry after the progress has reached 100%.
+Existing component directories and other models are kept.
+
 ## Explicit live-caption engine choice
 
 Live captions use **Nemotron or Whisper explicitly**, via the shared settings /

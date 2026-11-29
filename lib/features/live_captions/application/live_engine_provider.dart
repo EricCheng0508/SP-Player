@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/settings_keys.dart';
-import 'package:enjoy_player/features/ai/data/local_subgen_asr_service.dart';
 import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_engine.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
@@ -47,8 +46,6 @@ final liveEngineProbeProvider = FutureProvider<LiveEngineProbe>((ref) async {
       recognizer.close();
       return true;
     },
-    whisperHealth: isLocalWhisperReady,
-    startWhisper: () => ensureLocalWhisperService(store: store),
   );
 });
 
@@ -76,12 +73,12 @@ class LiveEngineAvailability extends AsyncNotifier<LiveEngineReadiness> {
     return (await probeFuture).check(engine);
   }
 
-  Future<LiveEngineReadiness> refresh({bool activate = false}) async {
+  Future<LiveEngineReadiness> refresh() async {
     final revision = ++_revision;
     state = const AsyncLoading();
     final engine = await ref.read(liveCaptionEngineProvider.future);
     final probe = await ref.read(liveEngineProbeProvider.future);
-    final result = await probe.check(engine, activate: activate);
+    final result = await probe.check(engine);
     if (ref.mounted && revision == _revision) state = AsyncData(result);
     if (result.status == LiveEngineStatus.loadFailed) {
       logNamed('liveCaptions.engine').warning(

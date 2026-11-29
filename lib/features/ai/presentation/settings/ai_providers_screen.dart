@@ -18,13 +18,7 @@ import 'package:enjoy_player/features/local_components/domain/component_catalog.
 import 'package:enjoy_player/features/live_captions/presentation/live_engine_selector.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
-/// AI engines screen — two functional blocks:
-/// ① translation & language model (cloud recommended, default),
-/// ② speech service (recognition + synthesis, shared cloud config).
-///
-/// Each block shows exactly one pane (local or cloud) inside a fixed-height
-/// area, so switching never resizes the page. Cloud panes are a single
-/// compact box that opens the profile dialog.
+/// AI configuration and local speech services.
 class AiEnginesBody extends ConsumerStatefulWidget {
   const AiEnginesBody({super.key});
 
@@ -80,11 +74,11 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final cloudState = ref.watch(cloudLlmConfigStateProvider);
-    final state = cloudState.value;
+    final state = cloudState.isLoading ? null : cloudState.asData?.value;
     ref.listen(aiModalityConfigCtrlProvider, (_, _) {
       if (_cloudPaneOverride != null) setState(() => _cloudPaneOverride = null);
     });
-    final mtCloud = _cloudPaneOverride ?? !(state?.isLocal ?? false);
+    final mtCloud = _cloudPaneOverride ?? (state?.configured ?? false);
 
     return Container(
       decoration: ShapeDecoration(
@@ -100,42 +94,45 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
         children: [
           _EngineSection(
             icon: EnjoyIcons.sparkle,
-            title: '字幕翻译与语言模型',
-            subtitle: '字幕翻译、词典与语境翻译共用这一份配置',
-            cloudFirst: true,
+            title: l10n.aiTranslationTitle,
+            subtitle: l10n.aiTranslationDescription,
             isLocal: !mtCloud,
             onChanged: (local) async {
-              if (_applying) return;
+              if (_applying || cloudState.isLoading) return;
               if (local) {
                 await _useLocalTranslation();
               } else {
                 setState(() => _cloudPaneOverride = true);
               }
             },
-            localBody: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '离线翻译：llama.cpp + TranslateGemma，下载后无需联网。翻译质量低于云端 LLM。',
-                  style: tt.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    height: 1.35,
+            localBody: cloudState.isLoading
+                ? Text(l10n.loading)
+                : cloudState.hasError
+                ? Text(l10n.errorGenericLoadFailed)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        l10n.aiLocalTranslationDescription,
+                        style: tt.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const AsrLocalComponents(
+                        kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+                        allowArchiveImport: true,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                const AsrLocalComponents(
-                  kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
-                  allowArchiveImport: true,
-                ),
-              ],
-            ),
             cloudBody: _CloudBox(
-              title: '云端语言模型',
+              title: l10n.aiCloudLlmTitle,
               meta: cloudState.isLoading
                   ? l10n.loading
                   : cloudState.hasError
                   ? l10n.errorGenericLoadFailed
-                  : state?.summary ?? '未配置 · 点击设置（推荐，显著提升翻译质量）',
+                  : state?.summary ?? l10n.aiCloudLlmUnconfiguredHint,
               configured: state?.configured ?? false,
               status: cloudState.isLoading
                   ? l10n.loading
@@ -383,7 +380,6 @@ class _EngineSection extends StatelessWidget {
     required this.onChanged,
     required this.localBody,
     required this.cloudBody,
-    this.cloudFirst = false,
   });
 
   final IconData icon;
@@ -393,7 +389,6 @@ class _EngineSection extends StatelessWidget {
   final ValueChanged<bool> onChanged;
   final Widget localBody;
   final Widget cloudBody;
-  final bool cloudFirst;
 
   @override
   Widget build(BuildContext context) {
@@ -401,13 +396,14 @@ class _EngineSection extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
 
+    final l10n = AppLocalizations.of(context)!;
     final localSeg = EnjoySegment<bool>(
       value: true,
-      label: cloudFirst ? '本地' : '本地（默认）',
+      label: l10n.aiSettingsLocalTab,
     );
     final cloudSeg = EnjoySegment<bool>(
       value: false,
-      label: cloudFirst ? '云端 · 推荐' : '自定义云端',
+      label: l10n.aiSettingsCloudTab,
     );
 
     return Column(
@@ -452,7 +448,7 @@ class _EngineSection extends StatelessWidget {
         ),
         SizedBox(height: t.space12),
         EnjoySegmentedControl<bool>(
-          segments: cloudFirst ? [cloudSeg, localSeg] : [localSeg, cloudSeg],
+          segments: [localSeg, cloudSeg],
           value: isLocal,
           onChanged: onChanged,
           compact: true,

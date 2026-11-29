@@ -72,9 +72,6 @@ void main() {
           (_) async => LiveEngineProbe(
             isInstalled: (_) => false,
             loadNemotron: () => false,
-            whisperHealth: () async => false,
-            startWhisper: () async =>
-                throw StateError('unexpected native startup'),
           ),
         ),
         aiModalityConfigRepositoryProvider.overrideWith(
@@ -101,9 +98,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(AppBar), findsOneWidget);
-    expect(find.text('字幕翻译与语言模型'), findsOneWidget);
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(AiEnginesBody)),
+    )!;
+    expect(find.text(l10n.aiTranslationTitle), findsOneWidget);
     expect(find.text('语音服务（识别与合成）'), findsOneWidget);
-    final mtOffset = tester.getTopLeft(find.text('字幕翻译与语言模型')).dy;
+    final mtOffset = tester.getTopLeft(find.text(l10n.aiTranslationTitle)).dy;
     final speechOffset = tester.getTopLeft(find.text('语音服务（识别与合成）')).dy;
     expect(mtOffset, lessThan(speechOffset));
   });

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
+import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_caption_models.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
@@ -42,24 +44,38 @@ class _Capture implements LiveCaptionCapture {
   }
 }
 
+class _Streaming implements LiveStreamingAsr {
+  bool closed = false;
+  @override
+  void feedPcm(Uint8List chunk) {}
+  @override
+  String decodeAndGetText() => '';
+  @override
+  bool get isEndpoint => false;
+  @override
+  void reset() {}
+  @override
+  String finish() => '';
+  @override
+  void close() => closed = true;
+}
+
 void main() {
   late AppDatabase db;
   late ProviderContainer container;
   late Set<ComponentKind> installed;
   late List<_Capture> captures;
   late List<String> events;
-  var whisperUp = false;
   var nemotronLoaded = false;
-  var whisperStarts = 0;
+  var sourceLoads = true;
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     installed = {};
     captures = [];
     events = [];
-    whisperUp = false;
     nemotronLoaded = false;
-    whisperStarts = 0;
+    sourceLoads = true;
     container = ProviderContainer(
       overrides: [
         deviceGlobalAppDatabaseProvider.overrideWithValue(db),
@@ -75,12 +91,10 @@ void main() {
           (_) async => LiveEngineProbe(
             isInstalled: installed.contains,
             loadNemotron: () => nemotronLoaded,
-            whisperHealth: () async => whisperUp,
-            startWhisper: () async {
-              whisperStarts++;
-              whisperUp = true;
-            },
           ),
+        ),
+        liveStreamingAsrFactoryProvider.overrideWithValue(
+          () => sourceLoads ? _Streaming() : null,
         ),
         liveCaptionCaptureFactoryProvider.overrideWithValue(({
           required ref,
@@ -90,10 +104,9 @@ void main() {
           required onFatal,
           required onLevel,
           required streaming,
-          required whisperReady,
           required onEngineFailure,
         }) {
-          expect(streaming, isNull);
+          expect(streaming, isA<LiveStreamingAsr>());
           final capture = _Capture(source, events);
           captures.add(capture);
           return capture;
@@ -108,158 +121,107 @@ void main() {
   });
 
   test(
-    'selection defaults to Nemotron and persists in the device database',
+    'historical Whisper preference resolves without rewriting the DB',
     () async {
+      await db.settingsDao.writeSetting(
+        SettingsKeys.liveCaptionsEngine,
+        'whisper',
+      );
       expect(
         await container.read(liveCaptionEngineProvider.future),
         LiveCaptionEngine.nemotron,
       );
       await container
           .read(liveCaptionsControllerProvider.notifier)
-          .selectEngine(LiveCaptionEngine.whisper);
+          .selectEngine(LiveCaptionEngine.nemotron);
       expect(
         await db.settingsDao.readSetting(SettingsKeys.liveCaptionsEngine),
         'whisper',
       );
-      container.invalidate(liveCaptionEngineProvider);
-      expect(
-        await container.read(liveCaptionEngineProvider.future),
-        LiveCaptionEngine.whisper,
-      );
       expect(SettingsKeys.liveCaptionsEngine.scope, SettingsScope.device);
-      expect(SettingsKeys.isKnown('live_captions.engine'), isTrue);
     },
   );
 
-  test(
-    'controller start and new session block missing selected Nemotron',
-    () async {
-      whisperUp = true;
-      final controller = container.read(
-        liveCaptionsControllerProvider.notifier,
-      );
-      await controller.beginNewSession();
-      await controller.start();
-      expect(captures, isEmpty);
-      expect(container.read(liveCaptionsControllerProvider).session, isNull);
-      expect(
-        container.read(liveCaptionsControllerProvider).phase,
-        LiveCaptionsPhase.error,
-      );
-      expect(
-        container.read(liveEngineReadinessProvider).asData!.value.engine,
-        LiveCaptionEngine.nemotron,
-      );
-      expect(container.read(liveEngineCanStartProvider), isFalse);
-      expect(whisperStarts, 0);
-    },
-  );
+  test('missing Nemotron blocks controller and new session', () async {
+    final controller = container.read(liveCaptionsControllerProvider.notifier);
+    await controller.beginNewSession();
+    await controller.start();
+    expect(captures, isEmpty);
+    expect(container.read(liveCaptionsControllerProvider).session, isNull);
+    expect(
+      container.read(liveCaptionsControllerProvider).phase,
+      LiveCaptionsPhase.error,
+    );
+    expect(container.read(liveEngineCanStartProvider), isFalse);
+  });
 
-  test(
-    'controller start blocks failed native loading even with ready Whisper',
-    () async {
-      installed.add(ComponentKind.liveAsr);
-      whisperUp = true;
-      await container.read(liveCaptionsControllerProvider.notifier).start();
-      expect(
-        container.read(liveEngineReadinessProvider).asData!.value.status,
-        LiveEngineStatus.loadFailed,
-      );
-      expect(captures, isEmpty);
-      expect(whisperStarts, 0);
-    },
-  );
+  test('installed files with failed load cannot start', () async {
+    installed.add(ComponentKind.liveAsr);
+    await container.read(liveCaptionsControllerProvider.notifier).start();
+    expect(
+      container.read(liveEngineReadinessProvider).asData!.value.status,
+      LiveEngineStatus.loadFailed,
+    );
+    expect(captures, isEmpty);
+  });
 
-  test('readiness follows engine selection without explicit refresh', () async {
-    whisperUp = true;
+  test('readiness refresh performs native load and enables start', () async {
     final subscription = container.listen(
       liveEngineReadinessProvider,
       (_, _) {},
     );
     addTearDown(subscription.close);
-    final initial = await container.read(liveEngineReadinessProvider.future);
-    expect(initial.engine, LiveCaptionEngine.nemotron);
-    expect(initial.ready, isFalse);
-    await container
-        .read(liveCaptionsControllerProvider.notifier)
-        .selectEngine(LiveCaptionEngine.whisper);
-    final selected = await container
-        .read(liveEngineReadinessProvider.future)
-        .timeout(const Duration(seconds: 5));
-    expect(selected.engine, LiveCaptionEngine.whisper);
-    expect(selected.ready, isTrue);
-    expect(container.read(liveEngineCanStartProvider), isTrue);
-  });
-  test('Whisper missing dependencies block controller start', () async {
+    expect(
+      (await container.read(liveEngineReadinessProvider.future)).ready,
+      isFalse,
+    );
+    installed.add(ComponentKind.liveAsr);
+    nemotronLoaded = true;
+    expect(
+      (await container.read(liveEngineReadinessProvider.notifier).refresh())
+          .ready,
+      isTrue,
+    );
     final controller = container.read(liveCaptionsControllerProvider.notifier);
-    await controller.selectEngine(LiveCaptionEngine.whisper);
-    await controller.start();
-    expect(captures, isEmpty);
-    expect(whisperStarts, 0);
-    expect(container.read(liveEngineReadinessProvider).asData!.value.missing, [
-      ComponentKind.asrRuntime,
-      ComponentKind.asrModel,
-    ]);
-  });
-
-  test('compatible Whisper starts capture while Nemotron is absent', () async {
-    whisperUp = true;
-    final controller = container.read(liveCaptionsControllerProvider.notifier);
-    await controller.selectEngine(LiveCaptionEngine.whisper);
     await controller.start();
     expect(captures, hasLength(1));
     expect(
-      container.read(liveCaptionsControllerProvider).phase,
-      LiveCaptionsPhase.listening,
-    );
-    expect(
-      container.read(liveCaptionsControllerProvider).engine,
-      LiveCaptionEngine.whisper,
-    );
-    expect(
       container.read(liveCaptionsControllerProvider).usingStreamingEngine,
-      isFalse,
+      isTrue,
     );
-    expect(whisperStarts, 0);
-    await controller.stop();
+    final old = captures.single;
+    final gate = old.stopGate = Completer<void>();
+    final stopping = controller.stop();
+    await Future<void>.delayed(Duration.zero);
+    expect(events, ['started', 'stopping']);
+    gate.complete();
+    await stopping;
+    expect(events, ['started', 'stopping', 'released']);
+    expect(
+      container.read(liveCaptionsControllerProvider).phase,
+      LiveCaptionsPhase.idle,
+    );
   });
 
   test(
-    'engine change waits for old capture release before saving selection',
+    'a second native load failure marks readiness failed before capture',
     () async {
-      whisperUp = true;
-      final controller = container.read(
-        liveCaptionsControllerProvider.notifier,
-      );
-      await controller.selectEngine(LiveCaptionEngine.whisper);
-      await controller.start();
-      final old = captures.single;
-      final gate = old.stopGate = Completer<void>();
-      final switching = controller.selectEngine(LiveCaptionEngine.nemotron);
-      await Future<void>.delayed(Duration.zero);
-      expect(events, ['started', 'stopping']);
+      installed.add(ComponentKind.liveAsr);
+      nemotronLoaded = true;
+      sourceLoads = false;
+      await container.read(liveCaptionsControllerProvider.notifier).start();
+      expect(captures, isEmpty);
       expect(
-        await db.settingsDao.readSetting(SettingsKeys.liveCaptionsEngine),
-        'whisper',
+        container.read(liveEngineReadinessProvider).asData!.value.status,
+        LiveEngineStatus.loadFailed,
       );
-      gate.complete();
-      await switching;
-      expect(old.stopped, isTrue);
-      expect(
-        await db.settingsDao.readSetting(SettingsKeys.liveCaptionsEngine),
-        'nemotron',
-      );
-      expect(
-        container.read(liveCaptionsControllerProvider).phase,
-        LiveCaptionsPhase.idle,
-      );
-      expect(captures, hasLength(1));
     },
   );
 
-  test('source toggle cannot start an unavailable selected engine', () async {
-    final controller = container.read(liveCaptionsControllerProvider.notifier);
-    await controller.setMicEnabled(true);
+  test('source toggle cannot start an unavailable engine', () async {
+    await container
+        .read(liveCaptionsControllerProvider.notifier)
+        .setMicEnabled(true);
     expect(container.read(liveCaptionsControllerProvider).micEnabled, isFalse);
     expect(captures, isEmpty);
   });

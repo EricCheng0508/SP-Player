@@ -1430,5 +1430,14 @@
   "qwenSetupNext": "下一步",
   "qwenSetupFinish": "开始使用",
   "localTranslationGroup": "本地翻译 TranslateGemma 4B",
-  "localTranslationGroupSize": "约 2.6 GB"
+  "localTranslationGroupSize": "约 2.6 GB",
+  "aiCloudLlmDialogDescription": "管理你自己的 API 端点；保存并使用后生效。",
+  "aiCloudLlmDialogTitle": "配置云端语言模型",
+  "aiCloudLlmTitle": "云端语言模型",
+  "aiCloudLlmUnconfiguredHint": "未配置 · 点击设置",
+  "aiLocalTranslationDescription": "使用本机 llama-server 和 TranslateGemma 进行离线翻译。",
+  "aiSettingsCloudTab": "云端",
+  "aiSettingsLocalTab": "本地",
+  "aiTranslationDescription": "字幕翻译、词典与语境翻译共用这一份配置",
+  "aiTranslationTitle": "字幕翻译与语言模型"
 }

@@ -3419,6 +3419,34 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get localTranslationGroupSize => '约 2.6 GB';
+
+  @override
+  String get aiCloudLlmDialogDescription => '管理你自己的 API 端点；保存并使用后生效。';
+
+  @override
+  String get aiCloudLlmDialogTitle => '配置云端语言模型';
+
+  @override
+  String get aiCloudLlmTitle => '云端语言模型';
+
+  @override
+  String get aiCloudLlmUnconfiguredHint => '未配置 · 点击设置';
+
+  @override
+  String get aiLocalTranslationDescription =>
+      '使用本机 llama-server 和 TranslateGemma 进行离线翻译。';
+
+  @override
+  String get aiSettingsCloudTab => '云端';
+
+  @override
+  String get aiSettingsLocalTab => '本地';
+
+  @override
+  String get aiTranslationDescription => '字幕翻译、词典与语境翻译共用这一份配置';
+
+  @override
+  String get aiTranslationTitle => '字幕翻译与语言模型';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6483,4 +6511,32 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get localTranslationGroupSize => '约 2.6 GB';
+
+  @override
+  String get aiCloudLlmDialogDescription => '管理你自己的 API 端点；保存并使用后生效。';
+
+  @override
+  String get aiCloudLlmDialogTitle => '配置云端语言模型';
+
+  @override
+  String get aiCloudLlmTitle => '云端语言模型';
+
+  @override
+  String get aiCloudLlmUnconfiguredHint => '未配置 · 点击设置';
+
+  @override
+  String get aiLocalTranslationDescription =>
+      '使用本机 llama-server 和 TranslateGemma 进行离线翻译。';
+
+  @override
+  String get aiSettingsCloudTab => '云端';
+
+  @override
+  String get aiSettingsLocalTab => '本地';
+
+  @override
+  String get aiTranslationDescription => '字幕翻译、词典与语境翻译共用这一份配置';
+
+  @override
+  String get aiTranslationTitle => '字幕翻译与语言模型';
 }

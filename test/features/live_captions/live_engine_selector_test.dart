@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -21,8 +20,6 @@ import 'package:enjoy_player/features/local_components/data/component_store.dart
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
-Completer<void>? _selectionGate;
-
 class _EmptyHistory extends LiveCaptionsStore {
   @override
   Future<List<LiveCaptionSession>> loadAll() async => [];
@@ -41,14 +38,6 @@ class _UiCaptions extends LiveCaptionsController {
   @override
   LiveCaptionsState build() => const LiveCaptionsState();
   @override
-  Future<void> selectEngine(LiveCaptionEngine engine) async {
-    final gate = _selectionGate;
-    if (gate != null) await gate.future;
-    await ref.read(liveCaptionEngineProvider.notifier).persistSelection(engine);
-    state = state.copyWith(engine: engine);
-  }
-
-  @override
   Future<void> stop() async {}
 }
 
@@ -56,13 +45,14 @@ void main() {
   late AppDatabase db;
   late Directory root;
   late ProviderContainer container;
-  var whisperReady = false;
+  var installed = false;
+  var loaded = false;
 
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
     root = await Directory.systemTemp.createTemp('live-engine-ui-');
-    whisperReady = false;
-    _selectionGate = null;
+    installed = false;
+    loaded = false;
   });
 
   void initializeContainer() {
@@ -83,11 +73,8 @@ void main() {
         liveEngineProbeProvider.overrideWithValue(
           AsyncData(
             LiveEngineProbe(
-              isInstalled: (_) => false,
-              loadNemotron: () => false,
-              whisperHealth: () async => whisperReady,
-              startWhisper: () async =>
-                  throw StateError('unexpected service startup'),
+              isInstalled: (_) => installed,
+              loadNemotron: () => loaded,
             ),
           ),
         ),
@@ -123,114 +110,60 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets(
-    'shared selectors persist one choice and show only its component list',
-    (tester) async {
-      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      await pump(
-        tester,
-        const SingleChildScrollView(
-          child: Column(children: [LiveEngineSelector(), LiveEngineSelector()]),
-        ),
-      );
-      for (final row in tester.widgetList<AsrLocalComponents>(
-        find.byType(AsrLocalComponents),
-      )) {
-        expect(row.kinds, [ComponentKind.liveAsr]);
-      }
-      await tester.tap(find.text(l10n.liveEngineWhisper).first);
-      await tester.pumpAndSettle();
-      expect(
-        container.read(liveCaptionEngineProvider).asData?.value,
-        LiveCaptionEngine.whisper,
-      );
-      for (final selector
-          in tester.widgetList<EnjoySegmentedControl<LiveCaptionEngine>>(
-            find.byType(EnjoySegmentedControl<LiveCaptionEngine>),
-          )) {
-        expect(selector.value, LiveCaptionEngine.whisper);
-      }
-      final rows = tester
-          .widgetList<AsrLocalComponents>(find.byType(AsrLocalComponents))
-          .toList();
-      expect(rows, hasLength(2));
-      for (final row in rows) {
-        expect(row.kinds, [ComponentKind.asrRuntime, ComponentKind.asrModel]);
-      }
-      expect(container.read(liveEngineCanStartProvider), isFalse);
-    },
-  );
+  testWidgets('shared single-engine panels show only Nemotron dependencies', (
+    tester,
+  ) async {
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    await pump(
+      tester,
+      const SingleChildScrollView(
+        child: Column(children: [LiveEngineSelector(), LiveEngineSelector()]),
+      ),
+    );
+    expect(find.byType(EnjoySegmentedControl<LiveCaptionEngine>), findsNothing);
+    expect(find.text(l10n.liveEngineWhisper), findsNothing);
+    expect(
+      find.text(l10n.liveEngineSelected(l10n.liveEngineNemotron)),
+      findsNWidgets(2),
+    );
+    final rows = tester
+        .widgetList<AsrLocalComponents>(find.byType(AsrLocalComponents))
+        .toList();
+    expect(rows, hasLength(2));
+    for (final row in rows) {
+      expect(row.kinds, [ComponentKind.liveAsr]);
+    }
+    expect(container.read(liveEngineCanStartProvider), isFalse);
+  });
 
-  testWidgets(
-    'async switching immediately shows target dependencies without stale ready status',
-    (tester) async {
-      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      await pump(tester, const LiveEngineSelector());
-      _selectionGate = Completer<void>();
-      await tester.tap(find.text(l10n.liveEngineWhisper));
-      await tester.pump();
-      final selector = tester.widget<EnjoySegmentedControl<LiveCaptionEngine>>(
-        find.byType(EnjoySegmentedControl<LiveCaptionEngine>),
-      );
-      expect(selector.value, LiveCaptionEngine.whisper);
-      expect(
-        find.text(l10n.liveEngineSelected(l10n.liveEngineWhisper)),
-        findsOneWidget,
-      );
-      expect(
-        find.text(l10n.liveEngineSwitching(l10n.liveEngineWhisper)),
-        findsOneWidget,
-      );
-      expect(find.text(l10n.liveEngineReady), findsNothing);
-      final row = tester.widget<AsrLocalComponents>(
-        find.byType(AsrLocalComponents),
-      );
-      expect(row.kinds, [ComponentKind.asrRuntime, ComponentKind.asrModel]);
-      expect(
-        container.read(liveCaptionEngineProvider).asData?.value,
-        LiveCaptionEngine.nemotron,
-      );
-      _selectionGate!.complete();
-      await tester.pumpAndSettle();
-      expect(
-        container.read(liveCaptionEngineProvider).asData?.value,
-        LiveCaptionEngine.whisper,
-      );
-      expect(
-        find.text(l10n.liveEngineSwitching(l10n.liveEngineWhisper)),
-        findsNothing,
-      );
-    },
-  );
+  testWidgets('installed model remains unavailable when native loading fails', (
+    tester,
+  ) async {
+    installed = true;
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    await pump(tester, const LiveEngineSelector());
+    expect(find.text(l10n.liveEngineLoadFailed), findsOneWidget);
+    expect(find.text(l10n.liveEngineReady), findsNothing);
+    expect(container.read(liveEngineCanStartProvider), isFalse);
+  });
 
-  testWidgets(
-    'home disables new session but allows ready Whisper when Nemotron is missing',
-    (tester) async {
-      whisperReady = true;
-      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      await pump(tester, const LiveCaptionsScreen());
-      final newSession = find.ancestor(
-        of: find.text('新会话'),
-        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
-      );
-      expect(tester.widget<FilledButton>(newSession).onPressed, isNull);
-      await tester.tap(find.text(l10n.liveEngineWhisper));
-      await tester.pumpAndSettle();
-      expect(
-        container.read(liveCaptionEngineProvider).asData?.value,
-        LiveCaptionEngine.whisper,
-      );
-      await tester.pump();
-      final readiness = container
-          .read(liveEngineReadinessProvider)
-          .asData
-          ?.value;
-      expect(readiness?.engine, LiveCaptionEngine.whisper);
-      expect(readiness?.ready, isTrue);
-      await tester.pumpAndSettle();
-      expect(tester.widget<FilledButton>(newSession).onPressed, isNotNull);
-      expect(find.byType(AsrLocalComponents), findsNothing);
-      expect(container.read(liveEngineCanStartProvider), isTrue);
-    },
-  );
+  testWidgets('home enables new session only after actual load succeeds', (
+    tester,
+  ) async {
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    await pump(tester, const LiveCaptionsScreen());
+    final newSession = find.ancestor(
+      of: find.text('新会话'),
+      matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+    );
+    expect(tester.widget<FilledButton>(newSession).onPressed, isNull);
+    installed = true;
+    loaded = true;
+    await tester.tap(find.text(l10n.liveEngineCheckAgain));
+    await tester.pumpAndSettle();
+    expect(container.read(liveEngineCanStartProvider), isTrue);
+    expect(tester.widget<FilledButton>(newSession).onPressed, isNotNull);
+    expect(find.byType(AsrLocalComponents), findsOneWidget);
+    expect(find.text(l10n.liveEngineWhisper), findsNothing);
+  });
 }

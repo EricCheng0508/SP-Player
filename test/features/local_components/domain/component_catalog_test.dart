@@ -150,6 +150,7 @@ void main() {
         ComponentKind.qwenAsrModel,
         ComponentKind.qwenAlignerModel,
         ComponentKind.mtModel,
+        ComponentKind.liveAsr,
       }.contains(spec.kind),
     )) {
       expect(spec.isBundled, isFalse);

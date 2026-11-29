@@ -42,7 +42,7 @@ final class LiveCaptionsControllerProvider
 }
 
 String _$liveCaptionsControllerHash() =>
-    r'73330acb46f71c3d5e5268d38be4ffecad202a9d';
+    r'e6aa57cbb7d00d91e2002d0ed934b0d2bc5bffae';
 
 abstract class _$LiveCaptionsController extends $Notifier<LiveCaptionsState> {
   LiveCaptionsState build();

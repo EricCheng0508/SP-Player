@@ -3598,4 +3598,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get localTranslationGroupSize => '~2.6 GB';
+
+  @override
+  String get aiCloudLlmDialogDescription =>
+      'Manage your API endpoints. Save and use applies the selected configuration.';
+
+  @override
+  String get aiCloudLlmDialogTitle => 'Configure cloud language model';
+
+  @override
+  String get aiCloudLlmTitle => 'Cloud language model';
+
+  @override
+  String get aiCloudLlmUnconfiguredHint =>
+      'Not configured · Click to configure';
+
+  @override
+  String get aiLocalTranslationDescription =>
+      'Use llama-server and TranslateGemma for offline translation on this device.';
+
+  @override
+  String get aiSettingsCloudTab => 'Cloud';
+
+  @override
+  String get aiSettingsLocalTab => 'Local';
+
+  @override
+  String get aiTranslationDescription =>
+      'Subtitle, dictionary and contextual translation share this configuration.';
+
+  @override
+  String get aiTranslationTitle => 'Translation and language model';
 }

@@ -58,6 +58,7 @@ class AiModalityConfigCtrl extends _$AiModalityConfigCtrl {
     required AIServiceConfig config,
     String? apiKey,
   }) async {
+    await hydrated;
     final repo = ref.read(aiModalityConfigRepositoryProvider);
     final result = await repo.saveModality(
       modality: modality,
@@ -71,6 +72,7 @@ class AiModalityConfigCtrl extends _$AiModalityConfigCtrl {
   }
 
   Future<void> removeByok(ModalityKind modality) async {
+    await hydrated;
     final repo = ref.read(aiModalityConfigRepositoryProvider);
     await repo.removeByok(modality);
     state = await repo.load();

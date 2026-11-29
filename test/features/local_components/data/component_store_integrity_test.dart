@@ -29,6 +29,7 @@ void main() {
   var ignoreRange = false;
   var wrongRange = false;
   var truncateResponse = false;
+  var compressResponse = false;
 
   ComponentSpec model({
     String? host,
@@ -81,6 +82,7 @@ void main() {
     ignoreRange = false;
     wrongRange = false;
     truncateResponse = false;
+    compressResponse = false;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       requests.add((
@@ -90,7 +92,15 @@ void main() {
         path: request.uri.path,
       ));
       try {
-        if (redirect && request.uri.path.endsWith('/model')) {
+        if (compressResponse) {
+          final encoded = gzip.encode(responseBytes);
+          request.response.headers.set(
+            HttpHeaders.contentEncodingHeader,
+            'gzip',
+          );
+          request.response.contentLength = encoded.length;
+          request.response.add(encoded);
+        } else if (redirect && request.uri.path.endsWith('/model')) {
           request.response.statusCode = HttpStatus.temporaryRedirect;
           request.response.headers.set(HttpHeaders.locationHeader, '/blob');
         } else {
@@ -177,6 +187,41 @@ void main() {
       await store.install(spec, (_) {});
       expect(requests, isEmpty);
       expect(await target(spec).lastModified(), before);
+    },
+  );
+
+  test(
+    'gzip response validates decoded bytes and never resumes a compressed range',
+    () async {
+      compressResponse = true;
+      final spec = model();
+      await write(cached(spec), bytes.sublist(0, 23));
+      await store.install(spec, (_) {});
+      expect(await target(spec).readAsBytes(), bytes);
+      expect(store.isInstalled(spec), isTrue);
+      expect(requests.first.range, startsWith('bytes=23-'));
+      expect(requests.last.range, isNull);
+    },
+  );
+
+  test(
+    'gzip decoded size mismatch is rejected instead of retrying forever',
+    () async {
+      compressResponse = true;
+      responseBytes = bytes.sublist(0, bytes.length - 1);
+      final spec = model();
+      await expectLater(
+        store.install(spec, (_) {}),
+        throwsA(
+          predicate(
+            (Object error) =>
+                error is Exception &&
+                error.toString() == 'Decoded size mismatch: 63 != 64',
+          ),
+        ),
+      );
+      expect(store.isInstalled(spec), isFalse);
+      expect(cached(spec).existsSync(), isFalse);
     },
   );
 

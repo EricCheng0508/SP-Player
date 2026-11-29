@@ -383,10 +383,10 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
       final updated = base.copyWith(
         name: label,
         vendor: _vendor,
-        endpoint: isAzure ? '' : endpoint,
+        endpoint: isAzure ? '' : canonicalCloudLlmEndpoint(endpoint),
         region: region,
         model: _llmModel.text.trim(),
-        hasKey: key.isNotEmpty,
+        hasKey: base.hasKey || key.isNotEmpty,
       );
       if (isAzure && region.isEmpty) {
         AppNotice.error(
@@ -438,7 +438,11 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
     final loading = profiles.isLoading || (cloudState?.isLoading ?? false);
 
     return AlertDialog(
-      title: Text(speech ? '配置云端语音服务' : '配置云端语言模型'),
+      title: Text(
+        speech
+            ? '配置云端语音服务'
+            : AppLocalizations.of(context)!.aiCloudLlmDialogTitle,
+      ),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -449,7 +453,7 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
               Text(
                 speech
                     ? '识别与合成共用同一个端点与密钥，模型分别填写。'
-                    : '字幕翻译专用（LLM），云端质量显著高于本地小模型。',
+                    : AppLocalizations.of(context)!.aiCloudLlmDialogDescription,
                 style: tt.bodySmall?.copyWith(color: t.ink3, height: 1.35),
               ),
               SizedBox(height: t.space12),

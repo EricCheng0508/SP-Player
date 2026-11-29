@@ -13,15 +13,25 @@ import 'package:enjoy_player/features/ai/domain/modality_byok_config.dart';
 import 'package:enjoy_player/features/ai/domain/modality_kind.dart';
 import 'package:enjoy_player/features/local_components/data/managed_llama_server.dart';
 
+String canonicalCloudLlmEndpoint(String value) {
+  final endpoint = normalizeByokBaseUrl(value);
+  final bareLoopback = RegExp(
+    r'^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:/|$)',
+    caseSensitive: false,
+  );
+  return bareLoopback.hasMatch(endpoint) ? 'http://$endpoint' : endpoint;
+}
+
 String cloudLlmProfileBaseUrl(CloudLlmProfile profile) =>
     profile.vendor == CloudVendor.azure && profile.endpoint.trim().isEmpty
     ? 'https://${profile.region.trim()}.openai.azure.com/openai/v1'
-    : normalizeByokBaseUrl(profile.endpoint);
+    : canonicalCloudLlmEndpoint(profile.endpoint);
 
 bool cloudLlmEndpointMatches(String endpoint, LlmByokConfig? config) =>
     config != null &&
-    normalizeByokBaseUrl(endpoint).isNotEmpty &&
-    normalizeByokBaseUrl(endpoint) == normalizeByokBaseUrl(config.baseUrl);
+    canonicalCloudLlmEndpoint(endpoint).isNotEmpty &&
+    canonicalCloudLlmEndpoint(endpoint) ==
+        canonicalCloudLlmEndpoint(config.baseUrl);
 
 bool cloudLlmProfileMatches(CloudLlmProfile profile, LlmByokConfig? config) =>
     cloudLlmEndpointMatches(cloudLlmProfileBaseUrl(profile), config) &&
@@ -55,10 +65,11 @@ final cloudLlmConfigStateProvider = FutureProvider<CloudLlmConfigState>((
   ref,
 ) async {
   final controller = ref.watch(aiModalityConfigCtrlProvider.notifier);
-  final service = ref.watch(aiModalityConfigCtrlProvider).llm;
+  ref.watch(aiModalityConfigCtrlProvider);
   final profilesFuture = ref.watch(cloudProfilesProvider.future);
   final secrets = ref.watch(byokSecretStoreProvider);
   await controller.hydrated;
+  final service = ref.read(aiModalityConfigCtrlProvider).llm;
   final config = service.llmByok;
   var hasReadableKey = false;
   try {

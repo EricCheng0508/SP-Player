@@ -1,18 +1,6 @@
-/// sherpa-onnx streaming (real-time) ASR engine for live captions.
-///
-/// Uses the NVIDIA Nemotron-3.5 streaming transducer (int8, 560 ms chunks,
-/// ~682 MB on disk, CPU-only decode, no server process). The recognizer
-/// consumes the same 16 kHz mono PCM that `sp_audio_capture` produces; the
-/// segmenter stays as the utterance-endpoint detector while the recognizer
-/// accumulates text continuously.
-///
-/// Model layout under `<exe>/components/live-asr/`:
-///   encoder.int8.onnx
-///   decoder.int8.onnx
-///   joiner.int8.onnx
-///   tokens.txt
 library;
 
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -32,7 +20,16 @@ Directory? streamingModelDir({ComponentStore? store}) {
 bool get streamingAsrInstalled => streamingModelDir() != null;
 
 /// One live recognizer bound to a capture source.
-final class SherpaStreamingAsr {
+abstract interface class LiveStreamingAsr {
+  void feedPcm(Uint8List chunk);
+  String decodeAndGetText();
+  bool get isEndpoint;
+  void reset();
+  String finish();
+  void close();
+}
+
+final class SherpaStreamingAsr implements LiveStreamingAsr {
   SherpaStreamingAsr._(this._recognizer, this._stream);
   static bool _bindingsReady = false;
 
@@ -45,14 +42,26 @@ final class SherpaStreamingAsr {
 
   /// Creates the recognizer from the installed model dir.
   /// Returns null when the streaming component is not installed.
-  static SherpaStreamingAsr? tryCreate({ComponentStore? store}) {
+  static SherpaStreamingAsr? tryCreate({
+    ComponentStore? store,
+    String? bindingsDirectory,
+  }) {
     final dir = streamingModelDir(store: store);
     if (dir == null) return null;
     final p = '${dir.path}${Platform.pathSeparator}';
     sherpa.OnlineRecognizer? recognizer;
     try {
       if (!_bindingsReady) {
-        sherpa.initBindings();
+        final nativeDir =
+            bindingsDirectory ?? File(Platform.resolvedExecutable).parent.path;
+        if (Platform.isWindows) {
+          DynamicLibrary.open(
+            '$nativeDir${Platform.pathSeparator}onnxruntime.dll',
+          );
+          sherpa.initBindings(nativeDir);
+        } else {
+          sherpa.initBindings(bindingsDirectory);
+        }
         _bindingsReady = true;
       }
       recognizer = sherpa.OnlineRecognizer(
@@ -82,6 +91,7 @@ final class SherpaStreamingAsr {
   }
 
   /// Feeds 16 kHz mono s16le PCM bytes.
+  @override
   void feedPcm(Uint8List chunk) {
     if (_closed) return;
     final samples = chunk.length ~/ 2;
@@ -96,6 +106,7 @@ final class SherpaStreamingAsr {
 
   /// Decodes whatever is buffered; returns the current text (partial or,
   /// after [isEndpoint], final for this utterance).
+  @override
   String decodeAndGetText() {
     if (_closed) return '';
     while (_recognizer.isReady(_stream)) {
@@ -105,14 +116,25 @@ final class SherpaStreamingAsr {
   }
 
   /// True when the recognizer's endpoint rule fired (trailing silence).
-  bool get isEndpoint => _recognizer.isEndpoint(_stream);
+  @override
+  bool get isEndpoint => !_closed && _recognizer.isEndpoint(_stream);
 
   /// Starts a fresh utterance (call after emitting a line).
+  @override
   void reset() {
     if (_closed) return;
     _recognizer.reset(_stream);
   }
 
+  @override
+  String finish() {
+    if (_closed) return '';
+    _stream.acceptWaveform(sampleRate: 16000, samples: Float32List(16000));
+    _stream.inputFinished();
+    return decodeAndGetText();
+  }
+
+  @override
   void close() {
     if (_closed) return;
     _closed = true;

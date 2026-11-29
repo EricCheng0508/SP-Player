@@ -433,25 +433,29 @@ const kComponentSpecs = <ComponentSpec>[
         remotePath:
             'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/encoder.int8.onnx',
         relativePath: 'encoder.int8.onnx',
-        minBytes: 650 * 1024 * 1024,
+        minBytes: 657601403,
+        expectedBytes: 657601403,
       ),
       ComponentFile(
         remotePath:
             'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/decoder.int8.onnx',
         relativePath: 'decoder.int8.onnx',
-        minBytes: 13 * 1024 * 1024,
+        minBytes: 14978075,
+        expectedBytes: 14978075,
       ),
       ComponentFile(
         remotePath:
             'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/joiner.int8.onnx',
         relativePath: 'joiner.int8.onnx',
-        minBytes: 8 * 1024 * 1024,
+        minBytes: 9504438,
+        expectedBytes: 9504438,
       ),
       ComponentFile(
         remotePath:
             'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/tokens.txt',
         relativePath: 'tokens.txt',
-        minBytes: 128 * 1024,
+        minBytes: 131440,
+        expectedBytes: 131440,
       ),
     ],
     sizeHint: '约 0.7 GB',

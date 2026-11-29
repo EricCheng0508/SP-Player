@@ -64,18 +64,35 @@ is reused and moved into the model directory without another HTTP download;
 this avoids an invalid EOF Range retry after the progress has reached 100%.
 Existing component directories and other models are kept.
 
-## Explicit live-caption engine choice
+## Nemotron live captions
 
-Live captions use **Nemotron or Whisper explicitly**, via the shared settings /
-live-caption selector. Selection is device-scoped. An unavailable selected
-engine cannot start and is not silently replaced by the other one. This is
-independent of the fixed Qwen offline subtitle-generation pipeline.
+Live captions use **Nemotron only**, independently of Qwen offline subtitle
+generation. The shared settings/live entry displays one engine, its model
+installation and actual load status. There is no Whisper choice, service start
+or fallback in this route. Historical Whisper selections resolve to Nemotron;
+existing Whisper files and old caption sessions are preserved.
 
-Nemotron requires the complete local model and a successful load. Whisper uses
-its own compatible service/runtime and large-v3-turbo model, not the Qwen
-sidecar or model directories. Switching stops capture, drains work and releases
-the old recognizer first. Download/ZIP import is retained for components that
-actually distribute archives, not the bundled Qwen executable.
+Nemotron requires all four model files and a successful recognizer load before
+capture starts. The downloader validates gzip responses after decoding, requests full compressed responses without Range, and rejects decoded-length mismatches.
+The catalog uses verified exact byte counts, reusing complete
+cached files rather than retrying from EOF against an estimated MiB threshold.
+The Qwen sidecar remains dedicated to offline recognition and Ultra alignment.
+
+## Local-first language-model settings
+
+The selector is Local on the left and Cloud on the right, with no recommended
+label or blanket quality claim. Unconfigured settings open on Local; an explicit
+Save and use selection is preserved when reopening settings and on disk reload.
+Entering settings does not overwrite either the configured API or its key.
+
+Bare loopback API addresses such as `127.0.0.1:3425/v1` are canonicalized to HTTP
+before applying, while the managed TranslateGemma endpoint remains exactly
+`127.0.0.1:8760/v1`. The state reads the active snapshot after hydration.
+Saved profiles live in the device settings database; older session-database
+profiles remain readable until the user saves an authoritative device list.
+Deleting the last profile does not bring legacy entries back or clear active
+API keys. Current, saved-only, invalid/key-missing and loading states remain
+separate. Disk-backed and real dialog-save tests cover the user operation.
 
 ## Failure handling and performance
 
@@ -149,3 +166,26 @@ No visible player window was opened. The Windows launcher can retain its old
 file timestamp: Flutter feature code is in `Release/data/app.so`; distribute the
 whole Release directory together with `sp-qwen-asr-server.exe` and support files.
 Downloaded Qwen weights and native build caches are not source-control inputs.
+
+## Nemotron streaming verification (2026-11-29)
+
+The final Windows Release DLLs loaded the original streaming Nemotron model.
+A fixed synthesized English WAV was resampled to 16 kHz and fed in 100 ms PCM
+blocks. First partial: **782 ms** after model load, with **14 text changes**;
+the first two endpoint finals matched all **17 reference words (0 edits)**.
+Five resets, stop flush, three saved/read-back caption lines, TXT export,
+repeated close and post-close queries passed. The interrupted repeat omitted
+its initial `The`; this is not a claim of perfect recognition.
+
+Endpoint/stop delay estimates were **166 / 739 / 1,221 ms**, measured from the
+last input block above an amplitude threshold, not annotated human utterance
+boundaries. Wall time was **14.807 s** for **12.725 s** of fed audio; native
+decode can overrun a 100 ms block. This does not establish sustained capture
+performance, human-recording accuracy or translation-service availability.
+No main window, microphone, system capture or visible console was started.
+
+The full encoder cache was reused by the actual component store. All four
+installed files meet their exact expected lengths. A separate fresh real
+tokens download passed decoded-length and SHA-256 comparison against the
+original tokens; no encoder re-download was needed. Gzip responses are decoded
+before validating file bytes, never assembled as compressed Range fragments.

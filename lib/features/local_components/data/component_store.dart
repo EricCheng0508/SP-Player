@@ -811,6 +811,12 @@ class ComponentStore {
   /// parallel range chunks (accelerator mirrors throttle per connection —
   /// 2 connections doubled throughput in testing); small files / range-less
   /// servers fall back to a single stream.
+  static bool _isGzipResponse(HttpClientResponse response) =>
+      response.headers
+          .value(HttpHeaders.contentEncodingHeader)
+          ?.toLowerCase() ==
+      'gzip';
+
   Future<int> _downloadSingle(
     String url,
     File dest,
@@ -853,6 +859,19 @@ class ComponentStore {
       }
       if (status != 200 && status != 206) {
         throw HttpException('HTTP $status for $url');
+      }
+      if (_isGzipResponse(probeResponse)) {
+        await probeResponse.listen(null).cancel();
+        return await _downloadStream(
+          url,
+          dest,
+          minBytes,
+          expectedBytes: expectedBytes,
+          resumeFrom: resumeFrom,
+          forceFullRequest: true,
+          fileLabel: fileLabel,
+          onProgress: onProgress,
+        );
       }
       // Discard the small probe body (bounded to 1 MB by the range above).
       final sub = probeResponse.listen(null);
@@ -1096,6 +1115,7 @@ class ComponentStore {
     int minBytes, {
     int? expectedBytes,
     required int resumeFrom,
+    bool forceFullRequest = false,
     required String fileLabel,
     required void Function(ComponentProgress) onProgress,
   }) async {
@@ -1107,7 +1127,7 @@ class ComponentStore {
             .getUrl(Uri.parse(url))
             .timeout(const Duration(seconds: 15));
         _prepareRequest(request, url);
-        if (received > 0) {
+        if (received > 0 && !forceFullRequest) {
           request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
         }
         final response = await request.close().timeout(
@@ -1133,7 +1153,15 @@ class ComponentStore {
           await dest.writeAsBytes([], mode: FileMode.write);
         }
 
-        final total = response.statusCode == 206
+        final compressed = _isGzipResponse(response);
+        if (compressed && response.statusCode == 206) {
+          throw HttpException(
+            'Compressed partial response cannot be resumed: $url',
+          );
+        }
+        final total = compressed
+            ? expectedBytes ?? -1
+            : response.statusCode == 206
             ? _rangeTotal(response, received)!
             : response.contentLength;
         if (expectedBytes != null && total >= 0 && total != expectedBytes) {
@@ -1147,7 +1175,8 @@ class ComponentStore {
           // (error surfaces into the ladder and the next mirror resumes).
           var lastTick = DateTime.now();
           var lastBytes = received;
-          await for (final chunk in response.timeout(
+          final payload = compressed ? gzip.decoder.bind(response) : response;
+          await for (final chunk in payload.timeout(
             const Duration(seconds: 45),
             onTimeout: (sink) {
               sink.addError(TimeoutException('stalled: $url'));
@@ -1188,6 +1217,11 @@ class ComponentStore {
           await sink.close();
         }
 
+        if (compressed && expectedBytes != null && received != expectedBytes) {
+          throw _DownloadIntegrityException(
+            'Decoded size mismatch: $received != $expectedBytes',
+          );
+        }
         if (total > 0 && received < total) {
           continue; // connection dropped mid-body — resume loop
         }

@@ -2408,5 +2408,14 @@
   "qwenSetupNext": "Next",
   "qwenSetupFinish": "Start using the app",
   "localTranslationGroup": "Local translation · TranslateGemma 4B",
-  "localTranslationGroupSize": "~2.6 GB"
+  "localTranslationGroupSize": "~2.6 GB",
+  "aiCloudLlmDialogDescription": "Manage your API endpoints. Save and use applies the selected configuration.",
+  "aiCloudLlmDialogTitle": "Configure cloud language model",
+  "aiCloudLlmTitle": "Cloud language model",
+  "aiCloudLlmUnconfiguredHint": "Not configured · Click to configure",
+  "aiLocalTranslationDescription": "Use llama-server and TranslateGemma for offline translation on this device.",
+  "aiSettingsCloudTab": "Cloud",
+  "aiSettingsLocalTab": "Local",
+  "aiTranslationDescription": "Subtitle, dictionary and contextual translation share this configuration.",
+  "aiTranslationTitle": "Translation and language model"
 }

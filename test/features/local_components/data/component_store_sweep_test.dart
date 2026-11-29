@@ -36,7 +36,10 @@ void main() {
     final spec = specOf(ComponentKind.liveAsr);
     await liveAsrDir().create(recursive: true);
     for (final f in spec.files) {
-      await _sparse(liveAsrFile(f.relativePath), f.minBytes + 1);
+      await _sparse(
+        liveAsrFile(f.relativePath),
+        f.expectedBytes ?? f.minBytes + 1,
+      );
     }
   }
 

@@ -45,11 +45,20 @@ class CloudProfiles {
 }
 
 final cloudProfilesProvider = FutureProvider<CloudProfiles>((ref) async {
-  final db = ref.watch(appDatabaseProvider);
+  final db = ref.watch(deviceGlobalAppDatabaseProvider);
+  final legacy = ref.watch(appDatabaseProvider);
   try {
-    final raw = await db.settingsDao.readSetting(
-      SettingsKeys.aiCloudProfilesV1,
+    final primary = await db.settingsDao.getValue(
+      SettingsKeys.aiCloudProfilesV1.name,
     );
+    final raw =
+        primary ??
+        (identical(db, legacy)
+            ? ''
+            : await legacy.settingsDao.getValue(
+                    SettingsKeys.aiCloudProfilesV1.name,
+                  ) ??
+                  '');
     if (raw.trim().isEmpty) return const CloudProfiles();
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) return const CloudProfiles();
@@ -60,7 +69,7 @@ final cloudProfilesProvider = FutureProvider<CloudProfiles>((ref) async {
 });
 
 Future<void> writeCloudProfiles(WidgetRef ref, CloudProfiles profiles) async {
-  final db = ref.read(appDatabaseProvider);
+  final db = ref.read(deviceGlobalAppDatabaseProvider);
   await db.settingsDao.writeSetting(
     SettingsKeys.aiCloudProfilesV1,
     jsonEncode(profiles.toJson()),

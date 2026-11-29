@@ -6458,6 +6458,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'~2.6 GB'**
   String get localTranslationGroupSize;
+
+  /// No description provided for @aiCloudLlmDialogDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage your API endpoints. Save and use applies the selected configuration.'**
+  String get aiCloudLlmDialogDescription;
+
+  /// No description provided for @aiCloudLlmDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure cloud language model'**
+  String get aiCloudLlmDialogTitle;
+
+  /// No description provided for @aiCloudLlmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud language model'**
+  String get aiCloudLlmTitle;
+
+  /// No description provided for @aiCloudLlmUnconfiguredHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Not configured · Click to configure'**
+  String get aiCloudLlmUnconfiguredHint;
+
+  /// No description provided for @aiLocalTranslationDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Use llama-server and TranslateGemma for offline translation on this device.'**
+  String get aiLocalTranslationDescription;
+
+  /// No description provided for @aiSettingsCloudTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud'**
+  String get aiSettingsCloudTab;
+
+  /// No description provided for @aiSettingsLocalTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Local'**
+  String get aiSettingsLocalTab;
+
+  /// No description provided for @aiTranslationDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle, dictionary and contextual translation share this configuration.'**
+  String get aiTranslationDescription;
+
+  /// No description provided for @aiTranslationTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation and language model'**
+  String get aiTranslationTitle;
 }
 
 class _AppLocalizationsDelegate

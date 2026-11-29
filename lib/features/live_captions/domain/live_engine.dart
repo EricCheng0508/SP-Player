@@ -1,19 +1,14 @@
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 
 enum LiveCaptionEngine {
-  nemotron,
-  whisper;
+  nemotron;
 
-  static LiveCaptionEngine fromSetting(String value) =>
-      value == 'whisper' ? whisper : nemotron;
+  static LiveCaptionEngine fromSetting(String value) => nemotron;
 
-  List<ComponentKind> get components => switch (this) {
-    nemotron => const [ComponentKind.liveAsr],
-    whisper => const [ComponentKind.asrRuntime, ComponentKind.asrModel],
-  };
+  List<ComponentKind> get components => const [ComponentKind.liveAsr];
 }
 
-enum LiveEngineStatus { ready, missingComponents, needsStart, loadFailed }
+enum LiveEngineStatus { ready, missingComponents, loadFailed }
 
 final class LiveEngineReadiness {
   const LiveEngineReadiness({
@@ -35,26 +30,13 @@ final class LiveEngineProbe {
   const LiveEngineProbe({
     required this.isInstalled,
     required this.loadNemotron,
-    required this.whisperHealth,
-    required this.startWhisper,
   });
 
   final bool Function(ComponentKind) isInstalled;
   final bool Function() loadNemotron;
-  final Future<bool> Function() whisperHealth;
-  final Future<void> Function() startWhisper;
 
-  Future<LiveEngineReadiness> check(
-    LiveCaptionEngine engine, {
-    bool activate = false,
-  }) async {
+  Future<LiveEngineReadiness> check(LiveCaptionEngine engine) async {
     try {
-      if (engine == LiveCaptionEngine.whisper && await whisperHealth()) {
-        return LiveEngineReadiness(
-          engine: engine,
-          status: LiveEngineStatus.ready,
-        );
-      }
       final missing = engine.components.where((k) => !isInstalled(k)).toList();
       if (missing.isNotEmpty) {
         return LiveEngineReadiness(
@@ -63,24 +45,9 @@ final class LiveEngineProbe {
           missing: missing,
         );
       }
-      if (engine == LiveCaptionEngine.nemotron) {
-        return LiveEngineReadiness(
-          engine: engine,
-          status: loadNemotron()
-              ? LiveEngineStatus.ready
-              : LiveEngineStatus.loadFailed,
-        );
-      }
-      if (!activate) {
-        return LiveEngineReadiness(
-          engine: engine,
-          status: LiveEngineStatus.needsStart,
-        );
-      }
-      await startWhisper();
       return LiveEngineReadiness(
         engine: engine,
-        status: await whisperHealth()
+        status: loadNemotron()
             ? LiveEngineStatus.ready
             : LiveEngineStatus.loadFailed,
       );
@@ -92,12 +59,4 @@ final class LiveEngineProbe {
       );
     }
   }
-}
-
-Future<void> switchLiveEngine({
-  required Future<void> Function() stop,
-  required Future<void> Function() persist,
-}) async {
-  await stop();
-  await persist();
 }

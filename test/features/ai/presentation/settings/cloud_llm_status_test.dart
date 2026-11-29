@@ -141,6 +141,10 @@ Future<void> _check(
   );
   await tester.pumpAndSettle();
   final l10n = await AppLocalizations.delegate.load(const Locale('zh', 'CN'));
+  if (!configured) {
+    await tester.tap(find.text(l10n.aiSettingsCloudTab));
+    await tester.pumpAndSettle();
+  }
   final status = configured
       ? l10n.cloudLlmConfigured
       : l10n.cloudLlmNotConfigured;

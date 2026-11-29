@@ -6512,6 +6512,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Translation and language model'**
   String get aiTranslationTitle;
+
+  /// No description provided for @liveCaptureFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio capture failed'**
+  String get liveCaptureFailed;
+
+  /// No description provided for @liveCapturePartialFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'One audio source could not start; other sources are still listening'**
+  String get liveCapturePartialFailure;
+
+  /// No description provided for @liveCaptureRetryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Check audio device permissions and availability. If sp_audio_capture.exe is missing, reinstall the app. Retry to keep listening in this session; existing captions are kept.'**
+  String get liveCaptureRetryHint;
+
+  /// No description provided for @liveCaptureDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Capture error details'**
+  String get liveCaptureDetails;
+
+  /// No description provided for @liveRetryCapture.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry listening'**
+  String get liveRetryCapture;
+
+  /// No description provided for @liveSourceRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Select at least one audio source before listening.'**
+  String get liveSourceRequired;
+
+  /// No description provided for @liveNoSources.
+  ///
+  /// In en, this message translates to:
+  /// **'No source selected'**
+  String get liveNoSources;
+
+  /// No description provided for @liveSourceSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Speakers'**
+  String get liveSourceSystem;
+
+  /// No description provided for @liveSourceMic.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone'**
+  String get liveSourceMic;
+
+  /// No description provided for @liveListening.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening'**
+  String get liveListening;
+
+  /// No description provided for @liveStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get liveStopped;
+
+  /// No description provided for @liveStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Start listening'**
+  String get liveStart;
+
+  /// No description provided for @liveContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue listening'**
+  String get liveContinue;
+
+  /// No description provided for @liveStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get liveStop;
+
+  /// No description provided for @liveStopping.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopping…'**
+  String get liveStopping;
 }
 
 class _AppLocalizationsDelegate

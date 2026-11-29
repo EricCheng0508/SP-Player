@@ -1439,5 +1439,20 @@
   "aiSettingsCloudTab": "云端",
   "aiSettingsLocalTab": "本地",
   "aiTranslationDescription": "字幕翻译、词典与语境翻译共用这一份配置",
-  "aiTranslationTitle": "字幕翻译与语言模型"
+  "aiTranslationTitle": "字幕翻译与语言模型",
+  "liveCaptureFailed": "音频捕获失败",
+  "liveCapturePartialFailure": "部分音频来源启动失败，其余来源仍在监听",
+  "liveCaptureRetryHint": "请检查音频设备权限、是否可用或被占用；若缺少 sp_audio_capture.exe，请重新安装应用。重试将在当前会话继续监听，已有字幕会保留。",
+  "liveCaptureDetails": "捕获错误详情",
+  "liveRetryCapture": "重试监听",
+  "liveSourceRequired": "请至少勾选一个监听来源，再开始监听。",
+  "liveNoSources": "未选择来源",
+  "liveSourceSystem": "扬声器",
+  "liveSourceMic": "麦克风",
+  "liveListening": "监听中",
+  "liveStopped": "已停止",
+  "liveStart": "开始监听",
+  "liveContinue": "继续监听",
+  "liveStop": "停止",
+  "liveStopping": "正在停止…"
 }

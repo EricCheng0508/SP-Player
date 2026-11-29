@@ -90,17 +90,35 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
 
   // Fetched model list ("拉取模型" against the endpoint's /models).
   bool _fetchingModels = false;
+  int _modelFetchGeneration = 0;
   List<String> _fetchedModels = const [];
   String? _fetchError;
 
   void _resetModelFetch() {
+    _modelFetchGeneration++;
     _fetchingModels = false;
     _fetchedModels = const [];
     _fetchError = null;
   }
 
+  void _modelInputsChanged() {
+    if (mounted) setState(_resetModelFetch);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _endpoint.addListener(_modelInputsChanged);
+    _region.addListener(_modelInputsChanged);
+    _key.addListener(_modelInputsChanged);
+  }
+
   @override
   void dispose() {
+    _modelFetchGeneration++;
+    _endpoint.removeListener(_modelInputsChanged);
+    _region.removeListener(_modelInputsChanged);
+    _key.removeListener(_modelInputsChanged);
     _endpoint.dispose();
     _region.dispose();
     _key.dispose();
@@ -182,54 +200,64 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
   /// suggestion list. Uses the typed key; when empty, falls back to the
   /// stored LLM key so editing an existing profile works without retyping.
   Future<void> _fetchModels() async {
-    final endpoint = _endpoint.text.trim().replaceAll(RegExp(r'/+$'), '');
+    if (_fetchingModels || _saving || !_formOpen) return;
+    final endpoint = canonicalCloudLlmEndpoint(_endpoint.text);
     if (endpoint.isEmpty) {
       setState(() => _fetchError = '请先填写端点地址');
       return;
     }
+    final generation = ++_modelFetchGeneration;
+    bool currentRequest() =>
+        mounted && _formOpen && generation == _modelFetchGeneration;
     var key = _key.text.trim();
-    if (key.isEmpty && !widget.speech) {
-      final current = await ref.read(cloudLlmConfigStateProvider.future);
-      if (!cloudLlmEndpointMatches(endpoint, current.config) ||
-          current.isLocal) {
-        if (mounted)
-          setState(
-            () => _fetchError = AppLocalizations.of(
-              context,
-            )!.byokValidationApiKeyRequired,
-          );
-        return;
-      }
-      try {
-        key =
-            await widget.speakerRef
-                .read(byokSecretStoreProvider)
-                .readApiKey(ModalityKind.llm) ??
-            '';
-      } on Object {
-        // Secure storage unavailable — proceed without a key.
-      }
-    }
     setState(() {
       _fetchingModels = true;
       _fetchError = null;
       _fetchedModels = const [];
     });
     try {
-      final uri = Uri.parse('$endpoint/models');
-      final response = await widget.speakerRef
+      if (key.isEmpty && !widget.speech) {
+        final current = await ref.read(cloudLlmConfigStateProvider.future);
+        if (!currentRequest()) return;
+        if (current.keyOwnerFor(endpoint) == null) {
+          setState(
+            () => _fetchError = AppLocalizations.of(
+              context,
+            )!.byokValidationApiKeyRequired,
+          );
+          return;
+        }
+        try {
+          key =
+              await ref
+                  .read(byokSecretStoreProvider)
+                  .readApiKey(ModalityKind.llm) ??
+              '';
+        } on Object {
+          key = '';
+        }
+        if (!currentRequest()) return;
+        if (key.trim().isEmpty) {
+          setState(
+            () => _fetchError = AppLocalizations.of(
+              context,
+            )!.byokValidationApiKeyRequired,
+          );
+          return;
+        }
+      }
+      final response = await ref
           .read(httpClientProvider)
           .get(
-            uri,
+            Uri.parse('$endpoint/models'),
             headers: {
               'Accept': 'application/json',
               if (key.isNotEmpty) 'Authorization': 'Bearer $key',
             },
           )
           .timeout(const Duration(seconds: 20));
-      if (response.statusCode != 200) {
-        throw 'HTTP ${response.statusCode}';
-      }
+      if (!currentRequest()) return;
+      if (response.statusCode != 200) throw 'HTTP ${response.statusCode}';
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       List<String> models = const [];
       if (decoded is Map && decoded['data'] is List) {
@@ -238,7 +266,6 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
             if (item is Map && item['id'] != null) item['id'].toString(),
         ];
       } else if (decoded is List) {
-        // Some gateways return a bare array of ids or objects.
         models = [
           for (final item in decoded)
             if (item is String)
@@ -247,17 +274,15 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
               item['id'].toString(),
         ];
       }
-      models = [...models.where((m) => m.isNotEmpty)]..sort();
-      if (models.isEmpty) {
-        throw '端点没有返回模型列表';
-      }
+      models = [...models.where((model) => model.isNotEmpty)]..sort();
+      if (models.isEmpty) throw '端点没有返回模型列表';
       setState(() => _fetchedModels = models);
     } on TimeoutException {
-      setState(() => _fetchError = '请求超时，检查端点或网络');
-    } on Object catch (e) {
-      setState(() => _fetchError = '拉取失败：$e');
+      if (currentRequest()) setState(() => _fetchError = '请求超时，检查端点或网络');
+    } on Object catch (error) {
+      if (currentRequest()) setState(() => _fetchError = '拉取失败：$error');
     } finally {
-      if (mounted) setState(() => _fetchingModels = false);
+      if (currentRequest()) setState(() => _fetchingModels = false);
     }
   }
 
@@ -666,7 +691,12 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
             ),
             const Spacer(),
             TextButton(
-              onPressed: () => setState(() => _formOpen = false),
+              onPressed: _saving
+                  ? null
+                  : () => setState(() {
+                      _formOpen = false;
+                      _resetModelFetch();
+                    }),
               child: const Text('返回列表'),
             ),
           ],

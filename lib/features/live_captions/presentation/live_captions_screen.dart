@@ -42,7 +42,7 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
     List<LiveCaptionSession> history,
   ) {
     final id = ref.watch(liveCaptionsViewingIdProvider);
-    if (id == null || identical(state.session?.id, id)) return state.session;
+    if (id == null || state.session?.id == id) return state.session;
     for (final s in history) {
       if (s.id == id) return s;
     }
@@ -184,6 +184,7 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
             await historyNotifier.reload();
           },
           onNew: () {
+            if (ref.read(liveCaptionsControllerProvider).busy) return;
             if (!ref.read(liveEngineCanStartProvider)) return;
             ref.read(liveCaptionsViewingIdProvider.notifier).state = null;
             unawaited(() async {
@@ -191,10 +192,16 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
                 liveCaptionsControllerProvider.notifier,
               );
               await notifier.beginNewSession();
-              await notifier.start();
-              if (ref.read(liveCaptionsControllerProvider).phase !=
-                  LiveCaptionsPhase.listening)
+              if (!mounted ||
+                  ref.read(liveCaptionsControllerProvider).phase !=
+                      LiveCaptionsPhase.idle) {
                 return;
+              }
+              await notifier.start();
+              if (!mounted ||
+                  ref.read(liveCaptionsControllerProvider).session == null) {
+                return;
+              }
               // 直接跳进会话视图（用户点新会话就该立刻进入）。
               ref.read(liveCaptionsViewingIdProvider.notifier).state = ref
                   .read(liveCaptionsControllerProvider)
@@ -252,7 +259,8 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
                 child: LiveEngineSelector(),
               ),
-            if (identical(shown, state.session)) _ControlsRow(),
+            if (identical(shown, state.session)) const _ControlsRow(),
+            if (identical(shown, state.session)) const _CaptureErrorBanner(),
             Expanded(
               child: _CaptionStream(
                 session: shown,
@@ -268,6 +276,91 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
             _StatusBar(state: state),
           ],
         ),
+      ),
+    );
+  }
+}
+
+final class _CaptureErrorBanner extends ConsumerWidget {
+  const _CaptureErrorBanner({this.showRetry = false});
+
+  final bool showRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(liveCaptionsControllerProvider);
+    final error = state.error;
+    if (error == null) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context)!;
+    final noSource = state.errorKind == LiveCaptionsErrorKind.sourceRequired;
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('live-capture-error'),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.errorContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            noSource
+                ? l10n.liveSourceRequired
+                : state.phase == LiveCaptionsPhase.listening
+                ? l10n.liveCapturePartialFailure
+                : l10n.liveCaptureFailed,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: colors.error,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (!noSource) ...[
+            const SizedBox(height: 4),
+            Text(l10n.liveCaptureRetryHint),
+            Material(
+              type: MaterialType.transparency,
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  l10n.liveCaptureDetails,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: SelectableText(error),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (showRetry || state.phase == LiveCaptionsPhase.listening)
+            TextButton(
+              key: const ValueKey('live-home-retry'),
+              onPressed:
+                  state.busy ||
+                      !ref.watch(liveEngineCanStartProvider) ||
+                      (!state.systemEnabled && !state.micEnabled)
+                  ? null
+                  : () async {
+                      final controller = ref.read(
+                        liveCaptionsControllerProvider.notifier,
+                      );
+                      await controller.retryCapture();
+                      if (showRetry && context.mounted) {
+                        ref
+                            .read(liveCaptionsViewingIdProvider.notifier)
+                            .state = ref
+                            .read(liveCaptionsControllerProvider)
+                            .session
+                            ?.id;
+                      }
+                    },
+              child: Text(l10n.liveRetryCapture),
+            ),
+        ],
       ),
     );
   }
@@ -317,7 +410,7 @@ final class _ControlsRow extends ConsumerWidget {
           _SourceChip(
             label: '🔊 监听扬声器',
             checked: state.systemEnabled,
-            onTap: !state.systemEnabled && !ready
+            onTap: state.busy || (!state.systemEnabled && !ready)
                 ? null
                 : () => controller.setSystemEnabled(!state.systemEnabled),
           ),
@@ -325,7 +418,7 @@ final class _ControlsRow extends ConsumerWidget {
           _SourceChip(
             label: '🎤 监听麦克风',
             checked: state.micEnabled,
-            onTap: !state.micEnabled && !ready
+            onTap: state.busy || (!state.micEnabled && !ready)
                 ? null
                 : () => controller.setMicEnabled(!state.micEnabled),
           ),
@@ -500,7 +593,9 @@ class _CaptionStreamState extends ConsumerState<_CaptionStream> {
                       listening: listening,
                       idle: controllerState.phase == LiveCaptionsPhase.idle,
                       onStart:
-                          widget.live && ref.watch(liveEngineCanStartProvider)
+                          widget.live &&
+                              !controllerState.busy &&
+                              ref.watch(liveEngineCanStartProvider)
                           ? () => ref
                                 .read(liveCaptionsControllerProvider.notifier)
                                 .start()
@@ -1473,7 +1568,7 @@ final class _HomeView extends ConsumerWidget {
     final t = EnjoyThemeTokens.of(context);
     final current = currentSession;
     final ready = ref.watch(liveEngineCanStartProvider);
-    // History rows exclude the live session (pinned separately).
+    final state = ref.watch(liveCaptionsControllerProvider);
     final rows =
         history.where((s) => current == null || s.id != current.id).toList()
           ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
@@ -1513,13 +1608,14 @@ final class _HomeView extends ConsumerWidget {
                     ),
                     const SizedBox(height: 18),
                     FilledButton.icon(
-                      onPressed: ready ? onNew : null,
+                      onPressed: ready && !state.busy ? onNew : null,
                       icon: const Icon(EnjoyIcons.add, size: 18),
                       label: const Text('新会话'),
                     ),
                   ],
                 ),
               ),
+              const _CaptureErrorBanner(showRetry: true),
               const SizedBox(height: 22),
               Row(
                 children: [
@@ -1628,11 +1724,30 @@ final class _SessionTopBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
-    final sub = session.sources.isEmpty
-        ? (listening ? '监听中' : '未监听')
-        : session.sources
-              .map((s) => s == LiveCaptionSource.system ? '扬声器' : '麦克风')
+    final state = ref.watch(liveCaptionsControllerProvider);
+    final l10n = AppLocalizations.of(context)!;
+    final currentSources = live
+        ? <LiveCaptionSource>[
+            if (state.phase == LiveCaptionsPhase.listening
+                ? state.systemActive
+                : state.systemEnabled)
+              LiveCaptionSource.system,
+            if (state.phase == LiveCaptionsPhase.listening
+                ? state.micActive
+                : state.micEnabled)
+              LiveCaptionSource.mic,
+          ]
+        : session.sources;
+    final sub = currentSources.isEmpty
+        ? l10n.liveNoSources
+        : currentSources
+              .map(
+                (s) => s == LiveCaptionSource.system
+                    ? l10n.liveSourceSystem
+                    : l10n.liveSourceMic,
+              )
               .join(' + ');
+
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
       decoration: BoxDecoration(
@@ -1657,8 +1772,8 @@ final class _SessionTopBar extends ConsumerWidget {
                   ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 Text(
-                  listening
-                      ? '监听中 · $sub'
+                  live
+                      ? '${listening ? l10n.liveListening : l10n.liveStopped} · $sub'
                       : '${session.duration.inMinutes} 分 · ${session.lines.length} 句',
                   style: Theme.of(
                     context,
@@ -1674,22 +1789,52 @@ final class _SessionTopBar extends ConsumerWidget {
               icon: const Icon(EnjoyIcons.fullscreenExit, size: 18),
               color: t.brandInk,
             ),
-          if (live && listening)
+          if (live && (listening || state.phase == LiveCaptionsPhase.stopping))
             OutlinedButton.icon(
-              onPressed: () {
-                unawaited(
-                  ref
-                      .read(liveCaptionsControllerProvider.notifier)
-                      .stop()
-                      .whenComplete(
-                        ref.read(liveCaptionsHistoryProvider.notifier).reload,
-                      ),
-                );
-              },
+              key: const ValueKey('live-stop'),
+              onPressed: state.busy
+                  ? null
+                  : () {
+                      unawaited(
+                        ref
+                            .read(liveCaptionsControllerProvider.notifier)
+                            .stop()
+                            .whenComplete(
+                              ref
+                                  .read(liveCaptionsHistoryProvider.notifier)
+                                  .reload,
+                            ),
+                      );
+                    },
               icon: Icon(EnjoyIcons.stop, size: 16, color: Colors.red.shade700),
-              label: Text('停止', style: TextStyle(color: Colors.red.shade700)),
+              label: Text(
+                state.phase == LiveCaptionsPhase.stopping
+                    ? l10n.liveStopping
+                    : l10n.liveStop,
+                style: TextStyle(color: Colors.red.shade700),
+              ),
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: Colors.red.shade200),
+              ),
+            ),
+          if (live && !listening && state.phase != LiveCaptionsPhase.stopping)
+            FilledButton.icon(
+              key: const ValueKey('live-resume'),
+              onPressed:
+                  state.busy ||
+                      !ref.watch(liveEngineCanStartProvider) ||
+                      (!state.systemEnabled && !state.micEnabled)
+                  ? null
+                  : () => unawaited(
+                      ref.read(liveCaptionsControllerProvider.notifier).start(),
+                    ),
+              icon: const Icon(EnjoyIcons.play, size: 16),
+              label: Text(
+                state.error != null
+                    ? l10n.liveRetryCapture
+                    : session.lines.isEmpty
+                    ? l10n.liveStart
+                    : l10n.liveContinue,
               ),
             ),
         ],

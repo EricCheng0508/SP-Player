@@ -13,6 +13,7 @@ import 'package:enjoy_player/features/ai/domain/llm_api_spec.dart';
 import 'package:enjoy_player/features/ai/domain/modality_byok_config.dart';
 import 'package:enjoy_player/features/ai/domain/modality_kind.dart';
 import 'package:enjoy_player/features/ai/domain/speech_byok_kind.dart';
+import 'package:enjoy_player/features/local_components/data/managed_llama_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeSecretStore implements ByokSecretStoreBase {
@@ -52,6 +53,255 @@ void main() {
   tearDown(() async {
     await db.close();
   });
+
+  const cloudA = AIServiceConfig(
+    provider: AIProvider.byok,
+    llmByok: LlmByokConfig(
+      apiSpec: LlmApiSpec.openAiCompatible,
+      baseUrl: 'https://proxy-a.invalid/v1',
+      model: 'model-a',
+      presetId: 'saved-a',
+    ),
+  );
+  const cloudB = AIServiceConfig(
+    provider: AIProvider.byok,
+    llmByok: LlmByokConfig(
+      apiSpec: LlmApiSpec.openAiCompatible,
+      baseUrl: 'https://proxy-b.invalid/v1',
+      model: 'model-b',
+    ),
+  );
+  const local = AIServiceConfig(
+    provider: AIProvider.byok,
+    llmByok: LlmByokConfig(
+      apiSpec: LlmApiSpec.openAiCompatible,
+      baseUrl: kLocalLlmBaseUrl,
+      model: kLocalLlmModelId,
+    ),
+  );
+
+  test(
+    'retained cloud protocol and endpoint survive local mode without persisting keys',
+    () async {
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudA,
+          apiKey: 'fixture-key-a',
+        )).isValid,
+        isTrue,
+      );
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: local,
+        )).isValid,
+        isTrue,
+      );
+      final loaded = await repo.load();
+      expect(loaded.llm.llmByok!.baseUrl, kLocalLlmBaseUrl);
+      expect(loaded.retainedCloudLlm, cloudA.llmByok);
+      final raw = await db.settingsDao.getValue(
+        SettingsKeys.aiModalityConfigsV1.name,
+      );
+      expect(raw, isNot(contains('fixture-key-a')));
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudA,
+        )).isValid,
+        isTrue,
+      );
+      expect((await repo.load()).llm.llmByok!.presetId, 'saved-a');
+    },
+  );
+
+  test(
+    'retained key cannot be reassigned to another endpoint without a new key',
+    () async {
+      await repo.saveModality(
+        modality: ModalityKind.llm,
+        config: cloudA,
+        apiKey: 'fixture-key-a',
+      );
+      await repo.saveModality(modality: ModalityKind.llm, config: local);
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudB,
+        )).isValid,
+        isFalse,
+      );
+      expect(await secrets.readApiKey(ModalityKind.llm), 'fixture-key-a');
+      expect((await repo.load()).retainedCloudLlm, cloudA.llmByok);
+      await repo.saveModality(
+        modality: ModalityKind.llm,
+        config: cloudB,
+        apiKey: 'fixture-key-b',
+      );
+      await repo.saveModality(modality: ModalityKind.llm, config: local);
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudA,
+        )).isValid,
+        isFalse,
+      );
+      expect(await secrets.readApiKey(ModalityKind.llm), 'fixture-key-b');
+      expect((await repo.load()).retainedCloudLlm, cloudB.llmByok);
+    },
+  );
+
+  test(
+    'removing LLM configuration also removes its retained association',
+    () async {
+      await repo.saveModality(
+        modality: ModalityKind.llm,
+        config: cloudA,
+        apiKey: 'fixture-key-a',
+      );
+      await repo.saveModality(modality: ModalityKind.llm, config: local);
+      await repo.removeByok(ModalityKind.llm);
+      expect((await repo.load()).retainedCloudLlm, isNull);
+      expect(await secrets.hasApiKey(ModalityKind.llm), isFalse);
+    },
+  );
+
+  test(
+    'a local placeholder never inherits an old cloud endpoint association',
+    () async {
+      await repo.saveModality(
+        modality: ModalityKind.llm,
+        config: cloudA,
+        apiKey: 'fixture-key-a',
+      );
+      await secrets.deleteApiKey(ModalityKind.llm);
+      await repo.saveModality(
+        modality: ModalityKind.llm,
+        config: local,
+        apiKey: 'local',
+      );
+      expect((await repo.load()).retainedCloudLlm, isNull);
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudA,
+        )).isValid,
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'unrelated modality saves preserve the retained cloud configuration',
+    () async {
+      await repo.saveModality(
+        modality: ModalityKind.llm,
+        config: cloudA,
+        apiKey: 'fixture-key-a',
+      );
+      await repo.saveModality(modality: ModalityKind.llm, config: local);
+      await repo.saveModality(
+        modality: ModalityKind.assessment,
+        config: const AIServiceConfig(
+          provider: AIProvider.byok,
+          speechByok: SpeechByokConfig(
+            kind: SpeechByokKind.azureSpeech,
+            region: 'eastus',
+          ),
+        ),
+        apiKey: 'fixture-assessment-key',
+      );
+      expect((await repo.load()).retainedCloudLlm, cloudA.llmByok);
+    },
+  );
+
+  test(
+    'legacy snapshots capture their active endpoint on the first local switch',
+    () async {
+      await secrets.writeApiKey(ModalityKind.llm, 'legacy-fixture-key');
+      await db.settingsDao.writeSetting(SettingsKeys.aiModalityConfigsV1, {
+        'llm': {
+          'provider': 'byok',
+          'llmByok': {
+            'apiSpec': cloudA.llmByok!.apiSpec.toJsonKey(),
+            'baseUrl': cloudA.llmByok!.baseUrl,
+            'model': 'model-a',
+          },
+        },
+      });
+      expect((await repo.load()).retainedCloudLlm, isNull);
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: local,
+        )).isValid,
+        isTrue,
+      );
+      expect(
+        (await repo.load()).retainedCloudLlm!.baseUrl,
+        cloudA.llmByok!.baseUrl,
+      );
+      expect(
+        (await repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudA,
+        )).isValid,
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'malformed optional retained metadata does not invalidate the active configuration',
+    () async {
+      await db.settingsDao.writeSetting(SettingsKeys.aiModalityConfigsV1, {
+        'llm': {
+          'provider': 'byok',
+          'llmByok': {
+            'apiSpec': cloudA.llmByok!.apiSpec.toJsonKey(),
+            'baseUrl': cloudA.llmByok!.baseUrl,
+            'model': 'model-a',
+          },
+        },
+        'retainedCloudLlm': {
+          'apiSpec': 1,
+          'baseUrl': ['bad'],
+          'model': null,
+        },
+      });
+      final loaded = await repo.load();
+      expect(loaded.llm.llmByok!.baseUrl, cloudA.llmByok!.baseUrl);
+      expect(loaded.retainedCloudLlm, isNull);
+    },
+  );
+
+  test(
+    'concurrent modality mutations merge instead of overwriting one another',
+    () async {
+      await Future.wait([
+        repo.saveModality(
+          modality: ModalityKind.llm,
+          config: cloudA,
+          apiKey: 'fixture-key-a',
+        ),
+        repo.saveModality(
+          modality: ModalityKind.assessment,
+          config: const AIServiceConfig(
+            provider: AIProvider.byok,
+            speechByok: SpeechByokConfig(
+              kind: SpeechByokKind.azureSpeech,
+              region: 'eastus',
+            ),
+          ),
+          apiKey: 'fixture-assessment-key',
+        ),
+      ]);
+      final loaded = await repo.load();
+      expect(loaded.llm.llmByok, cloudA.llmByok);
+      expect(loaded.assessment.speechByok!.region, 'eastus');
+    },
+  );
 
   test('load returns defaults when Drift key absent', () async {
     final configs = await repo.load();

@@ -3447,6 +3447,52 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get aiTranslationTitle => '字幕翻译与语言模型';
+
+  @override
+  String get liveCaptureFailed => '音频捕获失败';
+
+  @override
+  String get liveCapturePartialFailure => '部分音频来源启动失败，其余来源仍在监听';
+
+  @override
+  String get liveCaptureRetryHint =>
+      '请检查音频设备权限、是否可用或被占用；若缺少 sp_audio_capture.exe，请重新安装应用。重试将在当前会话继续监听，已有字幕会保留。';
+
+  @override
+  String get liveCaptureDetails => '捕获错误详情';
+
+  @override
+  String get liveRetryCapture => '重试监听';
+
+  @override
+  String get liveSourceRequired => '请至少勾选一个监听来源，再开始监听。';
+
+  @override
+  String get liveNoSources => '未选择来源';
+
+  @override
+  String get liveSourceSystem => '扬声器';
+
+  @override
+  String get liveSourceMic => '麦克风';
+
+  @override
+  String get liveListening => '监听中';
+
+  @override
+  String get liveStopped => '已停止';
+
+  @override
+  String get liveStart => '开始监听';
+
+  @override
+  String get liveContinue => '继续监听';
+
+  @override
+  String get liveStop => '停止';
+
+  @override
+  String get liveStopping => '正在停止…';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6539,4 +6585,50 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get aiTranslationTitle => '字幕翻译与语言模型';
+
+  @override
+  String get liveCaptureFailed => '音频捕获失败';
+
+  @override
+  String get liveCapturePartialFailure => '部分音频来源启动失败，其余来源仍在监听';
+
+  @override
+  String get liveCaptureRetryHint =>
+      '请检查音频设备权限、是否可用或被占用；若缺少 sp_audio_capture.exe，请重新安装应用。重试将在当前会话继续监听，已有字幕会保留。';
+
+  @override
+  String get liveCaptureDetails => '捕获错误详情';
+
+  @override
+  String get liveRetryCapture => '重试监听';
+
+  @override
+  String get liveSourceRequired => '请至少勾选一个监听来源，再开始监听。';
+
+  @override
+  String get liveNoSources => '未选择来源';
+
+  @override
+  String get liveSourceSystem => '扬声器';
+
+  @override
+  String get liveSourceMic => '麦克风';
+
+  @override
+  String get liveListening => '监听中';
+
+  @override
+  String get liveStopped => '已停止';
+
+  @override
+  String get liveStart => '开始监听';
+
+  @override
+  String get liveContinue => '继续监听';
+
+  @override
+  String get liveStop => '停止';
+
+  @override
+  String get liveStopping => '正在停止…';
 }

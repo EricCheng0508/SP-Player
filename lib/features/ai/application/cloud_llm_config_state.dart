@@ -33,6 +33,21 @@ bool cloudLlmEndpointMatches(String endpoint, LlmByokConfig? config) =>
     canonicalCloudLlmEndpoint(endpoint) ==
         canonicalCloudLlmEndpoint(config.baseUrl);
 
+LlmByokConfig? cloudLlmKeyOwnerFor(
+  String endpoint,
+  LlmByokConfig? active,
+  LlmByokConfig? retained,
+) {
+  for (final candidate in [active, retained]) {
+    if (candidate != null &&
+        !isLocalLlmEndpoint(candidate.baseUrl) &&
+        cloudLlmEndpointMatches(endpoint, candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 bool cloudLlmProfileMatches(CloudLlmProfile profile, LlmByokConfig? config) =>
     cloudLlmEndpointMatches(cloudLlmProfileBaseUrl(profile), config) &&
     profile.model.trim() == config!.model.trim();
@@ -42,11 +57,16 @@ class CloudLlmConfigState {
     required this.config,
     required this.configured,
     this.profile,
+    this.retainedCloudConfig,
   });
 
   final LlmByokConfig? config;
   final bool configured;
   final CloudLlmProfile? profile;
+  final LlmByokConfig? retainedCloudConfig;
+
+  LlmByokConfig? keyOwnerFor(String endpoint) =>
+      cloudLlmKeyOwnerFor(endpoint, config, retainedCloudConfig);
 
   bool get isLocal => config != null && isLocalLlmEndpoint(config!.baseUrl);
 
@@ -69,7 +89,8 @@ final cloudLlmConfigStateProvider = FutureProvider<CloudLlmConfigState>((
   final profilesFuture = ref.watch(cloudProfilesProvider.future);
   final secrets = ref.watch(byokSecretStoreProvider);
   await controller.hydrated;
-  final service = ref.read(aiModalityConfigCtrlProvider).llm;
+  final snapshot = ref.read(aiModalityConfigCtrlProvider);
+  final service = snapshot.llm;
   final config = service.llmByok;
   var hasReadableKey = false;
   try {
@@ -108,6 +129,7 @@ final cloudLlmConfigStateProvider = FutureProvider<CloudLlmConfigState>((
         !local &&
         validation.isValid,
     profile: matched,
+    retainedCloudConfig: snapshot.retainedCloudLlm,
   );
 });
 
@@ -126,11 +148,15 @@ class CloudLlmConfigActions {
   }) async {
     final controller = _ref.read(aiModalityConfigCtrlProvider.notifier);
     await controller.hydrated;
-    final current = _ref.read(aiModalityConfigCtrlProvider).llm.llmByok;
+    final snapshot = _ref.read(aiModalityConfigCtrlProvider);
     final endpoint = cloudLlmProfileBaseUrl(profile);
-    final sameEndpoint = cloudLlmEndpointMatches(endpoint, current);
+    final owner = cloudLlmKeyOwnerFor(
+      endpoint,
+      snapshot.llm.llmByok,
+      snapshot.retainedCloudLlm,
+    );
     var hasReadableKey = false;
-    if (sameEndpoint) {
+    if (owner != null) {
       try {
         hasReadableKey =
             (await _ref
@@ -146,10 +172,10 @@ class CloudLlmConfigActions {
     final config = AIServiceConfig(
       provider: AIProvider.byok,
       llmByok: LlmByokConfig(
-        apiSpec: sameEndpoint ? current!.apiSpec : LlmApiSpec.openAiCompatible,
+        apiSpec: owner?.apiSpec ?? LlmApiSpec.openAiCompatible,
         baseUrl: endpoint,
         model: profile.model.trim(),
-        presetId: sameEndpoint ? current!.presetId : null,
+        presetId: owner?.presetId,
       ),
     );
     final validation = const ByokConfigValidator().validate(

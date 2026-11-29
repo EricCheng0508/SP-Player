@@ -2417,5 +2417,20 @@
   "aiSettingsCloudTab": "Cloud",
   "aiSettingsLocalTab": "Local",
   "aiTranslationDescription": "Subtitle, dictionary and contextual translation share this configuration.",
-  "aiTranslationTitle": "Translation and language model"
+  "aiTranslationTitle": "Translation and language model",
+  "liveCaptureFailed": "Audio capture failed",
+  "liveCapturePartialFailure": "One audio source could not start; other sources are still listening",
+  "liveCaptureRetryHint": "Check audio device permissions and availability. If sp_audio_capture.exe is missing, reinstall the app. Retry to keep listening in this session; existing captions are kept.",
+  "liveCaptureDetails": "Capture error details",
+  "liveRetryCapture": "Retry listening",
+  "liveSourceRequired": "Select at least one audio source before listening.",
+  "liveNoSources": "No source selected",
+  "liveSourceSystem": "Speakers",
+  "liveSourceMic": "Microphone",
+  "liveListening": "Listening",
+  "liveStopped": "Stopped",
+  "liveStart": "Start listening",
+  "liveContinue": "Continue listening",
+  "liveStop": "Stop",
+  "liveStopping": "Stopping…"
 }

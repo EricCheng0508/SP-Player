@@ -94,6 +94,22 @@ Deleting the last profile does not bring legacy entries back or clear active
 API keys. Current, saved-only, invalid/key-missing and loading states remain
 separate. Disk-backed and real dialog-save tests cover the user operation.
 
+## Cloud return and model-list interaction
+
+Switching to managed local translation preserves the last cloud endpoint,
+model and API protocol in the existing modality snapshot, but stores no key in
+Drift. Returning to that endpoint can reuse its retained secret after restart.
+A different endpoint requires a new key; rotating the key updates the retained
+association. Removing LLM configuration clears both the key and association.
+Old snapshots are read without migration. Serialized repository mutations
+prevent concurrent modality saves from overwriting each other.
+
+Model-list requests use the same canonical loopback URL as Save and use.
+Endpoint, region or key changes invalidate both suggestions and pending results;
+returning to the list or closing the dialog prevents late success/error updates.
+A newer request keeps its own loading state when an older one completes.
+The shared application HTTP client is not closed by dialog dismissal.
+
 ## Failure handling and performance
 
 Unavailable FFmpeg, missing/corrupt models, engine identity mismatch, failed
@@ -189,3 +205,28 @@ installed files meet their exact expected lengths. A separate fresh real
 tokens download passed decoded-length and SHA-256 comparison against the
 original tokens; no encoder re-download was needed. Gzip responses are decoded
 before validating file bytes, never assembled as compressed Range fragments.
+
+## Live session lifecycle and recovery
+
+New-session, capture start/stop, source changes, deletion and recovery use one
+lifecycle queue. Deleting a session immediately invalidates its pending starts
+and callbacks, waits for capture release and queued saves, then removes it.
+Old capture or translation callbacks cannot restore a deleted or replaced
+session. A readiness failure while creating a new session releases the old
+capture before displaying an error; cleanup uses actual active resources.
+
+Disabling a source clears its meter. With no active sources, the page is idle,
+not listening. The current-source status reflects active/enabled inputs while
+historical session source metadata is preserved. Capture failures are displayed
+separately from model readiness, with expandable details and a retry action.
+
+The current session has stop/continue/retry controls independent of its caption
+count. Starting/stopping disables conflicting controls. Continuing preserves
+the existing transcript and session timeline, clears its ended-at timestamp on
+successful restart and does not silently enable unselected sources. Session IDs
+include microseconds so a deleted session is not reused by same-second creation.
+
+Fake-capture regressions cover pending start/save versus deletion, stale
+callbacks, readiness failure, final-source shutdown, fatal/native errors and
+stop/continue UI. Cloud model-request tests use fake keys and mock HTTP; no
+real microphone, capture process or user API is started by these regressions.

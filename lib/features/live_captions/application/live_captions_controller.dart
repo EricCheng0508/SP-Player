@@ -60,6 +60,8 @@ final liveCaptionCapturePathProvider = Provider<String?>(
 /// Phase of the whole page, coarse for the status pill.
 enum LiveCaptionsPhase { idle, starting, listening, stopping, error }
 
+enum LiveCaptionsErrorKind { capture, sourceRequired }
+
 final class LiveCaptionsState {
   const LiveCaptionsState({
     this.phase = LiveCaptionsPhase.idle,
@@ -67,6 +69,9 @@ final class LiveCaptionsState {
     this.error,
     this.systemEnabled = true,
     this.micEnabled = false,
+    this.systemActive = false,
+    this.micActive = false,
+    this.errorKind = LiveCaptionsErrorKind.capture,
     this.usingStreamingEngine = false,
     this.engine,
     this.translate = true,
@@ -78,6 +83,13 @@ final class LiveCaptionsState {
   final String? error;
   final bool systemEnabled;
   final bool micEnabled;
+  final bool systemActive;
+  final bool micActive;
+  final LiveCaptionsErrorKind errorKind;
+
+  bool get busy =>
+      phase == LiveCaptionsPhase.starting ||
+      phase == LiveCaptionsPhase.stopping;
 
   final bool usingStreamingEngine;
   final LiveCaptionEngine? engine;
@@ -89,15 +101,22 @@ final class LiveCaptionsState {
     String? error,
     bool? systemEnabled,
     bool? micEnabled,
+    bool? systemActive,
+    bool? micActive,
+    LiveCaptionsErrorKind? errorKind,
+    bool clearError = false,
     bool? translate,
     bool? usingStreamingEngine,
     LiveCaptionEngine? engine,
   }) => LiveCaptionsState(
     phase: phase ?? this.phase,
     session: session ?? this.session,
-    error: error,
+    error: clearError ? null : error ?? this.error,
     systemEnabled: systemEnabled ?? this.systemEnabled,
     micEnabled: micEnabled ?? this.micEnabled,
+    systemActive: systemActive ?? this.systemActive,
+    micActive: micActive ?? this.micActive,
+    errorKind: errorKind ?? this.errorKind,
     usingStreamingEngine: usingStreamingEngine ?? this.usingStreamingEngine,
     engine: engine ?? this.engine,
     translate: translate ?? this.translate,
@@ -110,10 +129,38 @@ final class LiveCaptionsState {
 @Riverpod(keepAlive: true)
 class LiveCaptionsController extends _$LiveCaptionsController {
   final _active = <LiveCaptionCapture>[];
+  bool _disposed = false;
   Future<void> _lifecycle = Future.value();
+  Future<void> _saves = Future.value();
+  final _deletingSessions = <String>{};
+  final _tokens = <Object>{};
+  final _runTokens = <LiveCaptionCapture, Object>{};
+
+  Future<void> _saveSession(LiveCaptionSession session) {
+    final store = ref.read(liveCaptionsStoreProvider);
+    final result = _saves.then((_) async {
+      if (_deletingSessions.contains(session.id)) return;
+      await store.save(session);
+    });
+    _saves = result.catchError((Object e, StackTrace st) {
+      _log.warning('live caption save failed: $e', e, st);
+    });
+    return _saves;
+  }
+
+  void _syncActive() {
+    if (_disposed || !ref.mounted) return;
+    state = state.copyWith(
+      systemActive: _active.any((r) => r.source == LiveCaptionSource.system),
+      micActive: _active.any((r) => r.source == LiveCaptionSource.mic),
+    );
+  }
 
   Future<void> _serialize(Future<void> Function() action) {
-    final result = _lifecycle.then((_) => action());
+    final result = _lifecycle.then((_) async {
+      if (_disposed || !ref.mounted) return;
+      await action();
+    });
     _lifecycle = result.catchError((Object e, StackTrace st) {
       _log.warning('live capture lifecycle failed: $e', e, st);
     });
@@ -131,6 +178,8 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   @override
   LiveCaptionsState build() {
     ref.onDispose(() {
+      _disposed = true;
+      _tokens.clear();
       unawaited(_stopAll());
       _translationTimer?.cancel();
     });
@@ -155,7 +204,7 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     final id =
         'live-'
         '${now.year}${two(now.month)}${two(now.day)}-'
-        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}-${now.microsecondsSinceEpoch}';
     return LiveCaptionSession(
       id: id,
       startedAt: now,
@@ -171,49 +220,71 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   /// stops the capture; a session with content is already persisted line by
   /// line, an empty one simply vanishes.
   Future<void> beginNewSession() => _serialize(() async {
-    await ref.read(liveEngineReadinessProvider.future);
-    final ready = await ref
-        .read(liveEngineReadinessProvider.notifier)
-        .refresh();
-    if (!ready.ready) {
-      state = state.copyWith(phase: LiveCaptionsPhase.error);
-      return;
+    if (_active.isNotEmpty) await _stop();
+    state = state.copyWith(phase: LiveCaptionsPhase.starting, clearError: true);
+    try {
+      await ref.read(liveEngineReadinessProvider.future);
+      final ready = await ref
+          .read(liveEngineReadinessProvider.notifier)
+          .refresh();
+      if (!ref.mounted) return;
+      if (!ready.ready) {
+        state = state.copyWith(
+          phase: LiveCaptionsPhase.error,
+          clearError: true,
+        );
+        return;
+      }
+      state = state.copyWith(
+        phase: LiveCaptionsPhase.idle,
+        session: _newSessionObject(),
+        clearError: true,
+      );
+    } on Object catch (e, st) {
+      _log.warning('live engine readiness failed: $e', e, st);
+      if (ref.mounted) {
+        state = state.copyWith(
+          phase: LiveCaptionsPhase.error,
+          clearError: true,
+        );
+      }
     }
-    if (_isRunning) await _stop();
-    state = state.copyWith(
-      phase: LiveCaptionsPhase.idle,
-      session: _newSessionObject(),
-      error: null,
-    );
   });
 
   /// Deletes a session. If it is the live one, capture stops first and the
   /// in-memory copy is dropped so the per-line opportunistic save cannot
   /// resurrect it right after the file was removed (the "delete does
   /// nothing" bug when the rail holds only the current session).
-  Future<void> deleteSession(LiveCaptionSession session) async {
-    final store = ref.read(liveCaptionsStoreProvider);
-    if (session.id == state.session?.id) {
-      if (_isRunning) {
+  Future<void> deleteSession(LiveCaptionSession session) {
+    _deletingSessions.add(session.id);
+    return _serialize(() async {
+      final store = ref.read(liveCaptionsStoreProvider);
+      if (session.id == state.session?.id) {
         state = state.copyWith(phase: LiveCaptionsPhase.stopping);
-        await _stopAll(); // no save — the file is about to be deleted
+        _tokens.clear();
+        _translationTimer?.cancel();
+        _translationTimer = null;
+        _translationQueue.clear();
+        await _stopAll();
+        await _saves;
+        await store.delete(session.id);
+        if (!ref.mounted) return;
+        state = LiveCaptionsState(
+          systemEnabled: state.systemEnabled,
+          micEnabled: state.micEnabled,
+          translate: state.translate,
+        );
+      } else {
+        await _saves;
+        await store.delete(session.id);
       }
-      await store.delete(session.id);
-      // Back to the empty guide; also resets error and keeps defaults.
-      state = LiveCaptionsState(
-        systemEnabled: state.systemEnabled,
-        micEnabled: state.micEnabled,
-        translate: state.translate,
-      );
-    } else {
-      await store.delete(session.id);
-    }
+    });
   }
 
   /// Enqueues a line for translation (batched). Chinese text passes through
   /// immediately; everything else waits ~0.5 s to group with neighbours.
   void queueTranslation(LiveCaptionLine line) {
-    if (!ref.read(liveCaptionsControllerProvider).translate) return;
+    if (!state.translate) return;
     if (cjkRatio(line.text) > 0.5) {
       line.translation = line.text;
       state = state.copyWith();
@@ -229,8 +300,14 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   Future<void> _drainTranslations() async {
     if (_translationDraining) return;
     _translationDraining = true;
+    final session = state.session;
+    bool current() =>
+        !_disposed &&
+        ref.mounted &&
+        identical(state.session, session) &&
+        !_deletingSessions.contains(session?.id);
     try {
-      while (_translationQueue.isNotEmpty) {
+      while (_translationQueue.isNotEmpty && current()) {
         final batch = _translationQueue.take(5).toList();
         _translationQueue.removeRange(0, batch.length);
         var done = false;
@@ -241,16 +318,18 @@ class LiveCaptionsController extends _$LiveCaptionsController {
           // Single line, or the batch response did not line up — fall back
           // to one request per line for this batch.
           for (final line in batch) {
+            if (!current()) return;
             if (line.translation != null) continue;
             await _translateSingle(line);
           }
         }
+        if (!current()) return;
         state = state.copyWith();
       }
     } finally {
       _translationDraining = false;
     }
-    if (_translationQueue.isNotEmpty) {
+    if (_translationQueue.isNotEmpty && current()) {
       _translationTimer ??= Timer(const Duration(milliseconds: 200), () {
         _translationTimer = null;
         unawaited(_drainTranslations());
@@ -334,30 +413,54 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   Future<void> _setSourceEnabled(LiveCaptionSource source, bool value) =>
       _serialize(() async {
+        final enabled = source == LiveCaptionSource.system
+            ? state.systemEnabled
+            : state.micEnabled;
+        if (value == enabled) return;
+        final running = _active.isNotEmpty;
         if (value) {
           await ref.read(liveEngineReadinessProvider.future);
           final ready = await ref
               .read(liveEngineReadinessProvider.notifier)
               .refresh();
           if (!ready.ready) {
-            if (_isRunning) await _stop();
+            if (_active.isNotEmpty) await _stop();
+            state = state.copyWith(
+              phase: LiveCaptionsPhase.error,
+              clearError: true,
+            );
             return;
           }
+        } else {
+          await _stopSource(source);
         }
-        final running = _isRunning;
-        if (running && !value) await _stopSource(source);
         state = source == LiveCaptionSource.system
             ? state.copyWith(systemEnabled: value)
             : state.copyWith(micEnabled: value);
-        if (running && value && !_active.any((r) => r.source == source)) {
+        if (running && !value && _active.isEmpty) {
+          await _stop();
+        } else if (running && value) {
+          state = state.copyWith(phase: LiveCaptionsPhase.starting);
           try {
             await _startSource(source);
+            if (!ref.mounted) return;
+            state = state.copyWith(
+              phase: LiveCaptionsPhase.listening,
+              clearError: true,
+            );
           } on Object catch (e, st) {
             _log.warning('capture source start failed: $e', e, st);
             await _stop();
-            state = state.copyWith(phase: LiveCaptionsPhase.error);
+            final captureFailure = ref.read(liveEngineCanStartProvider);
+            state = state.copyWith(
+              phase: LiveCaptionsPhase.error,
+              error: captureFailure ? e.toString() : null,
+              errorKind: LiveCaptionsErrorKind.capture,
+              clearError: !captureFailure,
+            );
           }
         }
+        _syncActive();
       });
 
   /// Bumps the state so UI-only mutations (收藏标记) repaint.
@@ -385,20 +488,43 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   /// Starts listening on the current session with the checked sources.
   Future<void> start() => _serialize(_start);
 
+  Future<void> retryCapture() => _serialize(() async {
+    if (_active.isNotEmpty) await _stop();
+    await _start();
+  });
+
   Future<void> _start() async {
-    if (_isRunning) return;
-    await ref.read(liveEngineReadinessProvider.future);
-    final readiness = await ref
-        .read(liveEngineReadinessProvider.notifier)
-        .refresh();
-    if (!readiness.ready) {
-      state = state.copyWith(phase: LiveCaptionsPhase.error);
+    if (_isRunning || state.phase == LiveCaptionsPhase.stopping) return;
+    if (_active.isNotEmpty) await _stop();
+    if (_deletingSessions.contains(state.session?.id)) return;
+    state = state.copyWith(phase: LiveCaptionsPhase.starting, clearError: true);
+    try {
+      await ref.read(liveEngineReadinessProvider.future);
+      final readiness = await ref
+          .read(liveEngineReadinessProvider.notifier)
+          .refresh();
+      if (!ref.mounted) return;
+      if (!readiness.ready) {
+        state = state.copyWith(
+          phase: LiveCaptionsPhase.error,
+          clearError: true,
+        );
+        return;
+      }
+      state = state.copyWith(
+        engine: readiness.engine,
+        usingStreamingEngine: true,
+      );
+    } on Object catch (e, st) {
+      _log.warning('live engine readiness failed: $e', e, st);
+      if (ref.mounted) {
+        state = state.copyWith(
+          phase: LiveCaptionsPhase.error,
+          clearError: true,
+        );
+      }
       return;
     }
-    state = state.copyWith(
-      engine: readiness.engine,
-      usingStreamingEngine: true,
-    );
     final sources = <LiveCaptionSource>[
       if (state.systemEnabled) LiveCaptionSource.system,
       if (state.micEnabled) LiveCaptionSource.mic,
@@ -406,65 +532,65 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     if (sources.isEmpty) {
       state = state.copyWith(
         phase: LiveCaptionsPhase.idle,
-        error: '请至少勾选一个监听来源',
+        error: 'noSourceSelected',
+        errorKind: LiveCaptionsErrorKind.sourceRequired,
       );
       return;
     }
     final session = state.session ?? _newSessionObject();
-    // Reflect the sources the run actually uses.
-    session.sources
-      ..clear()
-      ..addAll(sources);
-    session.translated = state.translate;
-    state = state.copyWith(
-      phase: LiveCaptionsPhase.starting,
-      session: session,
-      error: null,
-    );
-
-    var anyStarted = false;
+    state = state.copyWith(session: session);
     final failures = <String>[];
     for (final source in sources) {
+      if (!ref.mounted || _deletingSessions.contains(session.id)) return;
       try {
         await _startSource(source);
-        anyStarted = true;
       } on Object catch (e) {
         _log.warning('capture start failed for $source: $e');
+        if (!ref.mounted) return;
         if (!ref.read(liveEngineCanStartProvider)) {
           await _stopAll();
-          state = state.copyWith(phase: LiveCaptionsPhase.error);
+          state = state.copyWith(
+            phase: LiveCaptionsPhase.error,
+            clearError: true,
+          );
           return;
         }
-        failures.add(source == LiveCaptionSource.system ? '系统声音' : '麦克风');
+        failures.add(e.toString());
       }
     }
-    if (!anyStarted) {
+    if (!ref.mounted || _deletingSessions.contains(session.id)) return;
+    _syncActive();
+    if (_active.isEmpty) {
       state = state.copyWith(
-        phase: LiveCaptionsPhase.idle,
-        error:
-            '无法启动音频监听${failures.isEmpty ? '' : '（$failures）'}：'
-            '请确认应用目录中存在 sp_audio_capture.exe',
+        phase: LiveCaptionsPhase.error,
+        error: failures.join('\n'),
+        errorKind: LiveCaptionsErrorKind.capture,
       );
       return;
     }
-    state = state.copyWith(phase: LiveCaptionsPhase.listening);
-    if (failures.isNotEmpty) {
-      state = state.copyWith(error: '${failures.join('、')}启动失败，仅监听其余来源');
-    }
+    session.endedAt = null;
+    session.translated = session.translated || state.translate;
+    state = state.copyWith(
+      phase: LiveCaptionsPhase.listening,
+      error: failures.isEmpty ? null : failures.join('\n'),
+      errorKind: LiveCaptionsErrorKind.capture,
+      clearError: failures.isEmpty,
+    );
     _appendEvent('开始监听');
+    await _saveSession(session);
   }
 
   Future<void> stop() => _serialize(_stop);
 
   Future<void> _stop() async {
-    final wasRunning = _isRunning;
+    final wasRunning = _active.isNotEmpty || _isRunning;
     state = state.copyWith(phase: LiveCaptionsPhase.stopping);
     await _stopAll();
     final session = state.session;
     if (session != null && wasRunning) {
       _appendEvent('停止监听');
       session.endedAt = DateTime.now().toLocal();
-      await ref.read(liveCaptionsStoreProvider).save(session);
+      await _saveSession(session);
     }
     systemLevel.value = 0;
     micLevel.value = 0;
@@ -473,17 +599,30 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   Future<void> _stopAll() async {
     for (final run in List<LiveCaptionCapture>.from(_active)) {
-      await run.stop();
+      try {
+        await run.stop();
+      } finally {
+        _active.remove(run);
+        _tokens.remove(_runTokens.remove(run));
+      }
     }
-    _active.clear();
+    systemLevel.value = 0;
+    micLevel.value = 0;
+    _syncActive();
   }
 
   Future<void> _stopSource(LiveCaptionSource source) async {
     for (final run in List<LiveCaptionCapture>.from(_active)) {
       if (run.source != source) continue;
-      _active.remove(run);
-      await run.stop();
+      try {
+        await run.stop();
+      } finally {
+        _active.remove(run);
+        _tokens.remove(_runTokens.remove(run));
+      }
     }
+    (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
+    _syncActive();
   }
 
   Future<void> _startSource(LiveCaptionSource source) async {
@@ -509,48 +648,84 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     final levelSink = source == LiveCaptionSource.system
         ? systemLevel
         : micLevel;
-    final run = ref.read(liveCaptionCaptureFactoryProvider)(
-      ref: ref,
-      source: source,
-      startedAt: DateTime.now().toLocal(),
-      streaming: streaming,
-      onEngineFailure: (error) {
-        ref
-            .read(liveEngineReadinessProvider.notifier)
-            .markFailed(engine, error);
-        unawaited(
-          _serialize(() async {
-            await _stop();
-            state = state.copyWith(phase: LiveCaptionsPhase.error);
-          }),
-        );
-      },
-      onLine: (line) {
-        _appendLine(line);
-        queueTranslation(line);
-      },
-      onLevel: (rms) {
-        // Smooth + map to a 0..1 bar (silence threshold ≈ 350 RMS).
-        final normalized = (rms / 3000).clamp(0.0, 1.0);
-        levelSink.value = math.max(levelSink.value * 0.55, normalized);
-      },
-      onFatal: (message) {
-        unawaited(
-          _serialize(() async {
-            await _stop();
-            state = state.copyWith(
-              phase: LiveCaptionsPhase.error,
-              error: message,
-            );
-          }),
-        );
-      },
-    );
+    final token = Object();
+    _tokens.add(token);
+    bool current() =>
+        ref.mounted &&
+        _tokens.contains(token) &&
+        identical(state.session, session) &&
+        !_deletingSessions.contains(session.id);
+    LiveCaptionCapture? run;
     try {
+      run = ref.read(liveCaptionCaptureFactoryProvider)(
+        ref: ref,
+        source: source,
+        startedAt: session.startedAt,
+        streaming: streaming,
+        onEngineFailure: (error) {
+          if (!current()) return;
+          ref
+              .read(liveEngineReadinessProvider.notifier)
+              .markFailed(engine, error);
+          unawaited(
+            _serialize(() async {
+              if (!current()) return;
+              await _stop();
+              if (ref.mounted) {
+                state = state.copyWith(
+                  phase: LiveCaptionsPhase.error,
+                  clearError: true,
+                );
+              }
+            }),
+          );
+        },
+        onLine: (line) {
+          if (!current()) return;
+          _appendLine(line);
+          queueTranslation(line);
+        },
+        onLevel: (rms) {
+          if (!current()) return;
+          final normalized = (rms / 3000).clamp(0.0, 1.0);
+          levelSink.value = math.max(levelSink.value * 0.55, normalized);
+        },
+        onFatal: (message) {
+          if (!current()) return;
+          unawaited(
+            _serialize(() async {
+              if (!current()) return;
+              await _stop();
+              if (ref.mounted) {
+                state = state.copyWith(
+                  phase: LiveCaptionsPhase.error,
+                  error: message,
+                  errorKind: LiveCaptionsErrorKind.capture,
+                );
+              }
+            }),
+          );
+        },
+      );
       await run.start(exePath);
+      if (!current()) {
+        await run.stop();
+        _tokens.remove(token);
+        levelSink.value = 0;
+        return;
+      }
       _active.add(run);
+      _runTokens[run] = token;
+      if (!session.sources.contains(source)) session.sources.add(source);
+      _syncActive();
     } on Object {
-      streaming.close();
+      _tokens.remove(token);
+      levelSink.value = 0;
+      if (run != null) {
+        await run.stop();
+      } else {
+        streaming.close();
+      }
       rethrow;
     }
   }
@@ -575,7 +750,7 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     }
     session.lines.add(line);
     // Persist opportunistically; files are small so every line is fine.
-    ref.read(liveCaptionsStoreProvider).save(session);
+    unawaited(_saveSession(session));
     // Session is mutated in place; bump state identity so listeners rebuild.
     state = state.copyWith();
   }

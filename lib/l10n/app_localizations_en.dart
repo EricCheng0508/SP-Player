@@ -3629,4 +3629,52 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aiTranslationTitle => 'Translation and language model';
+
+  @override
+  String get liveCaptureFailed => 'Audio capture failed';
+
+  @override
+  String get liveCapturePartialFailure =>
+      'One audio source could not start; other sources are still listening';
+
+  @override
+  String get liveCaptureRetryHint =>
+      'Check audio device permissions and availability. If sp_audio_capture.exe is missing, reinstall the app. Retry to keep listening in this session; existing captions are kept.';
+
+  @override
+  String get liveCaptureDetails => 'Capture error details';
+
+  @override
+  String get liveRetryCapture => 'Retry listening';
+
+  @override
+  String get liveSourceRequired =>
+      'Select at least one audio source before listening.';
+
+  @override
+  String get liveNoSources => 'No source selected';
+
+  @override
+  String get liveSourceSystem => 'Speakers';
+
+  @override
+  String get liveSourceMic => 'Microphone';
+
+  @override
+  String get liveListening => 'Listening';
+
+  @override
+  String get liveStopped => 'Stopped';
+
+  @override
+  String get liveStart => 'Start listening';
+
+  @override
+  String get liveContinue => 'Continue listening';
+
+  @override
+  String get liveStop => 'Stop';
+
+  @override
+  String get liveStopping => 'Stopping…';
 }

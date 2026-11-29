@@ -237,6 +237,32 @@ void main() {
   );
 
   test(
+    'retained cloud key and endpoint survive local mode and disk restart',
+    () async {
+      final result = await container
+          .read(cloudLlmConfigActionsProvider)
+          .apply(_bare, apiKey: 'restart-fixture-key');
+      expect(result.isValid, isTrue);
+      expect(
+        (await container.read(cloudLlmConfigActionsProvider).useLocal())
+            .isValid,
+        isTrue,
+      );
+      expect((await state()).isLocal, isTrue);
+      await close();
+      open();
+      expect((await state()).isLocal, isTrue);
+      expect(
+        (await container.read(cloudLlmConfigActionsProvider).apply(_bare))
+            .isValid,
+        isTrue,
+      );
+      expect((await state()).configured, isTrue);
+      expect(await secrets.readApiKey(ModalityKind.llm), 'restart-fixture-key');
+    },
+  );
+
+  test(
     'bare loopback API saves and reads back as configured after reopening disk DBs',
     () async {
       final result = await container

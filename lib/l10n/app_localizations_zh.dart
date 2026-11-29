@@ -3493,6 +3493,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get liveStopping => '正在停止…';
+
+  @override
+  String get aiCloudSavedInactive => '已保存 · 尚未使用';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6631,4 +6634,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get liveStopping => '正在停止…';
+
+  @override
+  String get aiCloudSavedInactive => '已保存 · 尚未使用';
 }

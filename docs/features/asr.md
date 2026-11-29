@@ -230,3 +230,24 @@ Fake-capture regressions cover pending start/save versus deletion, stale
 callbacks, readiness failure, final-source shutdown, fatal/native errors and
 stop/continue UI. Cloud model-request tests use fake keys and mock HTTP; no
 real microphone, capture process or user API is started by these regressions.
+
+## Cloud selector activation
+
+The Cloud segment activates the retained cloud configuration when one exists;
+it is not merely a view switch. The Local segment activates managed local
+translation. Neither segment starts an API request, and a new endpoint never
+inherits an unrelated key. With no retained cloud configuration, Cloud opens
+its configuration pane without pretending to have activated a provider.
+
+Saved-but-inactive configuration is displayed separately from active and
+unconfigured states. A saved entry with an unreadable key retains its endpoint
+and model in the card, reports that it is not in use and shows the activation
+failure; it is never shown as configured. During asynchronous refresh, the
+previous selection remains visible and conflicting switches are disabled.
+
+The regression reopens distinct disk databases with a saved cloud profile and
+active managed-local configuration, then invokes the actual segment callback.
+A separate diagnostic replay used copies of the local user's databases with a
+placeholder readable-key backend, without reading or changing real secrets,
+opening the player or calling the API. The copies reproduced the saved/local
+state and verified activation of the retained endpoint through the outer UI.

@@ -2432,5 +2432,6 @@
   "liveStart": "Start listening",
   "liveContinue": "Continue listening",
   "liveStop": "Stop",
-  "liveStopping": "Stopping…"
+  "liveStopping": "Stopping…",
+  "aiCloudSavedInactive": "Saved · not in use"
 }

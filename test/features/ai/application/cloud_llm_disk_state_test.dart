@@ -236,6 +236,133 @@ void main() {
     },
   );
 
+  testWidgets(
+    'cloud tab restores a saved cloud configuration after local mode and restart',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final l10n = await AppLocalizations.delegate.load(
+        const Locale('zh', 'CN'),
+      );
+      await tester.runAsync(() async {
+        await container
+            .read(cloudLlmConfigActionsProvider)
+            .apply(_bare, apiKey: 'saved-cloud-fixture-key');
+        await device.settingsDao.writeSetting(
+          SettingsKeys.aiCloudProfilesV1,
+          jsonEncode(const CloudProfiles(llm: [_bare]).toJson()),
+        );
+        await container.read(cloudLlmConfigActionsProvider).useLocal();
+        await close();
+        open();
+        expect((await state()).isLocal, isTrue);
+        expect(
+          (await container.read(cloudProfilesProvider.future)).llm,
+          hasLength(1),
+        );
+      });
+      final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF7B61FF));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('zh', 'CN'),
+            theme: ThemeData(
+              colorScheme: scheme,
+              extensions: [EnjoyThemeTokens.build(scheme)],
+            ),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: AiEnginesBody()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final selector = tester.widget<EnjoySegmentedControl<bool>>(
+        find.byType(EnjoySegmentedControl<bool>).first,
+      );
+      expect(selector.value, isTrue);
+      await tester.runAsync(() async {
+        selector.onChanged!(false);
+        for (var attempt = 0; attempt < 30; attempt++) {
+          if ((await state()).configured) break;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          (await state()).configured,
+          isTrue,
+          reason:
+              'The cloud tab must activate the saved endpoint, not only display an unconfigured pane',
+        );
+        expect(
+          await secrets.readApiKey(ModalityKind.llm),
+          'saved-cloud-fixture-key',
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.cloudLlmConfigured), findsOneWidget);
+      expect(find.textContaining('127.0.0.1:3425'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a saved cloud entry without a readable key is not reported as activated',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final l10n = await AppLocalizations.delegate.load(
+        const Locale('zh', 'CN'),
+      );
+      await tester.runAsync(() async {
+        await container
+            .read(cloudLlmConfigActionsProvider)
+            .apply(_bare, apiKey: 'fixture-key');
+        await container.read(cloudLlmConfigActionsProvider).useLocal();
+        await secrets.deleteApiKey(ModalityKind.llm);
+        container.invalidate(cloudLlmConfigStateProvider);
+        await state();
+      });
+      final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF7B61FF));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('zh', 'CN'),
+            theme: ThemeData(
+              colorScheme: scheme,
+              extensions: [EnjoyThemeTokens.build(scheme)],
+            ),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: AiEnginesBody()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final selector = tester.widget<EnjoySegmentedControl<bool>>(
+        find.byType(EnjoySegmentedControl<bool>).first,
+      );
+      await tester.runAsync(() async {
+        selector.onChanged!(false);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect((await state()).configured, isFalse);
+        expect((await state()).isLocal, isTrue);
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.aiCloudSavedInactive), findsOneWidget);
+      expect(find.text(l10n.cloudLlmConfigured), findsNothing);
+      expect(find.textContaining('127.0.0.1:3425'), findsOneWidget);
+    },
+  );
+
   test(
     'retained cloud key and endpoint survive local mode and disk restart',
     () async {

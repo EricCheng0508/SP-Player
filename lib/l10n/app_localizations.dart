@@ -6602,6 +6602,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Stopping…'**
   String get liveStopping;
+
+  /// No description provided for @aiCloudSavedInactive.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved · not in use'**
+  String get aiCloudSavedInactive;
 }
 
 class _AppLocalizationsDelegate

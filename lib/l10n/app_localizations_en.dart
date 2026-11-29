@@ -3677,4 +3677,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get liveStopping => 'Stopping…';
+
+  @override
+  String get aiCloudSavedInactive => 'Saved · not in use';
 }

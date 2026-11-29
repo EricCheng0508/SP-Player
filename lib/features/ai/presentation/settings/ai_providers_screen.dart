@@ -11,6 +11,8 @@ import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_page.dart';
 import 'package:enjoy_player/features/ai/application/ai_modality_config_controller.dart';
 import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
+import 'package:enjoy_player/features/ai/data/cloud_profiles_repository.dart';
+import 'package:enjoy_player/features/ai/domain/cloud_profile.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/byok_validation_messages.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/widgets/asr_local_components.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/widgets/cloud_profile_dialog.dart';
@@ -38,6 +40,49 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
     );
     if (!mounted || selection?.llm == null) return;
     setState(() => _cloudPaneOverride = true);
+  }
+
+  Future<void> _useCloudTranslation() async {
+    if (_applying) return;
+    final current = ref.read(cloudLlmConfigStateProvider).value;
+    final saved = current?.retainedCloudConfig;
+    if (current?.configured == true || saved == null) {
+      setState(() => _cloudPaneOverride = true);
+      return;
+    }
+    setState(() => _applying = true);
+    try {
+      final result = await ref
+          .read(cloudLlmConfigActionsProvider)
+          .apply(
+            CloudLlmProfile(
+              id: 'retained-cloud',
+              name: '',
+              endpoint: saved.baseUrl,
+              model: saved.model,
+            ),
+          );
+      if (!mounted) return;
+      setState(() => _cloudPaneOverride = true);
+      if (!result.isValid) {
+        AppNotice.error(
+          context,
+          formatByokValidationErrors(
+            AppLocalizations.of(context)!,
+            result.errors,
+          ),
+        );
+      }
+    } on Object {
+      if (mounted) {
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.errorGenericLoadFailed,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
   }
 
   Future<void> _useLocalTranslation() async {
@@ -74,7 +119,19 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final cloudState = ref.watch(cloudLlmConfigStateProvider);
-    final state = cloudState.isLoading ? null : cloudState.asData?.value;
+    final state = cloudState.value;
+    final savedProfiles =
+        ref.watch(cloudProfilesProvider).value?.llm ??
+        const <CloudLlmProfile>[];
+    final savedConfig = state?.retainedCloudConfig;
+    final savedSummary = savedConfig == null
+        ? savedProfiles.isEmpty
+              ? null
+              : savedProfiles.first.summary
+        : '${canonicalCloudLlmEndpoint(savedConfig.baseUrl)} · ${savedConfig.model}';
+    final savedInactive =
+        (state?.isLocal == true || state?.config == null) &&
+        savedSummary != null;
     ref.listen(aiModalityConfigCtrlProvider, (_, _) {
       if (_cloudPaneOverride != null) setState(() => _cloudPaneOverride = null);
     });
@@ -97,14 +154,15 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
             title: l10n.aiTranslationTitle,
             subtitle: l10n.aiTranslationDescription,
             isLocal: !mtCloud,
-            onChanged: (local) async {
-              if (_applying || cloudState.isLoading) return;
-              if (local) {
-                await _useLocalTranslation();
-              } else {
-                setState(() => _cloudPaneOverride = true);
-              }
-            },
+            onChanged: _applying || cloudState.isLoading
+                ? null
+                : (local) async {
+                    if (local) {
+                      await _useLocalTranslation();
+                    } else {
+                      await _useCloudTranslation();
+                    }
+                  },
             localBody: cloudState.isLoading
                 ? Text(l10n.loading)
                 : cloudState.hasError
@@ -132,12 +190,18 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                   ? l10n.loading
                   : cloudState.hasError
                   ? l10n.errorGenericLoadFailed
-                  : state?.summary ?? l10n.aiCloudLlmUnconfiguredHint,
+                  : state?.summary ??
+                        savedSummary ??
+                        l10n.aiCloudLlmUnconfiguredHint,
               configured: state?.configured ?? false,
               status: cloudState.isLoading
                   ? l10n.loading
+                  : cloudState.hasError
+                  ? l10n.errorGenericLoadFailed
                   : state?.configured == true
                   ? l10n.cloudLlmConfigured
+                  : savedInactive
+                  ? l10n.aiCloudSavedInactive
                   : l10n.cloudLlmNotConfigured,
               onTap: _applying ? null : _pickLlm,
             ),
@@ -386,7 +450,7 @@ class _EngineSection extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool isLocal;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
   final Widget localBody;
   final Widget cloudBody;
 

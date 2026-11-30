@@ -721,4 +721,25 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('tapping 新会话 enters the session view immediately', (
+    tester,
+  ) async {
+    await f.pump(tester, sessionView: false);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('新会话'));
+      await f.flush();
+    });
+    await f.waitFor(
+      tester,
+      () => f.container.read(liveCaptionsViewingIdProvider) != null,
+    );
+    expect(
+      f.container.read(liveCaptionsViewingIdProvider),
+      f.state.session?.id,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('开始监听系统声音或麦克风'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

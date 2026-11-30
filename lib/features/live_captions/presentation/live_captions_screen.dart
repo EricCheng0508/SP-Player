@@ -194,21 +194,24 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
                 liveCaptionsControllerProvider.notifier,
               );
               await notifier.beginNewSession();
-              if (!mounted ||
-                  ref.read(liveCaptionsControllerProvider).phase !=
-                      LiveCaptionsPhase.idle) {
-                return;
-              }
-              await notifier.start();
-              if (!mounted ||
-                  ref.read(liveCaptionsControllerProvider).session == null) {
-                return;
-              }
-              // 直接跳进会话视图（用户点新会话就该立刻进入）。
-              ref.read(liveCaptionsViewingIdProvider.notifier).state = ref
+              if (!mounted) return;
+              // Enter the session the moment it exists. Tapping 新会话 must
+              // never leave the user on the history list waiting to tap in,
+              // and a start failure is reported inside the session view.
+              final sessionId = ref
                   .read(liveCaptionsControllerProvider)
                   .session
                   ?.id;
+              if (sessionId != null) {
+                ref.read(liveCaptionsViewingIdProvider.notifier).state =
+                    sessionId;
+              }
+              if (ref.read(liveCaptionsControllerProvider).phase !=
+                  LiveCaptionsPhase.idle) {
+                await historyNotifier.reload();
+                return;
+              }
+              await notifier.start();
               await historyNotifier.reload();
             }());
           },

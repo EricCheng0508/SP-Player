@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/notices/app_notice.dart';
+import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_modal.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import '../application/transcript_fetch_controller.dart';
@@ -51,5 +52,22 @@ Future<void> confirmAndDeleteTranscriptTrack(
     destructive: true,
   );
   if (confirmed != true) return;
-  await ref.read(transcriptRepositoryProvider).deleteTranscript(track.id);
+  try {
+    final deleted = await ref
+        .read(transcriptRepositoryProvider)
+        .deleteTranscript(track.id);
+    if (!context.mounted) return;
+    if (!deleted) {
+      // The row is gone from the store already, or the picker held a stale id.
+      // Surface it instead of leaving the track on screen with no explanation.
+      AppNotice.error(context, l10n.errorGenericLoadFailed);
+    }
+  } on Object catch (error, stack) {
+    logNamed(
+      'transcript',
+    ).warning('delete track failed: ${track.id}', error, stack);
+    if (context.mounted) {
+      AppNotice.error(context, l10n.errorGenericLoadFailed);
+    }
+  }
 }

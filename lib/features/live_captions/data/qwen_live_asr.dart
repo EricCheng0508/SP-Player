@@ -51,6 +51,44 @@ final class QwenLiveAsr implements LiveStreamingAsr {
             body: jsonEncode({'language': langTag}),
           )
           .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 409) {
+        // A previous session survived (window closed mid-session, cancelled
+        // capture, or an app restart). Clear it and retry once instead of
+        // reporting the engine as failed.
+        _log.warning(
+          'live session busy: ${response.body}; stopping the stale session '
+          'and retrying once',
+        );
+        try {
+          await resolved.client
+              .post(
+                Uri.parse('${resolved.baseUrl}/live/stop'),
+                headers: resolved.headers,
+              )
+              .timeout(const Duration(seconds: 8));
+        } on Object catch (error) {
+          _log.fine('stale live session stop failed: $error');
+        }
+        final retried = await resolved.client
+            .post(
+              Uri.parse('${resolved.baseUrl}/live/start'),
+              headers: {
+                ...resolved.headers,
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({'language': langTag}),
+            )
+            .timeout(const Duration(seconds: 20));
+        if (retried.statusCode != 200) {
+          _log.warning(
+            'live session still rejected after retry: ${retried.statusCode} '
+            '${retried.body}',
+          );
+          return null;
+        }
+        _log.info('live session started after clearing a stale session');
+        return QwenLiveAsr._(resolved, onPartial, onFinal, onFatal);
+      }
       if (response.statusCode != 200) {
         _log.warning(
           'live session rejected: ${response.statusCode} '

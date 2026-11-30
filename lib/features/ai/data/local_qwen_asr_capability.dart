@@ -131,7 +131,7 @@ final class LocalQwenAsrCapability implements AsrCapability {
       if (warnings is List && warnings.isNotEmpty) {
         logNamed('local.qwen').warning('native degradation: $warnings');
       }
-      final result = AsrResult.fromJson(map);
+      final result = AsrResult.fromJson(map).withRepairedWordTimings();
       result.validateRequiredWordTimings();
       logNamed('local.qwen').info(
         'native transcription and alignment completed: segments=${result.segments?.length ?? 0}',

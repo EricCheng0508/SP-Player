@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:enjoy_player/core/json/json_cast.dart';
 
 /// Whisper-style JSON response (keys camelCase after [ApiClient] decode).
@@ -38,6 +40,85 @@ final class AsrResult {
   final String? alignment;
 
   bool get requiresWordTimings => engine == 'qwen3-asr-wgpu';
+
+  /// Fills in cue/word timings a degraded alignment pass could not produce.
+  ///
+  /// Real recordings make the aligner drop windows (`aligned_text_mismatch`);
+  /// the native service then emits pseudo words, but a window can still arrive
+  /// with gaps. Distributing the cue text across its own span keeps the whole
+  /// transcript usable instead of failing the job on one bad window.
+  AsrResult withRepairedWordTimings() {
+    final cues = segments;
+    if (cues == null || cues.isEmpty) return this;
+    final repaired = <AsrSegment>[];
+    var previousEnd = 0.0;
+    for (final cue in cues) {
+      final start = math.max(
+        cue.start.isFinite && cue.start > 0 ? cue.start : previousEnd,
+        previousEnd,
+      );
+      final end = cue.end.isFinite && cue.end > start ? cue.end : start + 0.6;
+      final words = _repairedWords(cue, start, end);
+      repaired.add(
+        AsrSegment(start: start, end: end, text: cue.text, words: words),
+      );
+      previousEnd = words.isEmpty ? end : words.last.end;
+    }
+    return AsrResult(
+      text: text,
+      segments: repaired,
+      language: language,
+      duration: duration,
+      wordCount: wordCount,
+      engine: engine,
+      alignment: alignment,
+    );
+  }
+
+  static List<AsrWord> _repairedWords(
+    AsrSegment cue,
+    double start,
+    double end,
+  ) {
+    final usable = <AsrWord>[];
+    var cursor = start;
+    for (final word in cue.words ?? const <AsrWord>[]) {
+      if (word.word.trim().isEmpty ||
+          !word.start.isFinite ||
+          !word.end.isFinite) {
+        continue;
+      }
+      final wordStart = math.max(word.start, cursor);
+      final wordEnd = math.min(word.end, end);
+      if (wordEnd - wordStart < 0.02) continue;
+      usable.add(AsrWord(word: word.word, start: wordStart, end: wordEnd));
+      cursor = wordEnd;
+    }
+    if (usable.isNotEmpty) return usable;
+
+    final tokens = cue.text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) return const <AsrWord>[];
+    final weights = tokens.map((token) => math.max(1, token.length)).toList();
+    final total = weights.fold<int>(0, (sum, weight) => sum + weight);
+    final span = end - start;
+    final built = <AsrWord>[];
+    var tokenCursor = start;
+    for (var i = 0; i < tokens.length; i++) {
+      final isLast = i == tokens.length - 1;
+      var tokenEnd = isLast ? end : tokenCursor + span * weights[i] / total;
+      if (tokenEnd - tokenCursor < 0.02) {
+        tokenEnd = math.min(end, tokenCursor + 0.02);
+      }
+      if (tokenEnd <= tokenCursor) break;
+      built.add(AsrWord(word: tokens[i], start: tokenCursor, end: tokenEnd));
+      tokenCursor = tokenEnd;
+    }
+    return built;
+  }
 
   void validateRequiredWordTimings() {
     if (!requiresWordTimings) return;

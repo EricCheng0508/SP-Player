@@ -83,9 +83,9 @@ Future<void> _ensure() async {
         '本地组件).',
       );
     }
-    await _spawn(exe, any.first.path);
+    await _spawnChecked(exe, any.first.path);
   } else {
-    await _spawn(exe, gguf.path);
+    await _spawnChecked(exe, gguf.path);
   }
 
   // Model load (2.5 GB into VRAM) can take a minute on slow disks.
@@ -97,6 +97,40 @@ Future<void> _ensure() async {
     }
   }
   throw TimeoutException('llama-server did not become ready in 120s');
+}
+
+/// Verifies the model is whole and the port is free before spawning.
+///
+/// A truncated GGUF or a foreign listener on 8760 both make llama-server exit
+/// straight away; without these checks the caller waits the full readiness
+/// budget and reports a generic timeout instead of the real cause.
+Future<void> _spawnChecked(String exe, String modelPath) async {
+  final spec = specOf(ComponentKind.mtModel);
+  final expected = spec.files.first.expectedBytes ?? spec.files.first.minBytes;
+  final actual = File(modelPath).lengthSync();
+  if (actual < expected) {
+    throw StateError(
+      'Local translation model is incomplete (${actual ~/ (1024 * 1024)} MB '
+      'of ${expected ~/ (1024 * 1024)} MB). Re-download it in Settings → '
+      '本地组件.',
+    );
+  }
+  if (await _portInUse()) {
+    throw StateError(
+      'Port 8760 is already used by another process. Close it and retry.',
+    );
+  }
+  await _spawn(exe, modelPath);
+}
+
+Future<bool> _portInUse() async {
+  try {
+    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 8760);
+    await socket.close();
+    return false;
+  } on SocketException {
+    return true;
+  }
 }
 
 Future<void> _spawn(String exe, String modelPath) async {
@@ -111,6 +145,11 @@ Future<void> _spawn(String exe, String modelPath) async {
     '127.0.0.1',
     _kGpuLayers,
     '99',
+    // TranslateGemma embeds a Gemma template whose content must be an
+    // iterable of typed parts; llama-server's automatic parser rejects it and
+    // exits during model load, which surfaced as a 120 s readiness timeout.
+    // Jinja off keeps the OpenAI-compatible chat endpoint usable.
+    '--no-jinja',
   ], workingDirectory: File(exe).parent.path);
 }
 

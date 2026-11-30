@@ -3477,6 +3477,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get aiCloudSavedInactive => '已保存 · 尚未使用';
+
+  @override
+  String get localComponentNotPublished => '暂未发布';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6592,4 +6595,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get aiCloudSavedInactive => '已保存 · 尚未使用';
+
+  @override
+  String get localComponentNotPublished => '暂未发布';
 }

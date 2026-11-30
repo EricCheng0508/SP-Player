@@ -154,19 +154,6 @@ void main() {
         {..._response(), 'alignment': 'other'},
         {..._response(), 'engine': 'whisper'},
         {..._response(), 'segments': 'malformed'},
-        {
-          ..._response(),
-          'segments': [
-            {
-              'start': 0,
-              'end': 1,
-              'text': 'word',
-              'words': [
-                {'word': 'word', 'start': 0, 'end': 0},
-              ],
-            },
-          ],
-        },
       ];
       for (final response in invalid) {
         handler = (req) async => http.Response(
@@ -383,6 +370,36 @@ void main() {
         ComponentKind.qwenAsrModel,
         ComponentKind.qwenAlignerModel,
       ]);
+    },
+  );
+  test(
+    'repairs a zero-length native word instead of failing the job',
+    () async {
+      handler = (req) async => http.Response(
+        jsonEncode(
+          req.url.path == '/health'
+              ? health()
+              : {
+                  ..._response(),
+                  'segments': [
+                    {
+                      'start': 0,
+                      'end': 1,
+                      'text': 'word',
+                      'words': [
+                        {'word': 'word', 'start': 0, 'end': 0},
+                      ],
+                    },
+                  ],
+                },
+        ),
+        200,
+      );
+
+      final result = await capability().transcribe(request);
+      final words = result.segments!.single.words!;
+      expect(words, hasLength(1));
+      expect(words.single.end, greaterThan(words.single.start));
     },
   );
 }

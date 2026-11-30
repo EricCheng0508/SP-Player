@@ -430,6 +430,13 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
                   icon: const Icon(EnjoyIcons.delete),
                   onPressed: () => _deleteUnit(unit),
                 )
+              else if (!unit.specs.any((spec) => spec.available))
+                Text(
+                  l10n.localComponentNotPublished,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                )
               else
                 FilledButton.tonal(
                   onPressed: _checking ? null : () => _installUnit(unit),

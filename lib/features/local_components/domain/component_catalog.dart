@@ -77,6 +77,7 @@ final class ComponentSpec {
     this.uiGroupLabel,
     this.uiGroupSizeHint,
     this.uiGroupNote,
+    this.available = true,
   });
 
   final ComponentKind kind;
@@ -100,6 +101,12 @@ final class ComponentSpec {
   bool get isBundled => bundledEntry != null;
 
   final bool extract;
+
+  /// Whether the download host actually publishes [files].
+  ///
+  /// Optional packs whose engine release is not out yet must not offer an
+  /// install button: the request 404s at 0 B and looks like a broken download.
+  final bool available;
 
   /// Human size hint for the wizard, e.g. `约 3.2 GB`.
   final String sizeHint;
@@ -325,6 +332,7 @@ const kComponentSpecs = <ComponentSpec>[
     extract: true,
     archiveEntry: 'sp-demucs-server.exe',
     optional: true,
+    available: false,
     files: [
       // TODO(components-v2): engine pack (demucs-wgpu + weights, ~84 MB).
       ComponentFile(
@@ -344,6 +352,7 @@ const kComponentSpecs = <ComponentSpec>[
     extract: true,
     archiveEntry: 'sp-ctc-aligner.exe',
     optional: true,
+    available: false,
     uiGroupId: 'ctcAligner',
     uiGroupLabel: '台本对齐',
     uiGroupSizeHint: '约 1.4 GB',

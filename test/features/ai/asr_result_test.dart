@@ -91,4 +91,61 @@ void main() {
     final r = AsrResult.fromJson(json);
     expect(r.language, 'fr');
   });
+  test('repairs a cue whose alignment degraded to no words', () {
+    const raw = AsrResult(
+      text: 'hello world again',
+      engine: 'qwen3-asr-wgpu',
+      alignment: 'qwen3-forced-aligner-ultra',
+      segments: [
+        AsrSegment(start: 1, end: 2, text: 'hello world', words: []),
+        AsrSegment(
+          start: 2.5,
+          end: 3,
+          text: 'again',
+          words: [AsrWord(word: 'again', start: 2.5, end: 3)],
+        ),
+      ],
+    );
+
+    final repaired = raw.withRepairedWordTimings();
+    repaired.validateRequiredWordTimings();
+
+    final first = repaired.segments!.first;
+    expect(first.words, hasLength(2));
+    expect(first.words!.first.word, 'hello');
+    expect(first.words!.first.start, greaterThanOrEqualTo(1));
+    expect(first.words!.last.end, lessThanOrEqualTo(2.0001));
+    expect(
+      repaired.segments!.last.words!.single.end,
+      lessThanOrEqualTo(3.0001),
+    );
+  });
+
+  test('shifts overlapping cues so word timings stay monotonic', () {
+    const raw = AsrResult(
+      text: 'a b',
+      engine: 'qwen3-asr-wgpu',
+      alignment: 'qwen3-forced-aligner-ultra',
+      segments: [
+        AsrSegment(
+          start: 0,
+          end: 2,
+          text: 'a',
+          words: [AsrWord(word: 'a', start: 0, end: 2)],
+        ),
+        AsrSegment(
+          start: 1,
+          end: 1.5,
+          text: 'b',
+          words: [AsrWord(word: 'b', start: 1, end: 1.5)],
+        ),
+      ],
+    );
+
+    final repaired = raw.withRepairedWordTimings();
+    repaired.validateRequiredWordTimings();
+    final cues = repaired.segments!;
+    expect(cues[1].start, greaterThanOrEqualTo(cues[0].end - 0.001));
+    expect(cues[1].words!.single.start, greaterThanOrEqualTo(2 - 0.001));
+  });
 }

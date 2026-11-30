@@ -1310,5 +1310,6 @@
   "liveContinue": "继续监听",
   "liveStop": "停止",
   "liveStopping": "正在停止…",
-  "aiCloudSavedInactive": "已保存 · 尚未使用"
+  "aiCloudSavedInactive": "已保存 · 尚未使用",
+  "localComponentNotPublished": "暂未发布"
 }

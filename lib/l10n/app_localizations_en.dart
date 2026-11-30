@@ -3661,4 +3661,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aiCloudSavedInactive => 'Saved · not in use';
+
+  @override
+  String get localComponentNotPublished => 'Not released yet';
 }

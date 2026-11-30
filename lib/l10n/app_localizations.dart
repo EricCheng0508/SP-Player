@@ -6578,6 +6578,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saved · not in use'**
   String get aiCloudSavedInactive;
+
+  /// No description provided for @localComponentNotPublished.
+  ///
+  /// In en, this message translates to:
+  /// **'Not released yet'**
+  String get localComponentNotPublished;
 }
 
 class _AppLocalizationsDelegate

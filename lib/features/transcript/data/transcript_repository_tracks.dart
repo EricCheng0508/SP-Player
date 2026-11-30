@@ -118,9 +118,9 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
     );
   }
 
-  Future<void> _deleteTranscript(String transcriptId) async {
+  Future<bool> _deleteTranscript(String transcriptId) async {
     final row = await _db.transcriptDao.getById(transcriptId);
-    if (row == null) return;
+    if (row == null) return false;
 
     final targetType = row.targetType;
     final targetId = row.targetId;
@@ -133,7 +133,7 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
     _linesCache.remove(transcriptId);
     await _db.transcriptDao.deleteId(transcriptId);
 
-    if (session == null) return;
+    if (session == null) return true;
 
     var newPrimary = session.transcriptId;
     var newSecondary = session.secondaryTranscriptId;
@@ -162,6 +162,7 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
         newSecondary,
       );
     }
+    return true;
   }
 
   Future<TranscriptRow?> _transcriptRowById(String transcriptId) =>

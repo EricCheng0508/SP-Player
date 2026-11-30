@@ -188,7 +188,9 @@ class TranscriptRepository {
   Future<void> setSecondaryTranscript(String mediaId, String? transcriptId) =>
       _setSecondaryTranscript(mediaId, transcriptId);
 
-  Future<void> deleteTranscript(String transcriptId) =>
+  /// Deletes one track. Returns false when the row was already gone, so the
+  /// caller can tell a silent no-op apart from a real deletion.
+  Future<bool> deleteTranscript(String transcriptId) =>
       _deleteTranscript(transcriptId);
 
   Future<TranscriptRow?> transcriptRowById(String transcriptId) =>

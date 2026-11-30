@@ -202,6 +202,43 @@ void main() {
     expect(find.byType(GridView), findsOneWidget);
   });
 
+  testWidgets('SkeletonMediaGrid defaults to two columns', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        const SizedBox(width: 300, height: 400, child: SkeletonMediaGrid()),
+      ),
+    );
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    final delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(delegate.crossAxisCount, 2);
+  });
+
+  testWidgets('SkeletonMediaGrid honours grid geometry overrides', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(
+        const SizedBox(
+          width: 900,
+          height: 400,
+          child: SkeletonMediaGrid(
+            crossAxisCount: 4,
+            crossAxisSpacing: 22,
+            mainAxisSpacing: 28,
+            itemCount: 8,
+          ),
+        ),
+      ),
+    );
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    final delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(delegate.crossAxisCount, 4);
+    expect(delegate.crossAxisSpacing, 22);
+    expect(delegate.mainAxisSpacing, 28);
+  });
+
   testWidgets('SkeletonSettingsList renders the requested number of rows', (
     tester,
   ) async {

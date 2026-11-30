@@ -34,6 +34,12 @@ abstract interface class PosterCapture {
 /// ([MediaKitPlayerEngine]). YouTube has no embedded subtitle track to
 /// disable — native YouTube CC is force-suppressed in the WebView inject
 /// script instead (see docs/features/youtube.md Captions).
+/// Display aspect ratio (width / height) of the currently loaded video.
+abstract interface class VideoGeometrySource {
+  /// Emits when the loaded video reports its display geometry.
+  Stream<double?> get videoAspectRatio;
+}
+
 abstract interface class SubtitleTrackControl {
   /// Whether [disableRenderedSubtitles] does anything.
   bool get supportsSubtitleDisabling;

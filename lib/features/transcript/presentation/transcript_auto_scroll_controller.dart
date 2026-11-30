@@ -271,8 +271,8 @@ final class TranscriptAutoScrollController {
     } catch (_) {}
   }
 
-  /// Scrolls [key] into view now when built, otherwise bootstraps with a
-  /// line-index estimate and retries once on the next frame.
+  /// Scrolls [key] into view when built, otherwise bootstraps with a line-index
+  /// estimate and retries across the next frames until the target is built.
   void _ensureTargetVisible(
     GlobalKey key, {
     required int estimateLineIndex,
@@ -294,18 +294,26 @@ final class TranscriptAutoScrollController {
 
     _jumpToLineIndexEstimate(estimateLineIndex, alignment: alignment);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void settle(int remaining) {
       if (!isMounted() || generation != _scrollGeneration) return;
       final ctx2 = key.currentContext;
-      if (ctx2 == null) return;
-      _ensureVisible(
-        ctx2,
-        alignment: alignment,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        generation: generation,
+      if (ctx2 != null) {
+        _ensureVisible(
+          ctx2,
+          alignment: alignment,
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          generation: generation,
+        );
+        return;
+      }
+      if (remaining <= 0) return;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => settle(remaining - 1),
       );
-    });
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => settle(3));
   }
 
   void _performTranscriptScroll({required int generation}) {

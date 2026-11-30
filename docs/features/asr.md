@@ -27,6 +27,23 @@ It does not fabricate evenly spaced words from segment duration. Phase progress
 is structured data, not parsed stdout. Previous generated tracks remain until a
 successful replacement; failures leave the media available for retry.
 
+Chunking targets 60 s per chunk (30 s floor, 90 s cap) and prefers cutting in
+silence: longest silence runs first, then shorter runs, falling back to the
+quietest energy point only when no silence exists. A chunk that hits the
+decoder token limit is retried in halves recursively; a chunk whose ASR still
+fails is skipped and reported in the transcript `warnings` list, and a chunk
+whose alignment fails degrades to evenly distributed pseudo-word timings
+instead of failing the whole task. A worker panic exits the sidecar process so
+the next readiness probe respawns a clean instance (exit code 3, event
+`worker_panicked` in the runtime log).
+
+The timeline builder groups word spans into lines by terminator, pause and
+length caps, then enforces `minLineDurationMs` (default 800): any line shorter
+than that extends its end into the gap before the next line — capped at the
+next line's start, never shortening or moving any other line, and the last
+line is left untouched. This removes sub-second flash cues without inventing
+boundaries.
+
 ## Model installation and readiness
 
 Under the configured component root:

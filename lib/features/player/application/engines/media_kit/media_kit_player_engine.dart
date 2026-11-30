@@ -21,10 +21,18 @@ import 'package:enjoy_player/features/player/domain/playable_source.dart';
 /// constructor) so swapping between YouTube and local media does not stall the
 /// main isolate with an unnecessary native allocation (issue #283, P8).
 class MediaKitPlayerEngine
-    implements PlayerEngine, PosterCapture, SubtitleTrackControl {
+    implements
+        PlayerEngine,
+        PosterCapture,
+        SubtitleTrackControl,
+        VideoGeometrySource {
   MediaKitPlayerEngine();
 
   mk.Player? __player;
+
+  /// Emits each [mk.Player] this engine creates, immediately after creation.
+  final StreamController<mk.Player> _playerLifecycle =
+      StreamController<mk.Player>.broadcast();
 
   /// Set by [prepareNativeBackend] after the previous platform view has
   /// detached. Only the video stage consults it (via [nativeBackendAllowed]):
@@ -53,7 +61,14 @@ class MediaKitPlayerEngine
 
   final _NativeBackendGate _nativeBackendGate = _NativeBackendGate();
 
-  mk.Player get _player => __player ??= mk.Player();
+  mk.Player get _player {
+    final existing = __player;
+    if (existing != null) return existing;
+    final created = mk.Player();
+    __player = created;
+    _playerLifecycle.add(created);
+    return created;
+  }
 
   mk.Player get player => _player;
 
@@ -153,17 +168,47 @@ class MediaKitPlayerEngine
     );
   }
 
+  Stream<T> _followPlayer<T>(Stream<T> Function(mk.Player player) select) {
+    return Stream.multi((controller) {
+      StreamSubscription<T>? valueSub;
+      void attach(mk.Player player) {
+        valueSub?.cancel();
+        valueSub = select(
+          player,
+        ).listen(controller.add, onError: controller.addError);
+      }
+
+      final current = __player;
+      if (current != null) attach(current);
+      final lifecycleSub = _playerLifecycle.stream.listen(attach);
+      controller.onCancel = () {
+        valueSub?.cancel();
+        lifecycleSub.cancel();
+      };
+    });
+  }
+
   @override
-  Stream<bool> get playing =>
-      __player?.stream.playing ?? const Stream<bool>.empty();
+  Stream<bool> get playing => _followPlayer((player) => player.stream.playing);
 
   @override
   Stream<bool> get buffering =>
-      __player?.stream.buffering ?? const Stream<bool>.empty();
+      _followPlayer((player) => player.stream.buffering);
 
   @override
   Stream<void> get completed =>
-      __player?.stream.completed ?? const Stream<void>.empty();
+      _followPlayer((player) => player.stream.completed);
+
+  @override
+  Stream<double?> get videoAspectRatio =>
+      _followPlayer((player) => player.stream.videoParams).map((params) {
+        final aspect = params.aspect;
+        if (aspect != null && aspect > 0) return aspect;
+        final dw = params.dw;
+        final dh = params.dh;
+        if (dw != null && dh != null && dh > 0) return dw / dh;
+        return null;
+      }).distinct();
 
   @override
   Stream<mk.Tracks>? get mkTracksStream => __player?.stream.tracks;
@@ -304,6 +349,7 @@ class MediaKitPlayerEngine
     await _bufferEndSub?.cancel();
     _bufferEndSub = null;
     await _bufferEndController.close();
+    await _playerLifecycle.close();
   }
 }
 

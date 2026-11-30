@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>实时字幕 · 折叠态方案对比 v7</title>
+<style>
+  :root{
+    --bg:#f4f2ee; --paper:#ffffff; --line:#e4e0d8; --ink:#1d1c1a;
+    --ink2:#5c5852; --ink3:#8f8a82; --brand:#2f5af4; --green:#1fa971; --red:#d64545;
+    --bubble-me:#dcf1e6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;}
+  body{background:var(--bg);color:var(--ink);padding:26px;display:flex;flex-direction:column;gap:30px;}
+  h1{font-size:16px;}
+  h2{font-size:14px;color:var(--ink2);margin-bottom:10px;}
+  .tag{display:inline-block;font-size:11px;border-radius:6px;padding:1px 8px;margin-left:8px;font-weight:600;vertical-align:2px;}
+  .tag.rec{background:#e7f6ee;color:#157a52;border:1px solid #bfe0cf;}
+  .tag.alt{background:#fff3e0;color:#a05c00;border:1px solid #f0dcb2;}
+  .note{background:#fffbe8;border:1px solid #eadfa8;border-radius:10px;padding:8px 13px;font-size:12.5px;color:#6b5d1e;max-width:860px;line-height:1.7;}
+  .demo{display:flex;border:1px solid var(--line);border-radius:14px;overflow:hidden;height:400px;background:var(--paper);}
+  /* 应用侧边栏（64px 图标栏） */
+  .sb{width:64px;background:#faf9f6;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 10px;gap:6px;}
+  .sb .logo{font-size:16px;margin-bottom:10px;}
+  .ic{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;color:var(--ink2);}
+  .ic.on{background:#fff;color:var(--brand);box-shadow:0 2px 8px rgba(47,90,244,.18);}
+  .sb .sp{flex:1;}
+  /* 聊天区 */
+  .chat{flex:1;display:flex;flex-direction:column;background:#fbfaf8;}
+  .chat-h{padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink2);display:flex;gap:8px;align-items:center;}
+  .msgs{flex:1;padding:12px 16px;display:flex;flex-direction:column;gap:8px;}
+  .m{display:flex;gap:8px;max-width:75%;}
+  .m.me{align-self:flex-end;flex-direction:row-reverse;}
+  .m .b{border-radius:11px;padding:6px 11px;font-size:12.5px;font-weight:600;}
+  .m.o .b{background:#fff;border:1px solid #dfe4f9;}
+  .m.me .b{background:var(--bubble-me);border:1px solid #bfe0cf;}
+  .m .z{font-size:11.5px;color:var(--ink2);font-weight:400;margin-top:2px;}
+  /* ===== 方案 A：竖条美化 ===== */
+  .stripA{width:64px;border-right:1px solid var(--line);background:#faf9f6;display:flex;flex-direction:column;align-items:center;padding:14px 0 10px;gap:8px;}
+  .fab{width:38px;height:38px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 12px rgba(47,90,244,.35);}
+  .stripA .sp{flex:1;}
+  /* ===== 方案 B：并入侧边栏 + flyout ===== */
+  .fly{position:relative;}
+  .flyout{position:absolute;left:64px;top:14px;width:210px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:8px;z-index:5;}
+  .flyout .t{font-size:11px;color:var(--ink3);padding:2px 8px 6px;display:flex;justify-content:space-between;}
+  .fs{border-radius:8px;padding:7px 10px;font-size:12px;color:var(--ink2);display:flex;gap:8px;align-items:center;}
+  .fs.cur{background:#eef1fe;color:var(--brand);font-weight:600;}
+  .fs .add{color:var(--brand);font-weight:600;}
+  /* ===== 方案 C：悬浮圆钮 ===== */
+  .chat{position:relative;}
+  .fab2{position:absolute;left:14px;bottom:14px;width:40px;height:40px;border-radius:50%;background:#fff;border:1px solid var(--line);box-shadow:0 6px 18px rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--ink2);cursor:pointer;}
+  .pop{position:absolute;left:14px;bottom:62px;width:230px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:8px;z-index:5;}
+  /* ===== 方案 D：头部下拉 ===== */
+  .dd{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:4px 10px;color:var(--ink2);display:flex;gap:6px;align-items:center;cursor:pointer;}
+  .dd b{color:var(--ink);}
+  .menu{position:absolute;top:36px;left:14px;width:210px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:8px;z-index:5;}
+</style>
+</head>
+<body>
+<h1>实时字幕折叠态 · 4 个方案</h1>
+<div class="note">现状（顶上两个孤儿图标）废弃。<b>方案 B 是我的推荐</b>：折叠后完全没有独立竖条，会话入口收进应用侧边栏，点图标弹出一个会话浮层——和“折叠成图标栏”的语言完全一致，聊天区也最宽。</div>
+
+<!-- ============ 方案 A ============ -->
+<h2>方案 A · 竖条美化版<span class="tag alt">备选</span></h2>
+<div class="demo">
+  <div class="sb">
+    <div class="logo">▶</div>
+    <div class="ic">🏠</div><div class="ic">🧭</div><div class="ic">📚</div><div class="ic">📖</div><div class="ic">✏️</div>
+    <div class="sp"></div>
+    <div class="ic">⚙</div><div class="ic">⌉</div>
+  </div>
+  <div class="stripA">
+    <div class="fab">＋</div>
+    <div class="sp"></div>
+    <div class="ic" style="width:38px;height:38px;">⌊</div>
+  </div>
+  <div class="chat">
+    <div class="chat-h">监听中 · 扬声器 ✓ 麦克风 ✓</div>
+    <div class="msgs">
+      <div class="m o"><div class="b">Could you share your screen?<div class="z">你能共享一下屏幕吗？</div></div></div>
+      <div class="m me"><div class="b">Sure, one second.<div class="z">好的，等我一下。</div></div></div>
+    </div>
+  </div>
+</div>
+<div class="note">蓝色圆形「＋新会话」放最上面（视觉重心），展开箭头沉到底部（和侧边栏底部折叠钮对齐）。竖条仍是独立一列，只是排布合理了。</div>
+
+<!-- ============ 方案 B（推荐） ============ -->
+<h2>方案 B · 并入应用侧边栏 + 弹出会话浮层<span class="tag rec">推荐</span></h2>
+<div class="demo">
+  <div class="sb">
+    <div class="logo">▶</div>
+    <div class="ic">🏠</div><div class="ic">🧭</div><div class="ic">📚</div><div class="ic">📖</div><div class="ic">✏️</div>
+    <div class="fly">
+      <div class="ic on">💬</div>
+      <div class="flyout">
+        <div class="t"><span>实时字幕会话</span><span>＋ 新会话</span></div>
+        <div class="fs cur">● 会话 27日 08:30 <span style="margin-left:auto;font-size:10px;">监听中</span></div>
+        <div class="fs">会话 26日 22:41 · 132 条</div>
+        <div class="fs">会话 26日 09:15 · 18 条</div>
+      </div>
+    </div>
+    <div class="sp"></div>
+    <div class="ic">⚙</div><div class="ic">⌉</div>
+  </div>
+  <div class="chat">
+    <div class="chat-h">监听中 · 扬声器 ✓ 麦克风 ✓</div>
+    <div class="msgs">
+      <div class="m o"><div class="b">Could you share your screen?<div class="z">你能共享一下屏幕吗？</div></div></div>
+      <div class="m me"><div class="b">Sure, one second.<div class="z">好的，等我一下。</div></div></div>
+      <div class="m o"><div class="b">The layout looks good.<div class="z">布局不错。</div></div></div>
+    </div>
+  </div>
+</div>
+<div class="note">折叠后<b>字幕竖条整个消失</b>，实时字幕图标变成应用侧边栏的一员（带绿点=监听中）；点它弹会话浮层（当前会话/历史/新会话）。聊天区直接顶到侧边栏——最宽、最干净，没有多余的一列。</div>
+
+<!-- ============ 方案 C ============ -->
+<h2>方案 C · 聊天区悬浮圆钮 + 弹层<span class="tag alt">备选</span></h2>
+<div class="demo">
+  <div class="chat">
+    <div class="chat-h">监听中 · 扬声器 ✓ 麦克风 ✓ <span style="margin-left:auto;color:var(--ink3);font-size:11px;">历史会话在左下角 ⏱</span></div>
+    <div class="msgs">
+      <div class="m o"><div class="b">Could you share your screen?<div class="z">你能共享一下屏幕吗？</div></div></div>
+      <div class="m me"><div class="b">Sure, one second.<div class="z">好的，等我一下。</div></div></div>
+    </div>
+    <div class="fab2">⏱</div>
+    <div class="pop">
+      <div class="fs cur" style="margin-bottom:4px;">● 会话 27日 08:30</div>
+      <div class="fs" style="margin-bottom:4px;">会话 26日 22:41 · 132 条</div>
+      <div class="fs add">＋ 新会话</div>
+    </div>
+  </div>
+</div>
+<div class="note">折叠后竖条也消失，聊天区左下角一枚圆形历史按钮，点开弹层选会话/新建。缺点：应用侧边栏的图标里没有实时字幕入口，得从聊天区找。</div>
+
+<!-- ============ 方案 D ============ -->
+<h2>方案 D · 头部下拉切换<span class="tag alt">备选</span></h2>
+<div class="demo">
+  <div class="chat">
+    <div class="chat-h">
+      <span class="dd"><b>会话 27日 08:30</b> ▾</span>
+      <span style="color:var(--ink3);font-size:11px;">监听中 · 扬声器 ✓ 麦克风 ✓</span>
+    </div>
+    <div class="msgs">
+      <div class="m o"><div class="b">Could you share your screen?<div class="z">你能共享一下屏幕吗？</div></div></div>
+      <div class="m me"><div class="b">Sure, one second.<div class="z">好的，等我一下。</div></div></div>
+    </div>
+    <div class="menu">
+      <div class="fs cur" style="margin-bottom:4px;">● 会话 27日 08:30 · 监听中</div>
+      <div class="fs" style="margin-bottom:4px;">会话 26日 22:41 · 132 条</div>
+      <div class="fs add">＋ 新会话</div>
+    </div>
+  </div>
+</div>
+<div class="note">会话切换收进顶部下拉菜单，聊天区同样全宽。缺点：入口藏得最深，新会话/删除等管理操作要在菜单里塞更多项。</div>
+
+</body>
+</html>

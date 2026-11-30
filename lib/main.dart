@@ -10,6 +10,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:logging/logging.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 
 import 'app.dart';
 import 'core/network/proxy/proxy_http_overrides.dart';
@@ -98,10 +99,12 @@ Future<void> _bootstrap() async {
 Future<void> _configureDesktopWindow() async {
   try {
     await windowManager.ensureInitialized();
+    final size = await _preferredWindowSize();
     await windowManager.waitUntilReadyToShow(
-      const WindowOptions(
-        size: Size(1200, 800),
-        minimumSize: Size(880, 560),
+      WindowOptions(
+        size: size,
+        minimumSize: const Size(880, 560),
+        center: true,
         title: 'SP Player',
       ),
       // Stay hidden here: EnjoyApp reveals the window once the real router
@@ -117,6 +120,26 @@ Future<void> _configureDesktopWindow() async {
     });
   } on Object catch (e, st) {
     _bootstrapLog.warning('desktop window setup failed', e, st);
+  }
+}
+
+const Size _kFallbackWindowSize = Size(1280, 800);
+
+Future<Size> _preferredWindowSize() async {
+  try {
+    final display = await screenRetriever.getPrimaryDisplay();
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    final ratio = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
+    if (display.size.width > 0 && display.size.height > 0 && ratio > 0) {
+      final logical = display.size / ratio;
+      return Size(
+        (logical.width * 0.72).clamp(1024.0, 1680.0).toDouble(),
+        (logical.height * 0.80).clamp(680.0, 1040.0).toDouble(),
+      );
+    }
+    return _kFallbackWindowSize;
+  } on Object {
+    return _kFallbackWindowSize;
   }
 }
 

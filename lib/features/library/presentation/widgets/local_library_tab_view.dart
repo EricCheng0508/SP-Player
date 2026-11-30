@@ -90,6 +90,7 @@ class LocalAudioLibraryBody extends StatelessWidget {
       totalInLibraryOfKind: totalInLibraryOfKind,
       emptyTitle: l10n.libraryEmptyAudioTitle,
       emptyHint: l10n.libraryEmptyAudioHint,
+      storageId: 'library-audio',
       contentSliver: (context, items, _) {
         final t = EnjoyThemeTokens.of(context);
         return DecoratedSliver(
@@ -141,6 +142,7 @@ class _LocalLibraryBody extends StatelessWidget {
     required this.emptyTitle,
     required this.emptyHint,
     required this.contentSliver,
+    required this.storageId,
   });
 
   final List<Media> items;
@@ -148,6 +150,7 @@ class _LocalLibraryBody extends StatelessWidget {
   final int totalInLibraryOfKind;
   final String emptyTitle;
   final String emptyHint;
+  final String storageId;
   final Widget Function(
     BuildContext context,
     List<Media> items,
@@ -183,6 +186,7 @@ class _LocalLibraryBody extends StatelessWidget {
       builder: (context, constraints) {
         final inset = libraryBodyInset(context, constraints.maxWidth);
         return CustomScrollView(
+          key: PageStorageKey<String>(storageId),
           slivers: [
             if (searchQuery.isNotEmpty)
               LibrarySearchResultLine(
@@ -287,6 +291,7 @@ class LocalVideoLibraryBody extends StatelessWidget {
       totalInLibraryOfKind: totalInLibraryOfKind,
       emptyTitle: l10n.libraryEmptyVideoTitle,
       emptyHint: l10n.libraryEmptyVideoHint,
+      storageId: 'library-video',
       contentSliver: (context, items, geometry) {
         final crossAxisExtent = geometry.maxWidth - geometry.inset * 2;
         return SliverGrid(

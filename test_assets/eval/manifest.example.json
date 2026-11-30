@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "en-zh-001",
+      "sourceLang": "en",
+      "targetLang": "zh",
+      "source": "The committee approved the budget after a long debate.",
+      "reference": "委员会在长时间辩论后批准了预算。"
+    },
+    {
+      "id": "en-zh-002",
+      "sourceLang": "en",
+      "targetLang": "zh",
+      "source": "She said she would call back in ten minutes.",
+      "reference": "她说十分钟后回电话。"
+    },
+    {
+      "id": "zh-en-001",
+      "sourceLang": "zh",
+      "targetLang": "en",
+      "source": "我们把会议推迟到下周三下午三点。",
+      "reference": "We postponed the meeting to three o'clock next Wednesday afternoon."
+    },
+    {
+      "id": "zh-en-002",
+      "sourceLang": "zh",
+      "targetLang": "en",
+      "source": "这段代码在低端设备上会明显掉帧。",
+      "reference": "This code stutters noticeably on low-end devices."
+    },
+    {
+      "id": "mix-en-001",
+      "sourceLang": "zh",
+      "targetLang": "en",
+      "source": "这个 funtion 的 latency 太高，需要优化。",
+      "reference": "This function's latency is too high and needs optimization."
+    }
+  ]
+}

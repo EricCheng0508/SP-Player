@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>实时字幕 · 沉浸模式确认稿 v6</title>
+<style>
+  :root{
+    --bg:#f4f2ee; --paper:#ffffff; --line:#e4e0d8; --ink:#1d1c1a;
+    --ink2:#5c5852; --ink3:#8f8a82; --brand:#2f5af4; --green:#1fa971; --red:#d64545;
+    --bubble-me:#dcf1e6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;}
+  body{background:var(--bg);color:var(--ink);padding:26px;display:flex;flex-direction:column;gap:26px;}
+  h1{font-size:16px;}
+  h2{font-size:14px;margin-bottom:10px;color:var(--ink2);}
+  .note{background:#fffbe8;border:1px solid #eadfa8;border-radius:10px;padding:10px 14px;font-size:13px;color:#6b5d1e;max-width:900px;line-height:1.7;}
+  .note b{color:#514217;}
+  .row{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;}
+
+  /* ============ 形态一：普通窗口模式（现状缩略） ============ */
+  .frame{background:var(--paper);border:1px solid var(--line);border-radius:14px;display:flex;overflow:hidden;height:380px;}
+  .mini-sidebar{width:120px;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:8px;background:#faf9f6;font-size:11px;color:var(--ink3);}
+  .mini-item{padding:5px 8px;border-radius:7px;}
+  .mini-item.on{background:#eef1fe;color:var(--brand);font-weight:600;}
+  .rail{width:170px;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:7px;background:#faf9f6;}
+  .btn-new-mini{height:32px;border-radius:9px;background:#eef1fe;color:var(--brand);font-weight:600;font-size:12px;display:flex;align-items:center;justify-content:center;border:1px solid #d8e0fd;}
+  .sess-mini{border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:11px;color:var(--ink2);background:#fff;}
+  .sess-mini.cur{border-color:var(--brand);background:#f4f7ff;}
+  .main{flex:1;display:flex;flex-direction:column;position:relative;}
+  .hdr{padding:8px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;font-size:12px;}
+  .chip-mini{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--ink2);}
+  .chip-mini.on{border-color:var(--brand);color:var(--brand);background:#eef1fe;font-weight:600;}
+  .btn-imm{margin-left:auto;font-size:11.5px;border:1px solid var(--brand);color:var(--brand);border-radius:8px;padding:4px 12px;display:flex;align-items:center;gap:5px;cursor:pointer;background:#f4f7ff;font-weight:600;}
+  .btn-stop{font-size:11.5px;border:1px solid var(--line);border-radius:8px;padding:4px 12px;color:var(--ink2);cursor:pointer;background:#fff;}
+  .chat{flex:1;overflow:hidden;padding:10px 14px;display:flex;flex-direction:column;gap:8px;background:#fbfaf8;}
+  .msg{display:flex;gap:8px;max-width:80%;}
+  .msg.me{align-self:flex-end;flex-direction:row-reverse;}
+  .avatar{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:13px;}
+  .avatar.other{background:#e8eeff;border:1px solid #c9d4f8;}
+  .avatar.me{background:var(--bubble-me);border:1px solid #bfe0cf;}
+  .bubble{border-radius:12px;padding:6px 11px;}
+  .msg.other .bubble{background:#fff;border:1px solid #dfe4f9;border-top-left-radius:3px;}
+  .msg.me .bubble{background:var(--bubble-me);border:1px solid #bfe0cf;border-top-right-radius:3px;}
+  .bubble .en{font-size:12.5px;font-weight:600;}
+  .bubble .zh{font-size:11.5px;color:var(--ink2);margin-top:2px;}
+  .status-mini{border-top:1px solid var(--line);padding:5px 14px;font-size:10.5px;color:var(--ink3);display:flex;gap:12px;font-family:Consolas,monospace;align-items:center;}
+  .lvl{width:40px;height:5px;background:#eee;border-radius:3px;position:relative;overflow:hidden;}
+  .lvl::after{content:"";position:absolute;left:0;top:0;bottom:0;width:62%;background:var(--green);border-radius:3px;}
+
+  /* ============ 形态二：沉浸模式（窗口内） ============ */
+  .frame.immersive{height:380px;}
+  .imm-top{padding:10px 16px;display:flex;align-items:center;gap:10px;background:#fbfaf8;border-bottom:1px solid var(--line);}
+  .imm-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--green);animation:pulse 1.6s infinite;}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .imm-chips{display:flex;gap:8px;margin-left:14px;}
+  .imm-exit{margin-left:auto;display:flex;gap:8px;}
+  .btn-exit{font-size:11.5px;border:1px solid var(--line);border-radius:8px;padding:4px 12px;color:var(--ink2);cursor:pointer;background:#fff;}
+  .btn-top{font-size:11.5px;border:1px solid var(--brand);border-radius:8px;padding:4px 12px;color:var(--brand);cursor:pointer;background:#f4f7ff;font-weight:600;}
+  .imm-chat{flex:1;padding:14px 20px;display:flex;flex-direction:column;gap:10px;background:#fbfaf8;overflow:hidden;}
+  .imm-status{border-top:1px solid var(--line);padding:6px 16px;font-size:10.5px;color:var(--ink3);display:flex;gap:14px;font-family:Consolas,monospace;align-items:center;}
+
+  /* ============ 形态三：悬浮字幕条（置顶小窗） ============ */
+  .float-wrap{width:460px;height:300px;background:repeating-linear-gradient(45deg,#ececec,#ececec 10px,#e2e2e2 10px,#e2e2e2 20px);border-radius:14px;display:flex;align-items:center;justify-content:center;position:relative;}
+  .float-win{width:400px;background:rgba(28,28,32,.92);border-radius:14px;color:#fff;box-shadow:0 18px 44px rgba(0,0,0,.4);overflow:hidden;}
+  .float-top{padding:7px 14px;display:flex;align-items:center;gap:10px;font-size:11px;color:#bbb;}
+  .float-dot{width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 1.6s infinite;}
+  .float-body{padding:4px 16px 14px;display:flex;flex-direction:column;gap:8px;}
+  .fmsg{display:flex;gap:8px;max-width:100%;}
+  .fmsg.me{flex-direction:row-reverse;}
+  .fava{width:22px;height:22px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;background:rgba(255,255,255,.12);}
+  .fbubble{border-radius:10px;padding:5px 10px;font-size:12px;background:rgba(255,255,255,.10);}
+  .fmsg.me .fbubble{background:rgba(31,169,113,.30);}
+  .fbubble .zh{color:#cfe8db;font-size:11px;margin-top:1px;}
+  .float-note{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:11.5px;color:var(--ink3);}
+</style>
+</head>
+<body>
+<h1>实时字幕 · 沉浸模式 三形态确认</h1>
+<div class="note">
+  <b>共通逻辑：</b>头部加一枚「⛶ 沉浸模式」按钮。进入后：<b>应用侧边栏 + 历史会话栏全部隐藏</b>，聊天字幕区占满整个窗口；顶部只剩一条极简工具条（退出按钮 + 监听芯片 + 置顶开关）。Esc 或点「退出沉浸」返回。历史会话不丢——沉浸只是视图切换，退出后一切还在。
+</div>
+
+<h2>形态一 · 现状（普通模式，按钮位置在右上角）</h2>
+<div class="row">
+  <div class="frame">
+    <div class="mini-sidebar">
+      <div class="mini-item on"> realtime captions</div>
+      <div class="mini-item">首页</div>
+      <div class="mini-item">生词本</div>
+      <div class="mini-item">设置</div>
+    </div>
+    <div class="rail">
+      <div class="btn-new-mini">＋ 新会话</div>
+      <div class="sess-mini cur">● 会话 27日 08:30</div>
+      <div class="sess-mini">会话 26日 22:41</div>
+    </div>
+    <div class="main">
+      <div class="hdr">
+        <span class="chip-mini on">🔊 监听扬声器</span>
+        <span class="chip-mini on">🎤 监听麦克风</span>
+        <span class="chip-mini">翻译 ✓</span>
+        <span class="btn-imm">⛶ 沉浸模式</span>
+        <span class="btn-stop">停止</span>
+      </div>
+      <div class="chat">
+        <div class="msg other">
+          <div class="avatar other">🔊</div>
+          <div class="bubble"><div class="en">Could you share your screen?</div><div class="zh">你能共享一下屏幕吗？</div></div>
+        </div>
+        <div class="msg me">
+          <div class="avatar me">🎤</div>
+          <div class="bubble"><div class="en">Sure, one second.</div><div class="zh">好的，等我一下。</div></div>
+        </div>
+        <div class="msg other">
+          <div class="avatar other">🔊</div>
+          <div class="bubble"><div class="en">The layout looks good.</div><div class="zh">布局不错。</div></div>
+        </div>
+      </div>
+      <div class="status-mini"><span>识别：Whisper</span><span>扬声器 <span class="lvl"></span></span><span>麦克风 <span class="lvl"></span></span></div>
+    </div>
+  </div>
+</div>
+
+<h2>形态二 · 沉浸模式（窗口内全屏：侧边栏 + 历史栏隐藏，聊天区占满）</h2>
+<div class="row">
+  <div class="frame immersive" style="width:880px;">
+    <div class="main">
+      <div class="imm-top">
+        <span class="imm-title"><span class="dot"></span>监听中</span>
+        <div class="imm-chips">
+          <span class="chip-mini on">🔊 扬声器</span>
+          <span class="chip-mini on">🎤 麦克风</span>
+          <span class="chip-mini">翻译 ✓</span>
+        </div>
+        <div class="imm-exit">
+          <span class="btn-top">📌 窗口置顶</span>
+          <span class="btn-exit">✕ 退出沉浸 (Esc)</span>
+        </div>
+      </div>
+      <div class="imm-chat">
+        <div class="msg other">
+          <div class="avatar other">🔊</div>
+          <div class="bubble"><div class="en">Could you share your screen so we can review the design together?</div><div class="zh">你能共享一下屏幕吗，我们一起过一下设计？</div></div>
+        </div>
+        <div class="msg me">
+          <div class="avatar me">🎤</div>
+          <div class="bubble"><div class="en">Sure, give me one second.</div><div class="zh">好的，等我一下。</div></div>
+        </div>
+        <div class="msg other">
+          <div class="avatar other">🔊</div>
+          <div class="bubble"><div class="en">The layout looks good, but the spacing between cards feels a bit tight.</div><div class="zh">布局不错，不过卡片间距有点挤。</div></div>
+        </div>
+        <div class="msg me">
+          <div class="avatar me">🎤</div>
+          <div class="bubble"><div class="en">I'll add more padding between the cards then.</div><div class="zh">那我给卡片之间加些间距。</div></div>
+        </div>
+        <div class="msg other">
+          <div class="avatar other">🔊</div>
+          <div class="bubble"><div class="en">Perfect. Let's move on to the QA report.</div><div class="zh">好，我们接着看测试报告。</div></div>
+        </div>
+      </div>
+      <div class="imm-status">
+        <span>loopback ✓</span><span>mic ✓</span>
+        <span>扬声器 <span class="lvl"></span></span><span>麦克风 <span class="lvl"></span></span>
+        <span style="margin-left:auto;">Esc 退出 · 气泡右键：复制 / 收藏</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>形态三 · 进阶（可选，以后再做）：悬浮字幕小窗（置顶、半透明、可拖到屏幕角落）</h2>
+<div class="row">
+  <div class="float-wrap">
+    <div class="float-win">
+      <div class="float-top"><span class="float-dot"></span>实时字幕 · 置顶 <span style="margin-left:auto;">— □ ✕</span></div>
+      <div class="float-body">
+        <div class="fmsg">
+          <div class="fava">🔊</div>
+          <div class="fbubble"><div>Could you share your screen?</div><div class="zh">你能共享一下屏幕吗？</div></div>
+        </div>
+        <div class="fmsg me">
+          <div class="fava">🎤</div>
+          <div class="fbubble"><div>Sure, one second.</div><div class="zh">好的，等我一下。</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="float-note">独立置顶小窗（桌面多窗口），开会时压在别的应用上——需要引入多窗口能力，成本最高，建议以后单独立项</div>
+  </div>
+</div>
+
+</body>
+</html>

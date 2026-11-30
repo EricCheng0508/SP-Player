@@ -72,6 +72,7 @@ The canonicalization writes (persisting a non-canonical language tag or locale b
 - **Library source switch**: removed — the Library screen shows the local media library only (a legacy `/library?source=cloud` URL still parses but renders no separate source).
 - **Desktop (≥ 900 px)**: `AppSidebar` sits on the flat **ground** with a right `line`; routed pages sit directly on the ground beside it — no floating panel. Sidebar (244px): brand row (logo + "SP Player"), search field (paper, 38px, radius 11, `/` keycap), nav rows (`NavItemPill`, 38px, radius 11; the selected row is a paper plate with the lift shadow and a brandInk glyph): Home, Discover, Library, **Vocabulary** (a you-soft due-count pill from `vocabularyStatsProvider`), **Craft** (`C` keycap); footer: the **Settings** row (plus the sidebar collapse toggle). Route highlighting: `/vocabulary*`, `/craft*`, `/settings*`. The player and review routes still hide the sidebar.
 - Page transitions: one glide everywhere, Cupertino on iOS.
+- **Content state across navigation**: shell routes rebuild on every `context.go`, so `RootShell` hosts one long-lived `PageStorageBucket` and each page's scroll view carries a `PageStorageKey` — Home (`home-recent`), Discover (`discover-feed`), Library video / audio / playlists (`library-video`, `library-audio`, `library-playlist`), Vocabulary (`vocabulary-words`). The Library kind tab index lives in `libraryKindTabIndexProvider`, so returning to a tab restores the scroll offset and the selected kind instead of jumping to the top.
 
 ## Page layout
 

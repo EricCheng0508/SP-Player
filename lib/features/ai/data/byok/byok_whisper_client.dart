@@ -49,7 +49,9 @@ Future<Map<String, dynamic>> postWhisperTranscription({
 
   final httpClient = client ?? http.Client();
   try {
-    final streamed = await httpClient.send(request);
+    final streamed = await httpClient
+        .send(request)
+        .timeout(const Duration(minutes: 90));
     final bodyBytes = await streamed.stream.toBytes();
     final body = utf8.decode(bodyBytes);
 

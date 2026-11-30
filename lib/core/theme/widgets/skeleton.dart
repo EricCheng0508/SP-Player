@@ -292,8 +292,28 @@ class SkeletonMediaList extends StatelessWidget {
 }
 
 /// Video grid placeholder.
+///
+/// [crossAxisCount] defaults to two columns; pass the real grid's column count
+/// and spacing to keep the placeholder in the same cells.
 class SkeletonMediaGrid extends StatelessWidget {
-  const SkeletonMediaGrid({super.key});
+  const SkeletonMediaGrid({
+    super.key,
+    this.itemCount = 6,
+    this.crossAxisCount,
+    this.mainAxisSpacing = 12,
+    this.crossAxisSpacing = 12,
+    this.childAspectRatio = 0.72,
+    this.padding,
+  });
+
+  final int itemCount;
+
+  /// Column count of the real grid; two when omitted.
+  final int? crossAxisCount;
+  final double mainAxisSpacing;
+  final double crossAxisSpacing;
+  final double childAspectRatio;
+  final EdgeInsetsGeometry? padding;
 
   @override
   Widget build(BuildContext context) {
@@ -302,14 +322,14 @@ class SkeletonMediaGrid extends StatelessWidget {
       child: GridView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.all(t.space16),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 0.72,
+        padding: padding ?? EdgeInsets.all(t.space16),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: crossAxisCount ?? 2,
+          mainAxisSpacing: mainAxisSpacing,
+          crossAxisSpacing: crossAxisSpacing,
+          childAspectRatio: childAspectRatio,
         ),
-        itemCount: 6,
+        itemCount: itemCount,
         itemBuilder: (context, index) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -572,13 +572,22 @@ class _CaptionStreamState extends ConsumerState<_CaptionStream> {
     final lines = widget.session.lines;
     final items = _buildItems(lines);
 
-    // Auto-follow: snap to the new bottom when already at it.
+    final tokens = EnjoyThemeTokens.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (_follow && widget.live && listening) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients) return;
-        if (_scroll.position.maxScrollExtent > _lastMax) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-          _lastMax = _scroll.position.maxScrollExtent;
+        final target = _scroll.position.maxScrollExtent;
+        if (target <= _lastMax) return;
+        _lastMax = target;
+        if (reduceMotion) {
+          _scroll.jumpTo(target);
+        } else {
+          _scroll.animateTo(
+            target,
+            duration: tokens.motionFast,
+            curve: Curves.easeOut,
+          );
         }
       });
     }
@@ -786,7 +795,19 @@ class _ListeningPlaceholderState extends State<_ListeningPlaceholder>
   late final AnimationController _wave = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _wave
+        ..stop()
+        ..value = 1;
+    } else if (!_wave.isAnimating) {
+      _wave.repeat();
+    }
+  }
 
   @override
   void dispose() {
@@ -1016,7 +1037,17 @@ final class _ChatBubble extends ConsumerWidget {
               ],
             ),
             if (showTranslation)
-              Padding(padding: const EdgeInsets.only(top: 3), child: zhWidget),
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: AnimatedSize(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : t.motionFast,
+                  curve: Curves.easeOut,
+                  alignment: Alignment.topLeft,
+                  child: zhWidget,
+                ),
+              ),
           ],
         ),
       ),

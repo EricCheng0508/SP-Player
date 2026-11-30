@@ -24,6 +24,10 @@ import 'package:enjoy_player/features/transcript/application/transcript_blur_mod
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
 
+const double _kCaptionBaseWidth = 1280;
+const double _kCaptionMinScale = 0.6;
+const double _kCaptionMaxScale = 2.0;
+
 class VideoCaptionOverlay extends ConsumerWidget {
   const VideoCaptionOverlay({super.key});
 
@@ -122,43 +126,55 @@ class VideoCaptionOverlay extends ConsumerWidget {
       );
     }
 
-    final content = hasContent
-        ? KeyedSubtree(
-            key: ValueKey('caption-$cue'),
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
-                child: IgnorePointer(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showOriginal && originalText.isNotEmpty)
-                        captionText(originalText, 36, Colors.white),
-                      if (showTranslation && hasTranslation) ...[
-                        if (showOriginal && originalText.isNotEmpty)
-                          const SizedBox(height: 6),
-                        captionText(
-                          translationText,
-                          28,
-                          Colors.white.withValues(alpha: 0.94),
-                        ),
-                      ],
-                    ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final captionScale = (constraints.maxWidth / _kCaptionBaseWidth).clamp(
+          _kCaptionMinScale,
+          _kCaptionMaxScale,
+        );
+        final content = hasContent
+            ? KeyedSubtree(
+                key: ValueKey('caption-$cue'),
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
+                    child: IgnorePointer(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (showOriginal && originalText.isNotEmpty)
+                            captionText(
+                              originalText,
+                              36 * captionScale,
+                              Colors.white,
+                            ),
+                          if (showTranslation && hasTranslation) ...[
+                            if (showOriginal && originalText.isNotEmpty)
+                              SizedBox(height: 6 * captionScale),
+                            captionText(
+                              translationText,
+                              28 * captionScale,
+                              Colors.white.withValues(alpha: 0.94),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          )
-        : const SizedBox.shrink(key: ValueKey('caption-hidden'));
+              )
+            : const SizedBox.shrink(key: ValueKey('caption-hidden'));
 
-    // 淡入淡出走统一 motionFast token：同一句显示期间 child 不变（完全稳定）；
-    // 句子说完或换句时才触发过渡——淡出只会发生在语音结束之后。
-    return AnimatedSwitcher(
-      duration: EnjoyThemeTokens.of(context).motionFast,
-      switchInCurve: Curves.easeOut,
-      switchOutCurve: Curves.easeIn,
-      child: content,
+        // 淡入淡出走统一 motionFast token：同一句显示期间 child 不变（完全稳定）；
+        // 句子说完或换句时才触发过渡——淡出只会发生在语音结束之后。
+        return AnimatedSwitcher(
+          duration: EnjoyThemeTokens.of(context).motionFast,
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: content,
+        );
+      },
     );
   }
 }

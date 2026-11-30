@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../data/subtitle/current_transcript_word.dart';
 import '../../../data/subtitle/transcript_line.dart';
 import '../../transcript/application/transcript_blur_mode_provider.dart';
+import '../../transcript/application/transcript_playback_highlight_provider.dart';
 import '../../transcript/application/transcript_repository_provider.dart';
 import '../../transcript/application/word_practice_session.dart';
 import '../../transcript/data/transcript_timeline_codec.dart';
@@ -161,6 +162,12 @@ class PlayerInteractions {
   }) async {
     final lines = await _lines();
     if (lines.isEmpty) return null;
+    final highlighted = ref
+        .read(transcriptPlaybackHighlightProvider(session.mediaId))
+        .cueIndex;
+    if (highlighted >= 0 && highlighted < lines.length) {
+      return (line: lines[highlighted], index: highlighted);
+    }
     final idx = indexOfActiveLine(lines, session.currentTimeSeconds);
     if (idx < 0) {
       if (!fallbackToFirstLine) return null;

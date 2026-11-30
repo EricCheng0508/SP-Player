@@ -44,6 +44,7 @@ pub struct Transcript {
     pub language: String,
     pub segments: Vec<Segment>,
     pub word_count: usize,
+    pub warnings: Vec<String>,
     #[serde(rename = "transcriptionInfo")]
     pub info: TranscriptionInfo,
     pub engine: &'static str,
@@ -94,22 +95,19 @@ impl Engines {
         let duration = samples.len() as f64 / SAMPLE_RATE as f64;
         let chunks = chunk_ranges(&samples);
         let mut recognized = Vec::with_capacity(chunks.len());
+        let mut warnings = Vec::new();
         progress("asr", Some(0));
         for (start, end) in chunks {
-            ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
-            let mut options = TranscribeOptions::default();
-            if let Some(language) = language.filter(|s| !s.trim().is_empty()) {
-                options = options.with_language(language);
-            }
-            if let Some(prompt) = prompt.filter(|s| !s.trim().is_empty()) {
-                options = options.with_context(prompt);
-            }
-            let result = self.asr.transcribe_samples(&samples[start..end], options)?;
-            ensure!(
-                !matches!(result.stop_reason, StopReason::MaxTokens),
-                "transcription_token_limit"
-            );
-            recognized.push((start, end, result.text, result.language));
+            let parts = self.transcribe_chunk(
+                &samples,
+                start,
+                end,
+                language,
+                prompt,
+                cancelled,
+                &mut warnings,
+            )?;
+            recognized.extend(parts);
             progress(
                 "asr",
                 Some(((end as f64 / samples.len() as f64) * 100.0) as u8),
@@ -125,50 +123,38 @@ impl Engines {
         let mut texts = Vec::new();
         for (start, end, text, detected_language) in recognized {
             ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
-            if !text.trim().is_empty() {
-                let (_, items) = self
-                    .aligner
-                    .align_samples(&samples[start..end], &text, Some(&detected_language))
-                    .context("qwen_alignment_failed")?;
-                ensure!(!items.is_empty(), "qwen_alignment_empty");
-                let surfaces = word_surfaces(
-                    &text,
-                    &items.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
-                )?;
-                let offset = start as f64 / SAMPLE_RATE as f64;
-                let clip_duration = (end - start) as f64 / SAMPLE_RATE as f64;
-                let mut words = Vec::with_capacity(items.len());
-                for (item, word) in items.into_iter().zip(surfaces) {
-                    ensure!(
-                        item.start_time.is_finite() && item.end_time.is_finite(),
-                        "invalid_word_time"
-                    );
-                    let local_start = item.start_time.clamp(0.0, clip_duration);
-                    let local_end = item.end_time.clamp(0.0, clip_duration);
-                    ensure!(local_end > local_start, "invalid_word_duration");
-                    if let Some(previous) = words.last() {
-                        let previous: &Word = previous;
-                        ensure!(
-                            offset + local_start + 0.001 >= previous.start,
-                            "unordered_word_time"
-                        );
-                    }
-                    words.push(Word {
-                        word,
-                        start: offset + local_start,
-                        end: offset + local_end,
-                    });
-                }
-                let first = words.first().context("empty_alignment")?;
-                let last = words.last().context("empty_alignment")?;
-                segments.push(Segment {
-                    start: first.start,
-                    end: last.end,
-                    text: text.clone(),
-                    words,
-                });
-                texts.push(text);
+            if text.trim().is_empty() {
+                progress(
+                    "align",
+                    Some(((end as f64 / samples.len() as f64) * 100.0) as u8),
+                );
+                continue;
             }
+            let clip_duration = (end - start) as f64 / SAMPLE_RATE as f64;
+            let offset = start as f64 / SAMPLE_RATE as f64;
+            let words = match self.aligned_words(
+                &samples[start..end],
+                &text,
+                &detected_language,
+                offset,
+                clip_duration,
+            ) {
+                Ok(words) => words,
+                Err(error) => {
+                    warnings.push(format!("alignment_degraded@{offset:.1}s: {error:#}"));
+                    pseudo_words(&text, offset, clip_duration)
+                }
+            };
+            ensure!(!words.is_empty(), "empty_alignment");
+            let first = words.first().context("empty_alignment")?;
+            let last = words.last().context("empty_alignment")?;
+            segments.push(Segment {
+                start: first.start,
+                end: last.end,
+                text: text.clone(),
+                words,
+            });
+            texts.push(text);
             progress(
                 "align",
                 Some(((end as f64 / samples.len() as f64) * 100.0) as u8),
@@ -182,6 +168,7 @@ impl Engines {
             language: detected.clone(),
             segments,
             word_count,
+            warnings,
             info: TranscriptionInfo {
                 language: detected,
                 duration,
@@ -192,26 +179,134 @@ impl Engines {
         progress("segment", Some(100));
         Ok(transcript)
     }
+
+    fn transcribe_chunk(
+        &mut self,
+        samples: &[f32],
+        start: usize,
+        end: usize,
+        language: Option<&str>,
+        prompt: Option<&str>,
+        cancelled: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<(usize, usize, String, String)>> {
+        ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
+        let mut options = TranscribeOptions::default();
+        if let Some(language) = language.filter(|s| !s.trim().is_empty()) {
+            options = options.with_language(language);
+        }
+        if let Some(prompt) = prompt.filter(|s| !s.trim().is_empty()) {
+            options = options.with_context(prompt);
+        }
+        let result = self.asr.transcribe_samples(&samples[start..end], options);
+        let hit_limit = match &result {
+            Ok(result) => matches!(result.stop_reason, StopReason::MaxTokens),
+            Err(error) => error.to_string().contains("transcription_token_limit"),
+        };
+        if hit_limit {
+            return self.retry_halved(samples, start, end, language, prompt, cancelled, warnings);
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                warnings.push(format!(
+                    "asr_skipped@{:.1}s: {error:#}",
+                    start as f64 / SAMPLE_RATE as f64
+                ));
+                return Ok(Vec::new());
+            }
+        };
+        Ok(vec![(start, end, result.text, result.language)])
+    }
+
+    fn retry_halved(
+        &mut self,
+        samples: &[f32],
+        start: usize,
+        end: usize,
+        language: Option<&str>,
+        prompt: Option<&str>,
+        cancelled: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<(usize, usize, String, String)>> {
+        let mid = (start + end) / 2;
+        if end - start <= MIN_CHUNK_SAMPLES || mid <= start || mid >= end {
+            warnings.push(format!(
+                "asr_token_limit_skipped@{:.1}-{:.1}s",
+                start as f64 / SAMPLE_RATE as f64,
+                end as f64 / SAMPLE_RATE as f64
+            ));
+            return Ok(Vec::new());
+        }
+        let mut out =
+            self.transcribe_chunk(samples, start, mid, language, prompt, cancelled, warnings)?;
+        out.extend(
+            self.transcribe_chunk(samples, mid, end, language, prompt, cancelled, warnings)?,
+        );
+        Ok(out)
+    }
+
+    fn aligned_words(
+        &mut self,
+        clip: &[f32],
+        text: &str,
+        language: &str,
+        offset: f64,
+        clip_duration: f64,
+    ) -> Result<Vec<Word>> {
+        let (_, items) = self
+            .aligner
+            .align_samples(clip, text, Some(language))
+            .context("qwen_alignment_failed")?;
+        ensure!(!items.is_empty(), "qwen_alignment_empty");
+        let surfaces = word_surfaces(
+            text,
+            &items.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+        )?;
+        let mut words = Vec::with_capacity(items.len());
+        for (item, word) in items.into_iter().zip(surfaces) {
+            ensure!(
+                item.start_time.is_finite() && item.end_time.is_finite(),
+                "invalid_word_time"
+            );
+            let local_start = item.start_time.clamp(0.0, clip_duration);
+            let local_end = item.end_time.clamp(0.0, clip_duration);
+            ensure!(local_end > local_start, "invalid_word_duration");
+            if let Some(previous) = words.last() {
+                let previous: &Word = previous;
+                ensure!(
+                    offset + local_start + 0.001 >= previous.start,
+                    "unordered_word_time"
+                );
+            }
+            words.push(Word {
+                word,
+                start: offset + local_start,
+                end: offset + local_end,
+            });
+        }
+        ensure!(!words.is_empty(), "empty_alignment");
+        Ok(words)
+    }
 }
+
+pub const CHUNK_TARGET_SECONDS: usize = 60;
+pub const CHUNK_MIN_SECONDS: usize = 30;
+pub const CHUNK_MAX_SECONDS: usize = 90;
+pub const MIN_CHUNK_SAMPLES: usize = SAMPLE_RATE * 5;
+
+const CHUNK_FRAME_SAMPLES: usize = 320;
+const SILENCE_RUN_FRAMES_LONG: usize = 15;
+const SILENCE_RUN_FRAMES_SHORT: usize = 6;
 
 pub fn chunk_ranges(samples: &[f32]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut start = 0;
-    while samples.len() - start > SAMPLE_RATE * 30 {
-        let low = start + SAMPLE_RATE * 20;
-        let high = start + SAMPLE_RATE * 28;
-        let cut = (low..=high)
-            .step_by(320)
-            .min_by(|a, b| {
-                let energy = |index: usize| {
-                    samples[index..index + 320]
-                        .iter()
-                        .map(|v| (*v as f64).powi(2))
-                        .sum::<f64>()
-                };
-                energy(*a).total_cmp(&energy(*b))
-            })
-            .unwrap_or(low);
+    while samples.len() - start > SAMPLE_RATE * CHUNK_MAX_SECONDS {
+        let low = start + SAMPLE_RATE * CHUNK_MIN_SECONDS;
+        let ideal = start + SAMPLE_RATE * CHUNK_TARGET_SECONDS;
+        let high = start + SAMPLE_RATE * CHUNK_MAX_SECONDS;
+        let cut = pick_cut_point(samples, low, ideal, high);
         ranges.push((start, cut));
         start = cut;
     }
@@ -219,6 +314,100 @@ pub fn chunk_ranges(samples: &[f32]) -> Vec<(usize, usize)> {
         ranges.push((start, samples.len()));
     }
     ranges
+}
+
+fn frame_energy(samples: &[f32], index: usize) -> f64 {
+    samples[index..index + CHUNK_FRAME_SAMPLES]
+        .iter()
+        .map(|v| (*v as f64).powi(2))
+        .sum()
+}
+
+fn ideal_frame(frame_starts: &[usize], ideal: usize) -> usize {
+    frame_starts
+        .iter()
+        .enumerate()
+        .min_by(|a, b| a.1.abs_diff(ideal).cmp(&b.1.abs_diff(ideal)))
+        .map(|(index, _)| index)
+        .unwrap_or(0)
+}
+
+fn pick_cut_point(samples: &[f32], low: usize, ideal: usize, high: usize) -> usize {
+    let frame_starts: Vec<usize> = (low..high - CHUNK_FRAME_SAMPLES + 1)
+        .step_by(CHUNK_FRAME_SAMPLES)
+        .collect();
+    let energies: Vec<f64> = frame_starts
+        .iter()
+        .map(|&index| frame_energy(samples, index))
+        .collect();
+    let peak = energies.iter().cloned().fold(0.0, f64::max);
+    let threshold = (peak * 0.1).max(1e-9);
+    for min_run in [SILENCE_RUN_FRAMES_LONG, SILENCE_RUN_FRAMES_SHORT] {
+        let mut run_start: Option<usize> = None;
+        let mut best: Option<(usize, usize)> = None;
+        for (index, &frame) in frame_starts.iter().enumerate() {
+            let silent = energies[index] < threshold;
+            let run = match (run_start, silent) {
+                (Some(begin), false) => {
+                    run_start = None;
+                    Some((begin, index - begin))
+                }
+                (Some(begin), true) if frame + CHUNK_FRAME_SAMPLES >= high => {
+                    run_start = None;
+                    Some((begin, index - begin + 1))
+                }
+                _ => None,
+            };
+            if let Some((begin, length)) = run {
+                if length >= min_run {
+                    let mid_frame = begin + length / 2;
+                    let distance = mid_frame.abs_diff(ideal_frame(&frame_starts, ideal));
+                    if best.map_or(true, |(_, best_distance)| distance < best_distance) {
+                        best = Some((mid_frame, distance));
+                    }
+                }
+            }
+        }
+        if let Some((mid_frame, _)) = best {
+            return frame_starts[mid_frame];
+        }
+    }
+    let quietest = energies
+        .iter()
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    frame_starts[quietest]
+}
+
+pub fn pseudo_words(text: &str, offset: f64, duration: f64) -> Vec<Word> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || duration <= 0.0 {
+        return Vec::new();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    let max_units = ((duration * 1000.0) / 10.0).max(1.0).floor() as usize;
+    let unit_count = chars.len().clamp(1, max_units);
+    let base = chars.len() / unit_count;
+    let remainder = chars.len() % unit_count;
+    let mut units = Vec::with_capacity(unit_count);
+    let mut cursor = 0;
+    for index in 0..unit_count {
+        let take = base + usize::from(index < remainder);
+        units.push(chars[cursor..cursor + take].iter().collect::<String>());
+        cursor += take;
+    }
+    let step = duration / unit_count as f64;
+    units
+        .into_iter()
+        .enumerate()
+        .map(|(index, word)| Word {
+            word,
+            start: offset + step * index as f64,
+            end: offset + step * (index + 1) as f64,
+        })
+        .collect()
 }
 
 pub fn word_surfaces(text: &str, aligned: &[&str]) -> Result<Vec<String>> {
@@ -325,8 +514,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chunks_cover_every_sample_without_overlap() {
-        let samples = vec![0.0; SAMPLE_RATE * 73 + 177];
+    fn chunks_are_bounded_and_contiguous() {
+        let samples = vec![0.0; SAMPLE_RATE * 200];
         let ranges = chunk_ranges(&samples);
         assert_eq!(ranges.first().unwrap().0, 0);
         assert_eq!(ranges.last().unwrap().1, samples.len());
@@ -335,7 +524,41 @@ mod tests {
         }
         assert!(ranges
             .iter()
-            .all(|(a, b)| b > a && b - a <= SAMPLE_RATE * 30));
+            .all(|(a, b)| b > a && b - a <= SAMPLE_RATE * CHUNK_MAX_SECONDS));
+        assert!(ranges
+            .iter()
+            .all(|(a, b)| b - a >= SAMPLE_RATE * CHUNK_MIN_SECONDS || *b == samples.len()));
+    }
+
+    #[test]
+    fn chunks_cut_in_silence_when_available() {
+        let mut samples = vec![0.9f32; SAMPLE_RATE * 110];
+        for value in &mut samples[SAMPLE_RATE * 40..SAMPLE_RATE * 42] {
+            *value = 0.0;
+        }
+        let ranges = chunk_ranges(&samples);
+        assert!(ranges.len() >= 2);
+        let cut = ranges[0].1;
+        assert!(
+            cut >= SAMPLE_RATE * 40 && cut <= SAMPLE_RATE * 42,
+            "cut at {}",
+            cut
+        );
+    }
+
+    #[test]
+    fn energy_fallback_picks_quietest_point() {
+        let mut samples = vec![0.9f32; SAMPLE_RATE * 110];
+        for value in &mut samples[SAMPLE_RATE * 60..SAMPLE_RATE * 60 + SAMPLE_RATE / 10] {
+            *value = 0.1;
+        }
+        let ranges = chunk_ranges(&samples);
+        let cut = ranges[0].1;
+        assert!(
+            cut >= SAMPLE_RATE * 59 && cut <= SAMPLE_RATE * 61,
+            "cut at {}",
+            cut
+        );
     }
 
     #[test]

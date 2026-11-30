@@ -21,6 +21,7 @@ import 'package:enjoy_player/features/onboarding/presentation/onboarding_showcas
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/presentation/live_captions_screen.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
+import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/fullscreen_transport_bar.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock.dart';
@@ -54,6 +55,19 @@ class _RootShellState extends ConsumerState<RootShell> {
   bool _dockVisible = true;
   bool _keyRevealHandlerActive = false;
   bool _pointerOverDock = false;
+  final PageStorageBucket _pageBucket = PageStorageBucket();
+
+  /// Measures the transport dock so the player can reserve its real height.
+  final GlobalKey _dockKey = GlobalKey();
+
+  void _reportDockHeight() {
+    final box = _dockKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final height = box.size.height;
+    if (height <= 0) return;
+    if (ref.read(playerTransportHeightProvider) == height) return;
+    ref.read(playerTransportHeightProvider.notifier).state = height;
+  }
 
   /// While in video fullscreen, any key press reveals the dock (standard
   /// fullscreen UX: mouse move OR keyboard). Returns false so hotkeys and
@@ -141,6 +155,10 @@ class _RootShellState extends ConsumerState<RootShell> {
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _reportDockHeight();
+    });
     ref.watch(discoverFeedRefreshSchedulerProvider);
     final chrome = ref.watch(playerControllerProvider.select(playbackChromeOf));
     final sessionActive = chrome != null;
@@ -264,11 +282,16 @@ class _RootShellState extends ConsumerState<RootShell> {
                 ? kRootShellTransportSnackClearance
                 : bottomClearance;
 
+            final pageChild = PageStorage(
+              bucket: _pageBucket,
+              child: widget.child,
+            );
+
             Widget mobileShellScaffold() {
               if (playerWithTransport) {
                 Widget playerBody = SafeArea(
                   bottom: false,
-                  child: SizedBox.expand(child: widget.child),
+                  child: SizedBox.expand(child: pageChild),
                 );
                 Widget? bottomDock = sessionActive
                     ? PlayerDock(chrome: chrome)
@@ -301,7 +324,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                       // Hard swap skeleton → real dock (same slot, same
                       // height). A crossfade here superimposes skeleton
                       // ghosts on the live controls for its duration.
-                      child: bottomDock,
+                      child: KeyedSubtree(key: _dockKey, child: bottomDock),
                     ),
                   ),
                 );
@@ -314,7 +337,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                   child: Padding(
                     key: const ValueKey<String>('root-shell-content'),
                     padding: EdgeInsets.only(bottom: bottomClearance),
-                    child: widget.child,
+                    child: pageChild,
                   ),
                 ),
                 bottomNavigationBar: bottomNav == null
@@ -354,7 +377,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                                       ),
                                 ),
                               ),
-                              Expanded(child: widget.child),
+                              Expanded(child: pageChild),
                             ],
                           ),
                         ),

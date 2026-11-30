@@ -83,11 +83,14 @@ List<TranscriptLine> _legacyBuildAsrTranscriptLines({
         .where((s) => s.words != null && s.words!.isNotEmpty)
         .firstOrNull;
     if (firstWithWords != null) {
-      return _legacyGroupFromWords(
-        segments: segments,
-        maxLineDurationMs: maxLineDurationMs,
-        maxLineChars: maxLineChars,
-        pauseThresholdMs: pauseThresholdMs,
+      return _extendLegacyShortLines(
+        lines: _legacyGroupFromWords(
+          segments: segments,
+          maxLineDurationMs: maxLineDurationMs,
+          maxLineChars: maxLineChars,
+          pauseThresholdMs: pauseThresholdMs,
+        ),
+        minDurationMs: 800,
       );
     }
     return _legacyGroupFromSegments(
@@ -102,6 +105,29 @@ List<TranscriptLine> _legacyBuildAsrTranscriptLines({
     mediaDurationMs: mediaDurationMs,
     maxLineChars: maxLineChars,
   );
+}
+
+List<TranscriptLine> _extendLegacyShortLines({
+  required List<TranscriptLine> lines,
+  required int minDurationMs,
+}) {
+  if (minDurationMs <= 0) return lines;
+  for (var i = 0; i < lines.length - 1; i++) {
+    final line = lines[i];
+    final next = lines[i + 1];
+    if (line.durationMs <= 0) continue;
+    final available = next.startMs - (line.startMs + line.durationMs);
+    final wanted = minDurationMs - line.durationMs;
+    if (available <= 0 || wanted <= 0) continue;
+    final extension = wanted < available ? wanted : available;
+    lines[i] = TranscriptLine(
+      text: line.text,
+      startMs: line.startMs,
+      durationMs: line.durationMs + extension,
+      timeline: line.timeline,
+    );
+  }
+  return lines;
 }
 
 List<TranscriptLine> _legacyGroupFromWords({

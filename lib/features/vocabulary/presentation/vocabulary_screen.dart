@@ -121,6 +121,7 @@ class _VocabularyScreenState extends ConsumerState<VocabularyScreen> {
         }
 
         return CustomScrollView(
+          key: const PageStorageKey<String>('vocabulary-words'),
           slivers: [
             SliverToBoxAdapter(
               child: EditorialHeader(

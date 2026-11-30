@@ -196,7 +196,7 @@ class _LocalLoadingSplitBody extends ConsumerWidget {
                   color: t.ground,
                   border: Border(left: BorderSide(color: t.line, width: 1)),
                 ),
-                child: const Center(child: SkeletonAppBootstrap()),
+                child: const SkeletonTranscript(),
               ),
             ),
           ],

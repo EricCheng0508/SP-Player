@@ -7,6 +7,7 @@ library;
 
 import 'package:enjoy_player/core/theme/widgets/enjoy_segmented_control.dart';
 import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
+import 'package:enjoy_player/core/theme/widgets/enjoy_modal.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -43,7 +44,7 @@ Future<CloudProfileSelection?> showCloudProfileDialog({
   required bool speech,
   String? selectedId,
 }) {
-  return showDialog<CloudProfileSelection>(
+  return showEnjoyDialog<CloudProfileSelection>(
     context: context,
     builder: (_) => _CloudProfileDialog(
       speakerRef: ref,

@@ -459,6 +459,34 @@ void main() {
       expect(router.state.uri.path, '/library');
     });
 
+    shellTest('system back returns a destination to home', (tester) async {
+      final router = _router(initial: '/library');
+      await _pump(
+        tester,
+        router: router,
+        overrides: _shellOverrides(db),
+        surface: const Size(400, 900),
+      );
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pump();
+
+      expect(router.state.uri.path, '/');
+    });
+
+    shellTest('system back on home is left to the platform', (tester) async {
+      final router = _router(initial: '/');
+      await _pump(
+        tester,
+        router: router,
+        overrides: _shellOverrides(db),
+        surface: const Size(400, 900),
+      );
+
+      expect(await tester.binding.handlePopRoute(), isFalse);
+      expect(router.state.uri.path, '/');
+    });
+
     shellTest('tapping bottom-nav Settings navigates to /settings', (
       tester,
     ) async {

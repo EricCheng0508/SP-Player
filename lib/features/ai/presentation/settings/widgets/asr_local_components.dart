@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/logging/log.dart';
+import 'package:enjoy_player/core/notices/app_notice.dart';
+import 'package:enjoy_player/core/theme/widgets/enjoy_modal.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/asr/application/asr_failure_messages.dart';
@@ -161,24 +163,15 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
   Future<void> _deleteUnit(_ComponentUnit unit) async {
     if (_operations.contains(unit.id)) return;
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showEnjoyConfirmDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.localComponentDeleteTitle(unit.label(l10n))),
-        content: Text(l10n.localComponentDeleteDescription),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l10n.localComponentCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.localComponentDelete),
-          ),
-        ],
-      ),
+      title: l10n.localComponentDeleteTitle(unit.label(l10n)),
+      message: l10n.localComponentDeleteDescription,
+      confirmLabel: l10n.localComponentDelete,
+      cancelLabel: l10n.localComponentCancel,
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     setState(() => _operations.add(unit.id));
     try {
       await ref.read(componentRootSettingProvider.future);
@@ -192,10 +185,7 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
       logNamed(
         'local.components',
       ).warning('component removal failed', error, stack);
-      if (mounted)
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(SnackBar(content: Text(l10n.errorGenericLoadFailed)));
+      if (mounted) AppNotice.error(context, l10n.errorGenericLoadFailed);
     } finally {
       if (mounted) {
         setState(() => _operations.remove(unit.id));
@@ -222,22 +212,18 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
       }
     } on QwenAsrFailure catch (error) {
       if (mounted)
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              asrMessageForKey(AppLocalizations.of(context)!, error.messageKey),
-            ),
-          ),
+        AppNotice.error(
+          context,
+          asrMessageForKey(AppLocalizations.of(context)!, error.messageKey),
         );
     } on Object catch (error, stack) {
       logNamed(
         'local.components',
       ).warning('Qwen verification failed', error, stack);
       if (mounted)
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context)!.errorGenericLoadFailed),
-          ),
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.errorGenericLoadFailed,
         );
     } finally {
       if (mounted) {

@@ -3346,10 +3346,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Manage offline transcription / translation model components.';
 
   @override
-  String get setupWizardAsrDescription =>
-      'Qwen3-ASR-1.7B + ForcedAligner-Ultra · Recognition and word alignment models · 5.75 GB; runtime included with the application';
-
-  @override
   String get cloudLlmConfigured => 'Configured';
 
   @override
@@ -3394,45 +3390,20 @@ class AppLocalizationsEn extends AppLocalizations {
       'Qwen recognition components are missing or incomplete. Install the Qwen runtime and ASR model under Voice services.';
 
   @override
-  String get liveEngineNemotron => 'Nemotron (streaming)';
-
-  @override
-  String get liveEngineWhisper => 'Whisper (local)';
-
-  @override
   String get liveEngineReady => 'Ready';
 
   @override
   String get liveEngineChecking => 'Checking the selected engine…';
 
   @override
-  String get liveEngineNeedsStart =>
-      'Whisper is installed. Start the local service before listening.';
-
-  @override
   String get liveEngineLoadFailed =>
       'The selected engine could not load. Retry loading or starting the service, or reinstall its components.';
-
-  @override
-  String get liveEngineNemotronMissing =>
-      'Nemotron components are missing or incomplete. Install them below. Whisper is not required.';
-
-  @override
-  String get liveEngineWhisperMissing =>
-      'Whisper requires its runtime (~2.1 GB) and large-v3-turbo model (~1.7 GB). Install the missing components below.';
-
-  @override
-  String get liveEngineStartWhisper => 'Start Whisper service';
 
   @override
   String get liveEngineCheckAgain => 'Check again';
 
   @override
   String get liveEngineImportZip => 'Import ZIP';
-
-  @override
-  String get liveEngineArchiveImported =>
-      'Component archive imported. Check the engine before listening.';
 
   @override
   String get asrErrorQwenRuntimeMissing =>
@@ -3554,11 +3525,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String liveEngineSelected(String engine) {
     return 'Selected engine: $engine';
-  }
-
-  @override
-  String liveEngineSwitching(String engine) {
-    return 'Switching to $engine… Not enabled yet.';
   }
 
   @override

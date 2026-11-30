@@ -3183,10 +3183,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsSectionLocalComponentsHint => '管理离线识别 / 翻译的模型组件（下载、删除）。';
 
   @override
-  String get setupWizardAsrDescription =>
-      'Qwen3-ASR-1.7B + ForcedAligner-Ultra · 识别与词级对齐模型共 5.75 GB；运行时随程序提供';
-
-  @override
   String get cloudLlmConfigured => '已配置';
 
   @override
@@ -3228,42 +3224,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get liveEngineQwenMissing => '千问识别组件缺失或不完整，请在「语音服务」中安装 Qwen 运行时与识别模型。';
 
   @override
-  String get liveEngineNemotron => 'Nemotron（流式）';
-
-  @override
-  String get liveEngineWhisper => 'Whisper（本地）';
-
-  @override
   String get liveEngineReady => '已就绪';
 
   @override
   String get liveEngineChecking => '正在检查所选引擎…';
 
   @override
-  String get liveEngineNeedsStart => 'Whisper 已安装，请先启动本地服务再开始监听。';
-
-  @override
   String get liveEngineLoadFailed => '所选引擎加载失败，请重新检查或启动服务；仍失败时重新安装对应组件。';
-
-  @override
-  String get liveEngineNemotronMissing =>
-      'Nemotron 组件缺失或不完整，请安装下方组件；无需安装 Whisper。';
-
-  @override
-  String get liveEngineWhisperMissing =>
-      'Whisper 需要自己的运行时（约 2.1 GB）和 large-v3-turbo 模型（约 1.7 GB），请安装下方缺失组件。';
-
-  @override
-  String get liveEngineStartWhisper => '启动 Whisper 服务';
 
   @override
   String get liveEngineCheckAgain => '重新检查';
 
   @override
   String get liveEngineImportZip => '导入 ZIP';
-
-  @override
-  String get liveEngineArchiveImported => '组件压缩包已导入，请检查引擎后再开始监听。';
 
   @override
   String get asrErrorQwenRuntimeMissing =>
@@ -3378,11 +3351,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String liveEngineSelected(String engine) {
     return '当前所选引擎：$engine';
-  }
-
-  @override
-  String liveEngineSwitching(String engine) {
-    return '正在切换至 $engine… 尚未启用。';
   }
 
   @override
@@ -6337,10 +6305,6 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get settingsSectionLocalComponentsHint => '管理离线识别 / 翻译的模型组件（下载、删除）。';
 
   @override
-  String get setupWizardAsrDescription =>
-      'Qwen3-ASR-1.7B + ForcedAligner-Ultra · 识别与词级对齐模型共 5.75 GB；运行时随程序提供';
-
-  @override
   String get cloudLlmConfigured => '已配置';
 
   @override
@@ -6382,42 +6346,19 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get liveEngineQwenMissing => '千问识别组件缺失或不完整，请在「语音服务」中安装 Qwen 运行时与识别模型。';
 
   @override
-  String get liveEngineNemotron => 'Nemotron（流式）';
-
-  @override
-  String get liveEngineWhisper => 'Whisper（本地）';
-
-  @override
   String get liveEngineReady => '已就绪';
 
   @override
   String get liveEngineChecking => '正在检查所选引擎…';
 
   @override
-  String get liveEngineNeedsStart => 'Whisper 已安装，请先启动本地服务再开始监听。';
-
-  @override
   String get liveEngineLoadFailed => '所选引擎加载失败，请重新检查或启动服务；仍失败时重新安装对应组件。';
-
-  @override
-  String get liveEngineNemotronMissing =>
-      'Nemotron 组件缺失或不完整，请安装下方组件；无需安装 Whisper。';
-
-  @override
-  String get liveEngineWhisperMissing =>
-      'Whisper 需要自己的运行时（约 2.1 GB）和 large-v3-turbo 模型（约 1.7 GB），请安装下方缺失组件。';
-
-  @override
-  String get liveEngineStartWhisper => '启动 Whisper 服务';
 
   @override
   String get liveEngineCheckAgain => '重新检查';
 
   @override
   String get liveEngineImportZip => '导入 ZIP';
-
-  @override
-  String get liveEngineArchiveImported => '组件压缩包已导入，请检查引擎后再开始监听。';
 
   @override
   String get asrErrorQwenRuntimeMissing =>
@@ -6525,11 +6466,6 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   @override
   String liveEngineSelected(String engine) {
     return '当前所选引擎：$engine';
-  }
-
-  @override
-  String liveEngineSwitching(String engine) {
-    return '正在切换至 $engine… 尚未启用。';
   }
 
   @override

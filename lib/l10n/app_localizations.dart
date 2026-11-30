@@ -6033,12 +6033,6 @@ abstract class AppLocalizations {
   /// **'Manage offline transcription / translation model components.'**
   String get settingsSectionLocalComponentsHint;
 
-  /// No description provided for @setupWizardAsrDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Qwen3-ASR-1.7B + ForcedAligner-Ultra · Recognition and word alignment models · 5.75 GB; runtime included with the application'**
-  String get setupWizardAsrDescription;
-
   /// No description provided for @cloudLlmConfigured.
   ///
   /// In en, this message translates to:
@@ -6117,18 +6111,6 @@ abstract class AppLocalizations {
   /// **'Qwen recognition components are missing or incomplete. Install the Qwen runtime and ASR model under Voice services.'**
   String get liveEngineQwenMissing;
 
-  /// No description provided for @liveEngineNemotron.
-  ///
-  /// In en, this message translates to:
-  /// **'Nemotron (streaming)'**
-  String get liveEngineNemotron;
-
-  /// No description provided for @liveEngineWhisper.
-  ///
-  /// In en, this message translates to:
-  /// **'Whisper (local)'**
-  String get liveEngineWhisper;
-
   /// No description provided for @liveEngineReady.
   ///
   /// In en, this message translates to:
@@ -6141,35 +6123,11 @@ abstract class AppLocalizations {
   /// **'Checking the selected engine…'**
   String get liveEngineChecking;
 
-  /// No description provided for @liveEngineNeedsStart.
-  ///
-  /// In en, this message translates to:
-  /// **'Whisper is installed. Start the local service before listening.'**
-  String get liveEngineNeedsStart;
-
   /// No description provided for @liveEngineLoadFailed.
   ///
   /// In en, this message translates to:
   /// **'The selected engine could not load. Retry loading or starting the service, or reinstall its components.'**
   String get liveEngineLoadFailed;
-
-  /// No description provided for @liveEngineNemotronMissing.
-  ///
-  /// In en, this message translates to:
-  /// **'Nemotron components are missing or incomplete. Install them below. Whisper is not required.'**
-  String get liveEngineNemotronMissing;
-
-  /// No description provided for @liveEngineWhisperMissing.
-  ///
-  /// In en, this message translates to:
-  /// **'Whisper requires its runtime (~2.1 GB) and large-v3-turbo model (~1.7 GB). Install the missing components below.'**
-  String get liveEngineWhisperMissing;
-
-  /// No description provided for @liveEngineStartWhisper.
-  ///
-  /// In en, this message translates to:
-  /// **'Start Whisper service'**
-  String get liveEngineStartWhisper;
 
   /// No description provided for @liveEngineCheckAgain.
   ///
@@ -6182,12 +6140,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import ZIP'**
   String get liveEngineImportZip;
-
-  /// No description provided for @liveEngineArchiveImported.
-  ///
-  /// In en, this message translates to:
-  /// **'Component archive imported. Check the engine before listening.'**
-  String get liveEngineArchiveImported;
 
   /// No description provided for @asrErrorQwenRuntimeMissing.
   ///
@@ -6380,12 +6332,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Selected engine: {engine}'**
   String liveEngineSelected(String engine);
-
-  /// No description provided for @liveEngineSwitching.
-  ///
-  /// In en, this message translates to:
-  /// **'Switching to {engine}… Not enabled yet.'**
-  String liveEngineSwitching(String engine);
 
   /// No description provided for @qwenSetupTitle.
   ///

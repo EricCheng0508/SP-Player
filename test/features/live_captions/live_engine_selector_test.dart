@@ -120,7 +120,7 @@ void main() {
       ),
     );
     expect(find.byType(EnjoySegmentedControl<LiveCaptionEngine>), findsNothing);
-    expect(find.text(l10n.liveEngineWhisper), findsNothing);
+    expect(find.textContaining('Whisper'), findsNothing);
     expect(
       find.text(l10n.liveEngineSelected(l10n.liveEngineQwen)),
       findsNWidgets(2),
@@ -161,6 +161,6 @@ void main() {
     // 引擎就绪后组件安装块与重新检查按钮整体隐藏(只留状态行)。
     expect(find.byType(AsrLocalComponents), findsNothing);
     expect(find.text(l10n.liveEngineCheckAgain), findsNothing);
-    expect(find.text(l10n.liveEngineWhisper), findsNothing);
+    expect(find.textContaining('Whisper'), findsNothing);
   });
 }

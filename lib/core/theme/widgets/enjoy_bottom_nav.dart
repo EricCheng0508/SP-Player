@@ -102,6 +102,9 @@ class _EnjoyBottomNavItem extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final label = destination.semanticsLabel ?? destination.label;
     final color = selected ? t.brandInk : t.ink3;
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : t.motionFast;
 
     return EnjoyPressable(
       onTap: onTap,
@@ -116,9 +119,11 @@ class _EnjoyBottomNavItem extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
+          AnimatedContainer(
             width: 52,
             height: 30,
+            duration: motion,
+            curve: EnjoyThemeTokens.ease,
             alignment: Alignment.center,
             decoration: ShapeDecoration(
               color: selected ? t.brandSoft : Colors.transparent,
@@ -127,43 +132,62 @@ class _EnjoyBottomNavItem extends StatelessWidget {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                IconTheme(
-                  data: IconThemeData(size: 22, color: color),
-                  child: selected
-                      ? (destination.selectedIconWidget ??
-                            destination.iconWidget ??
-                            Icon(destination.selectedIcon))
-                      : (destination.iconWidget ?? Icon(destination.icon)),
+                AnimatedSwitcher(
+                  duration: motion,
+                  switchInCurve: EnjoyThemeTokens.ease,
+                  switchOutCurve: EnjoyThemeTokens.ease,
+                  child: IconTheme(
+                    key: ValueKey<bool>(selected),
+                    data: IconThemeData(size: 22, color: color),
+                    child: selected
+                        ? (destination.selectedIconWidget ??
+                              destination.iconWidget ??
+                              Icon(destination.selectedIcon))
+                        : (destination.iconWidget ?? Icon(destination.icon)),
+                  ),
                 ),
-                if (destination.showBadge)
-                  Positioned(
-                    right: -3,
-                    top: -2,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: t.danger,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: t.paper, width: 1.5),
+                Positioned(
+                  right: -3,
+                  top: -2,
+                  child: AnimatedScale(
+                    scale: destination.showBadge ? 1 : 0,
+                    duration: motion,
+                    curve: EnjoyThemeTokens.ease,
+                    child: AnimatedOpacity(
+                      opacity: destination.showBadge ? 1 : 0,
+                      duration: motion,
+                      curve: EnjoyThemeTokens.ease,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: t.danger,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: t.paper, width: 1.5),
+                        ),
                       ),
                     ),
                   ),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 3),
-          Text(
-            destination.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: tt.labelSmall?.copyWith(
+          AnimatedDefaultTextStyle(
+            duration: motion,
+            curve: EnjoyThemeTokens.ease,
+            style: (tt.labelSmall ?? const TextStyle()).copyWith(
               fontSize: 11.5,
               height: 1.2,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               color: color,
               letterSpacing: 0.05,
+            ),
+            child: Text(
+              destination.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
             ),
           ),
         ],

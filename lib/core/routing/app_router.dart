@@ -47,14 +47,19 @@ part 'app_router.g.dart';
 final GlobalKey<NavigatorState> enjoyShellNavigatorKey =
     GlobalKey<NavigatorState>(debugLabel: 'shell');
 
+/// Destinations replace the route instead of stacking on top of it, so nothing
+/// is painted underneath while they transition — any fade would flash the bare
+/// window surface first. [instant] pages therefore switch in a single frame.
 CustomTransitionPage<void> _shellPage({
   required LocalKey key,
   required Widget child,
+  bool instant = false,
 }) {
   return CustomTransitionPage<void>(
     key: key,
     child: child,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (instant) return child;
       // Staggered fade-through (mirrors Material's FadeThroughTransition):
       // the covered route fades OUT during the FIRST half, the incoming one
       // fades IN during the SECOND half — never simultaneously. A
@@ -80,8 +85,12 @@ CustomTransitionPage<void> _shellPage({
         ),
       );
     },
-    transitionDuration: const Duration(milliseconds: 180),
-    reverseTransitionDuration: const Duration(milliseconds: 140),
+    transitionDuration: instant
+        ? Duration.zero
+        : const Duration(milliseconds: 180),
+    reverseTransitionDuration: instant
+        ? Duration.zero
+        : const Duration(milliseconds: 140),
   );
 }
 
@@ -146,6 +155,7 @@ GoRouter appRouter(Ref ref) {
             path: '/',
             pageBuilder: (context, state) => _shellPage(
               key: const ValueKey<String>('shell-home'),
+              instant: true,
               child: const HomeScreen(),
             ),
           ),
@@ -154,6 +164,7 @@ GoRouter appRouter(Ref ref) {
             path: '/discover',
             pageBuilder: (context, state) => _shellPage(
               key: const ValueKey<String>('shell-discover'),
+              instant: true,
               child: const DiscoverScreen(),
             ),
             routes: [
@@ -172,6 +183,7 @@ GoRouter appRouter(Ref ref) {
             path: '/library',
             pageBuilder: (context, state) => _shellPage(
               key: const ValueKey<String>('shell-library'),
+              instant: true,
               child: const LibraryScreen(),
             ),
           ),
@@ -253,6 +265,7 @@ GoRouter appRouter(Ref ref) {
             path: '/settings',
             pageBuilder: (context, state) => _shellPage(
               key: const ValueKey<String>('shell-settings'),
+              instant: true,
               child: const SettingsScreen(),
             ),
           ),
@@ -325,6 +338,7 @@ GoRouter appRouter(Ref ref) {
             path: '/vocabulary',
             pageBuilder: (context, state) => _shellPage(
               key: const ValueKey<String>('shell-vocabulary'),
+              instant: true,
               child: const VocabularyScreen(),
             ),
           ),

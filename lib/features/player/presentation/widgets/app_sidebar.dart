@@ -132,8 +132,13 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
 
     return Material(
       type: MaterialType.transparency,
-      child: Container(
+      child: AnimatedContainer(
         width: widget.collapsed ? 64 : t.sidebarWidth,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : t.motionMargin,
+        curve: EnjoyThemeTokens.ease,
+        clipBehavior: Clip.hardEdge,
         decoration: BoxDecoration(
           border: Border(right: BorderSide(color: t.line)),
         ),

@@ -349,7 +349,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                                           .read(
                                             sidebarCollapsedProvider.notifier,
                                           )
-                                          .state = !ref.watch(
+                                          .state = !ref.read(
                                         sidebarCollapsedProvider,
                                       ),
                                 ),

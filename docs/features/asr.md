@@ -64,19 +64,30 @@ is reused and moved into the model directory without another HTTP download;
 this avoids an invalid EOF Range retry after the progress has reached 100%.
 Existing component directories and other models are kept.
 
-## Nemotron live captions
+## Qwen live captions
 
-Live captions use **Nemotron only**, independently of Qwen offline subtitle
-generation. The shared settings/live entry displays one engine, its model
-installation and actual load status. There is no Whisper choice, service start
-or fallback in this route. Historical Whisper selections resolve to Nemotron;
-existing Whisper files and old caption sessions are preserved.
+Live captions and offline subtitle generation share one **Qwen3-ASR 1.7B**
+checkpoint and the bundled `sp-qwen-asr-server.exe`. There is no second
+streaming model, no Whisper choice and no fallback in this route. Historical
+Nemotron/Whisper selections resolve to Qwen; old caption sessions are preserved.
 
-Nemotron requires all four model files and a successful recognizer load before
-capture starts. The downloader validates gzip responses after decoding, requests full compressed responses without Range, and rejects decoded-length mismatches.
-The catalog uses verified exact byte counts, reusing complete
-cached files rather than retrying from EOF against an estimated MiB threshold.
-The Qwen sidecar remains dedicated to offline recognition and Ultra alignment.
+The sidecar opens a real streaming session (`POST /v1/live/start`, audio pushed
+to `/v1/live/audio`, text polled from `/v1/live/state`, `POST /v1/live/stop`
+flushes the tail). The session holds the inference lock for its lifetime, so it
+runs on its own thread; batch transcription is rejected with `409 live_active`
+while it is open and `POST /v1/live/start` is rejected with `409 busy` while a
+batch job runs.
+
+The Dart client (`lib/features/live_captions/data/qwen_live_asr.dart`) converts
+nothing on push (raw s16le stays s16le), polls every 160 ms, and segments lines
+with `LiveLineSplitter`: sentence-final punctuation, a 900 ms pause after at
+least 500 ms of speech, or a 140-character cap commits a line for translation
+and history. Committed text never retracts; if the engine re-anchors its text
+state, the next line starts fresh instead of duplicating words.
+
+The engine needs the bundled runtime plus the 1.7B checkpoint; the ForcedAligner
+is not required for live captions. A missing or incomplete pack keeps the start
+button disabled and the panel shows the Qwen dependency status.
 
 ## Local-first language-model settings
 
@@ -144,21 +155,21 @@ The no-transcript state keeps its left-aligned `TRANSCRIPT` overline, Literata
 38 title, ink2 copy, and AI / extract / import paper rows with 44px icon tiles.
 No engine picker is added to local generation.
 
-## Local streaming component cleanup
+## Retired component cleanup
 
 Desktop bootstrap starts `ComponentStore.sweepLegacyFiles()` without awaiting
-it. Only after the current Nemotron-3.5 `live-asr` component meets its installation
-size floors does it remove the superseded zipformer files:
+it. Only after the 1.7B checkpoint passes its exact byte-size check does it
+remove the packs the app no longer ships:
 
-- `encoder-epoch-99-avg-1.int8.onnx`
-- `decoder-epoch-99-avg-1.int8.onnx`
-- `joiner-epoch-99-avg-1.int8.onnx`
+- `components/live-asr` (Nemotron-3.5 streaming transducer)
+- `components/asr-models/qwen3-asr-0.6b` (previous checkpoint)
 
-Shared `tokens.txt`, current files and unrelated components remain untouched.
-Incomplete replacement installations retain legacy files. The sweep is
-idempotent and metadata-only; IO failures are logged without failing startup.
+Unrelated components (translation, enhancement packs) and the 1.7B checkpoint
+remain untouched. An incomplete 1.7B install keeps the retired packs, so a
+half-finished upgrade never deletes the only working weights. The sweep is
+idempotent; per-directory IO failures are logged and the sweep continues.
 `test/features/local_components/data/component_store_sweep_test.dart` covers
-complete/incomplete installs, absent directories and shared-token preservation.
+complete/incomplete installs and absent directories.
 
 ## Windows release verification (2026-11-29)
 
@@ -183,28 +194,24 @@ file timestamp: Flutter feature code is in `Release/data/app.so`; distribute the
 whole Release directory together with `sp-qwen-asr-server.exe` and support files.
 Downloaded Qwen weights and native build caches are not source-control inputs.
 
-## Nemotron streaming verification (2026-11-29)
+## Qwen live streaming verification (2026-11-29)
 
-The final Windows Release DLLs loaded the original streaming Nemotron model.
-A fixed synthesized English WAV was resampled to 16 kHz and fed in 100 ms PCM
-blocks. First partial: **782 ms** after model load, with **14 text changes**;
-the first two endpoint finals matched all **17 reference words (0 edits)**.
-Five resets, stop flush, three saved/read-back caption lines, TXT export,
-repeated close and post-close queries passed. The interrupted repeat omitted
-its initial `The`; this is not a claim of perfect recognition.
+The Release native sidecar (1.7B checkpoint, RTX 4070 Ti / Vulkan) opened a
+streaming session and consumed a synthesized English clip as 100 ms s16le
+pushes. The first partial appeared **4.5 s** after audio started (two 2 s
+decode rounds plus decode), the final `POST /v1/live/stop` returned
+`The quick brown fox jumps over the lazy dog. This is a test of local speech
+recognition.` — the exact reference sentence — with 8 state revisions and no
+error. Batch transcription is rejected while the session is open, and vice
+versa.
 
-Endpoint/stop delay estimates were **166 / 739 / 1,221 ms**, measured from the
-last input block above an amplitude threshold, not annotated human utterance
-boundaries. Wall time was **14.807 s** for **12.725 s** of fed audio; native
-decode can overrun a 100 ms block. This does not establish sustained capture
-performance, human-recording accuracy or translation-service availability.
-No main window, microphone, system capture or visible console was started.
-
-The full encoder cache was reused by the actual component store. All four
-installed files meet their exact expected lengths. A separate fresh real
-tokens download passed decoded-length and SHA-256 comparison against the
-original tokens; no encoder re-download was needed. Gzip responses are decoded
-before validating file bytes, never assembled as compressed Range fragments.
+Client-side behaviour is covered by `qwen_live_asr_test.dart` against a
+scripted HTTP sidecar (PCM push, polling, sentence commit, tail flush on
+`finish`, graceful null on an unavailable session) and by
+`live_line_splitter_test.dart` (punctuation, pause, length cap, no duplication,
+re-anchor recovery). These are synthesized samples, not a microphone or
+human-recording measurement; sustained capture performance and other GPUs are
+not claimed.
 
 ## Live session lifecycle and recovery
 

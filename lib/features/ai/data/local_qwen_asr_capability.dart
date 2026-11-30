@@ -26,6 +26,15 @@ import 'package:http/http.dart' as http;
   return (stage: stage, percent: percent.toInt().clamp(0, 100));
 }
 
+/// Normalizes a BCP-47 tag (`zh-CN`, `en-US`) to the base code the native
+/// sidecar accepts (`zh`, `en`). Full names pass through untouched.
+String? normalizeQwenLanguage(String? language) {
+  final raw = language?.trim();
+  if (raw == null || raw.isEmpty) return null;
+  final base = raw.split(RegExp('[-_]')).first.trim().toLowerCase();
+  return base.isEmpty ? raw : base;
+}
+
 final class LocalQwenAsrCapability implements AsrCapability {
   LocalQwenAsrCapability({
     http.Client? httpClient,
@@ -34,7 +43,7 @@ final class LocalQwenAsrCapability implements AsrCapability {
        _resolveService = resolveService;
 
   static const baseUrl = 'http://127.0.0.1:$kQwenAsrPort/v1';
-  static const model = 'qwen3-asr-0.6b';
+  static const model = 'qwen3-asr-1.7b';
   final http.Client? _httpClient;
   final Future<QwenAsrService> Function()? _resolveService;
 
@@ -64,6 +73,15 @@ final class LocalQwenAsrCapability implements AsrCapability {
         }),
       );
     }
+
+    // Hard ceiling for one transcription call. A wedged native job (decoder
+    // stuck, GPU driver reset, port hijacked by another process) must surface
+    // as an explicit timeout with the server-side job cancelled instead of
+    // spinning "generating…" forever.
+    final deadline = Timer(const Duration(minutes: 5), () {
+      if (finished || cancelled.isCompleted) return;
+      cancelRequest(const QwenAsrFailure('asrErrorQwenTimeout'));
+    });
 
     final ticker = Timer.periodic(const Duration(milliseconds: 250), (_) async {
       if (polling || finished) return;
@@ -97,7 +115,7 @@ final class LocalQwenAsrCapability implements AsrCapability {
           audioPath: request.audioPath,
           filename: request.filename,
           model: model,
-          language: request.language,
+          language: normalizeQwenLanguage(request.language),
           prompt: request.prompt,
           responseFormat: 'verbose_json',
           client: client,
@@ -123,6 +141,8 @@ final class LocalQwenAsrCapability implements AsrCapability {
       final details = (error.body ?? error.message).toString().toLowerCase();
       final key = error.statusCode == 409
           ? 'asrErrorQwenBusy'
+          : details.contains('token_limit') || details.contains('window')
+          ? 'asrErrorQwenIncomplete'
           : ['align', 'word_time', 'word_duration'].any(details.contains)
           ? 'asrErrorQwenAlignment'
           : 'asrErrorQwenConnection';
@@ -131,6 +151,7 @@ final class LocalQwenAsrCapability implements AsrCapability {
       throw QwenAsrFailure('asrErrorQwenConnection', '$error');
     } finally {
       finished = true;
+      deadline.cancel();
       ticker.cancel();
     }
   }

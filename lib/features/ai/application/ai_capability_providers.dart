@@ -41,6 +41,10 @@ AsrCapability resolveAsrCapability(Ref ref, AIServiceConfig config) {
     case AIProvider.byok:
       final speechByok = config.speechByok;
       if (speechByok == null) {
+        // Windows 上字幕与打分统一走千问 sidecar(wgpu 原生)：识别、对齐、
+        // 评测共用同一套模型，不再回退到随包已移除的 faster-whisper 服务。
+        // 组件缺失时由 QwenAsrService 直接报"模型缺失"，引导用户下载，
+        // 而不是连一个不存在的本地端口干等。
         if (Platform.isWindows) {
           return LocalQwenAsrCapability(
             resolveService: () => ref.read(qwenAsrServiceProvider.future),

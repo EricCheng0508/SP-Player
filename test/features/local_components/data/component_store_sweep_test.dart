@@ -27,94 +27,80 @@ void main() {
     rootOverride: '${dir.path}${Platform.pathSeparator}components',
   );
 
-  Directory liveAsrDir() =>
-      storeWith(root).installDir(specOf(ComponentKind.liveAsr));
-
-  File liveAsrFile(String name) => File('${liveAsrDir().path}\\$name');
-
-  Future<void> installNewEngine() async {
-    final spec = specOf(ComponentKind.liveAsr);
-    await liveAsrDir().create(recursive: true);
-    for (final f in spec.files) {
-      await _sparse(
-        liveAsrFile(f.relativePath),
-        f.expectedBytes ?? f.minBytes + 1,
-      );
-    }
-  }
-
-  Future<void> dropLegacyFiles() async {
-    await liveAsrDir().create(recursive: true);
-    for (final name in const [
-      'encoder-epoch-99-avg-1.int8.onnx',
-      'decoder-epoch-99-avg-1.int8.onnx',
-      'joiner-epoch-99-avg-1.int8.onnx',
-    ]) {
-      await liveAsrFile(name).create(recursive: true);
-    }
-  }
-
-  test('new engine installed: legacy zipformer files are deleted', () async {
-    await installNewEngine();
-    await dropLegacyFiles();
-
-    await storeWith(root).sweepLegacyFiles();
-
-    expect(
-      liveAsrFile('encoder-epoch-99-avg-1.int8.onnx').existsSync(),
-      isFalse,
-    );
-    expect(
-      liveAsrFile('decoder-epoch-99-avg-1.int8.onnx').existsSync(),
-      isFalse,
-    );
-    expect(
-      liveAsrFile('joiner-epoch-99-avg-1.int8.onnx').existsSync(),
-      isFalse,
-    );
-    for (final f in specOf(ComponentKind.liveAsr).files) {
-      expect(
-        liveAsrFile(f.relativePath).existsSync(),
-        isTrue,
-        reason: f.relativePath,
-      );
-    }
-  });
-
-  test(
-    'new engine missing: legacy files are kept (old engine still works)',
-    () async {
-      await dropLegacyFiles();
-      await _sparse(liveAsrFile('encoder.int8.onnx'), 1024);
-
-      await storeWith(root).sweepLegacyFiles();
-
-      expect(
-        liveAsrFile('encoder-epoch-99-avg-1.int8.onnx').existsSync(),
-        isTrue,
-      );
-      expect(
-        liveAsrFile('decoder-epoch-99-avg-1.int8.onnx').existsSync(),
-        isTrue,
-      );
-      expect(
-        liveAsrFile('joiner-epoch-99-avg-1.int8.onnx').existsSync(),
-        isTrue,
-      );
-    },
+  Directory packDir(String name) => Directory(
+    '${root.path}${Platform.pathSeparator}components'
+    '${Platform.pathSeparator}$name',
   );
 
-  test('no live-asr dir at all: sweep is a silent no-op', () async {
+  Future<void> installQwen17b() async {
+    final spec = specOf(ComponentKind.qwenAsrModel);
+    final dir = storeWith(root).installDir(spec);
+    await dir.create(recursive: true);
+    for (final file in spec.files) {
+      await _sparse(
+        File('${dir.path}\\${file.relativePath}'),
+        file.expectedBytes ?? file.minBytes + 1,
+      );
+    }
+  }
+
+  Future<void> seedRetiredPacks() async {
+    await _sparse(File('${packDir('live-asr').path}\\encoder.int8.onnx'), 64);
+    await _sparse(
+      File(
+        '${packDir('asr-models').path}\\qwen3-asr-0.6b'
+        '\\model.safetensors',
+      ),
+      64,
+    );
+  }
+
+  test('1.7B installed: retired Nemotron and 0.6B packs are removed', () async {
+    await installQwen17b();
+    await seedRetiredPacks();
+
     await storeWith(root).sweepLegacyFiles();
-    expect(liveAsrDir().existsSync(), isFalse);
+
+    expect(packDir('live-asr').existsSync(), isFalse);
+    expect(
+      Directory('${packDir('asr-models').path}\\qwen3-asr-0.6b').existsSync(),
+      isFalse,
+    );
+    final model = File(
+      '${storeWith(root).installDir(specOf(ComponentKind.qwenAsrModel)).path}\\model.safetensors',
+    );
+    expect(model.existsSync(), isTrue);
+    expect(
+      model.lengthSync(),
+      specOf(ComponentKind.qwenAsrModel).files[1].expectedBytes,
+    );
   });
 
-  test('tokens.txt (shared by both generations) survives the sweep', () async {
-    await installNewEngine();
-    await dropLegacyFiles();
+  test('1.7B missing: retired packs are kept', () async {
+    await seedRetiredPacks();
 
     await storeWith(root).sweepLegacyFiles();
 
-    expect(liveAsrFile('tokens.txt').existsSync(), isTrue);
+    expect(packDir('live-asr').existsSync(), isTrue);
+    expect(
+      Directory('${packDir('asr-models').path}\\qwen3-asr-0.6b').existsSync(),
+      isTrue,
+    );
+  });
+
+  test('nothing installed: sweep is a silent no-op', () async {
+    await storeWith(root).sweepLegacyFiles();
+    expect(packDir('live-asr').existsSync(), isFalse);
+  });
+
+  test('the 1.7B pack itself survives the sweep', () async {
+    await installQwen17b();
+    await seedRetiredPacks();
+
+    await storeWith(root).sweepLegacyFiles();
+
+    final dir = storeWith(root).installDir(specOf(ComponentKind.qwenAsrModel));
+    expect(dir.existsSync(), isTrue);
+    expect(File('${dir.path}\\model.safetensors').existsSync(), isTrue);
   });
 }

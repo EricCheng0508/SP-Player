@@ -4,7 +4,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -17,7 +16,8 @@ import 'package:enjoy_player/features/ai/application/ai_services.dart';
 import 'package:enjoy_player/features/ai/domain/chat_message.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
-import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
+import 'package:enjoy_player/features/live_captions/data/live_streaming_asr.dart';
+import 'package:enjoy_player/features/live_captions/data/qwen_live_asr.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_caption_models.dart';
 
@@ -36,21 +36,26 @@ typedef LiveCaptionCaptureFactory =
       required Ref ref,
       required LiveCaptionSource source,
       required DateTime startedAt,
-      required void Function(LiveCaptionLine) onLine,
       required void Function(String) onFatal,
       required void Function(double) onLevel,
       required LiveStreamingAsr streaming,
-      required void Function(Object) onEngineFailure,
     });
 
 final liveCaptionCaptureFactoryProvider = Provider<LiveCaptionCaptureFactory>(
   (ref) => _CaptureRun.new,
 );
 
-final liveStreamingAsrFactoryProvider = Provider<LiveStreamingAsr? Function()>(
-  (ref) =>
-      () =>
-          SherpaStreamingAsr.tryCreate(store: ref.read(componentStoreProvider)),
+final liveStreamingAsrFactoryProvider = Provider<LiveStreamingAsrFactory>(
+  (ref) => ({required onPartial, required onFinal, required onFatal}) async {
+    final langTag = await ref.read(liveCaptionsLanguageProvider.future);
+    return QwenLiveAsr.tryCreate(
+      store: ref.read(componentStoreProvider),
+      langTag: langTag,
+      onPartial: onPartial,
+      onFinal: onFinal,
+      onFatal: onFatal,
+    );
+  },
 );
 
 final liveCaptionCapturePathProvider = Provider<String?>(
@@ -75,6 +80,7 @@ final class LiveCaptionsState {
     this.usingStreamingEngine = false,
     this.engine,
     this.translate = true,
+    this.partialText = const {},
     this.lastError,
   });
 
@@ -95,6 +101,10 @@ final class LiveCaptionsState {
   final LiveCaptionEngine? engine;
   final bool translate;
 
+  /// In-flight (not yet endpointed) streaming text per source, shown live
+  /// under the listening bar so captions stream character by character.
+  final Map<LiveCaptionSource, String> partialText;
+
   LiveCaptionsState copyWith({
     LiveCaptionsPhase? phase,
     LiveCaptionSession? session,
@@ -108,6 +118,7 @@ final class LiveCaptionsState {
     bool? translate,
     bool? usingStreamingEngine,
     LiveCaptionEngine? engine,
+    Map<LiveCaptionSource, String>? partialText,
   }) => LiveCaptionsState(
     phase: phase ?? this.phase,
     session: session ?? this.session,
@@ -120,6 +131,7 @@ final class LiveCaptionsState {
     usingStreamingEngine: usingStreamingEngine ?? this.usingStreamingEngine,
     engine: engine ?? this.engine,
     translate: translate ?? this.translate,
+    partialText: partialText ?? this.partialText,
     lastError: lastError,
   );
 
@@ -594,7 +606,10 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     }
     systemLevel.value = 0;
     micLevel.value = 0;
-    state = state.copyWith(phase: LiveCaptionsPhase.idle);
+    state = state.copyWith(
+      phase: LiveCaptionsPhase.idle,
+      partialText: const {},
+    );
   }
 
   Future<void> _stopAll() async {
@@ -625,6 +640,17 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     _syncActive();
   }
 
+  /// Replaces the in-flight partial text shown for [source].
+  void _setPartial(LiveCaptionSource source, String text) {
+    final next = Map<LiveCaptionSource, String>.from(state.partialText);
+    if (text.isEmpty) {
+      next.remove(source);
+    } else {
+      next[source] = text;
+    }
+    state = state.copyWith(partialText: next);
+  }
+
   Future<void> _startSource(LiveCaptionSource source) async {
     final exePath = ref.read(liveCaptionCapturePathProvider);
     if (exePath == null) {
@@ -639,15 +665,6 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         state.engine ?? await ref.read(liveCaptionEngineProvider.future);
     if (engine == null) throw StateError('No live caption engine selected');
     await ref.read(componentRootSettingProvider.future);
-    final streaming = ref.read(liveStreamingAsrFactoryProvider)();
-    if (streaming == null) {
-      final error = StateError('Nemotron recognizer failed to load');
-      ref.read(liveEngineReadinessProvider.notifier).markFailed(engine, error);
-      throw error;
-    }
-    final levelSink = source == LiveCaptionSource.system
-        ? systemLevel
-        : micLevel;
     final token = Object();
     _tokens.add(token);
     bool current() =>
@@ -655,14 +672,30 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         _tokens.contains(token) &&
         identical(state.session, session) &&
         !_deletingSessions.contains(session.id);
+    // Streaming output (partials + endpointed finals) is pushed by the
+    // engine isolate; opening the stream loads the model off the UI thread.
     LiveCaptionCapture? run;
     try {
-      run = ref.read(liveCaptionCaptureFactoryProvider)(
-        ref: ref,
-        source: source,
-        startedAt: session.startedAt,
-        streaming: streaming,
-        onEngineFailure: (error) {
+      final streaming = await ref.read(liveStreamingAsrFactoryProvider)(
+        onPartial: (text) {
+          if (!current()) return;
+          _setPartial(source, text);
+        },
+        onFinal: (text) {
+          if (!current()) return;
+          _setPartial(source, '');
+          if (text.isEmpty) return;
+          final line = LiveCaptionLine(
+            offsetSeconds:
+                DateTime.now().difference(session.startedAt).inMilliseconds /
+                1000.0,
+            source: source,
+            text: text,
+          );
+          _appendLine(line);
+          queueTranslation(line);
+        },
+        onFatal: (error) {
           if (!current()) return;
           ref
               .read(liveEngineReadinessProvider.notifier)
@@ -680,14 +713,25 @@ class LiveCaptionsController extends _$LiveCaptionsController {
             }),
           );
         },
-        onLine: (line) {
-          if (!current()) return;
-          _appendLine(line);
-          queueTranslation(line);
-        },
+      );
+      if (streaming == null) {
+        final error = StateError('Qwen live recognizer failed to start');
+        ref
+            .read(liveEngineReadinessProvider.notifier)
+            .markFailed(engine, error);
+        throw error;
+      }
+      run = ref.read(liveCaptionCaptureFactoryProvider)(
+        ref: ref,
+        source: source,
+        startedAt: session.startedAt,
+        streaming: streaming,
         onLevel: (rms) {
           if (!current()) return;
           final normalized = (rms / 3000).clamp(0.0, 1.0);
+          final levelSink = source == LiveCaptionSource.system
+              ? systemLevel
+              : micLevel;
           levelSink.value = math.max(levelSink.value * 0.55, normalized);
         },
         onFatal: (message) {
@@ -711,7 +755,7 @@ class LiveCaptionsController extends _$LiveCaptionsController {
       if (!current()) {
         await run.stop();
         _tokens.remove(token);
-        levelSink.value = 0;
+        (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
         return;
       }
       _active.add(run);
@@ -720,11 +764,11 @@ class LiveCaptionsController extends _$LiveCaptionsController {
       _syncActive();
     } on Object {
       _tokens.remove(token);
-      levelSink.value = 0;
+      (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
       if (run != null) {
         await run.stop();
       } else {
-        streaming.close();
+        _setPartial(source, '');
       }
       rethrow;
     }
@@ -779,21 +823,17 @@ final class _CaptureRun implements LiveCaptionCapture {
     required this.ref,
     required this.source,
     required this.startedAt,
-    required this.onLine,
     required this.onFatal,
     required this.onLevel,
     required this.streaming,
-    required this.onEngineFailure,
   });
 
   final Ref ref;
   @override
   final LiveCaptionSource source;
   final DateTime startedAt;
-  final void Function(LiveCaptionLine) onLine;
   final void Function(String) onFatal;
   final void Function(double rms) onLevel;
-  final void Function(Object) onEngineFailure;
   final LiveStreamingAsr streaming;
   Process? _process;
   bool _stopping = false;
@@ -822,18 +862,6 @@ final class _CaptureRun implements LiveCaptionCapture {
     );
   }
 
-  void _emit(String text) {
-    if (text.isEmpty) return;
-    onLine(
-      LiveCaptionLine(
-        offsetSeconds:
-            DateTime.now().difference(startedAt).inMilliseconds / 1000.0,
-        source: source,
-        text: text,
-      ),
-    );
-  }
-
   void _handlePcm(Uint8List chunk) {
     if (_stopping) return;
     final samples = chunk.length ~/ 2;
@@ -846,17 +874,9 @@ final class _CaptureRun implements LiveCaptionCapture {
       }
       onLevel(math.sqrt(sum / samples));
     }
-    try {
-      streaming.feedPcm(chunk);
-      final text = streaming.decodeAndGetText();
-      if (streaming.isEndpoint) {
-        _emit(text);
-        streaming.reset();
-      }
-    } on Object catch (e, st) {
-      _log.warning('Nemotron decode failed: $e', e, st);
-      onEngineFailure(e);
-    }
+    // Decode lives in the engine isolate; partials/finals arrive via the
+    // streaming callbacks wired by the controller.
+    streaming.feedPcm(chunk);
   }
 
   @override
@@ -865,10 +885,11 @@ final class _CaptureRun implements LiveCaptionCapture {
     _stopping = true;
     _process?.kill();
     _process = null;
+    // Flush the decoder; the remaining text arrives via onFinal.
     try {
-      _emit(streaming.finish());
+      await streaming.finish();
     } on Object catch (e, st) {
-      _log.warning('Nemotron flush failed: $e', e, st);
+      _log.warning('Qwen live flush failed: $e', e, st);
     } finally {
       streaming.close();
     }

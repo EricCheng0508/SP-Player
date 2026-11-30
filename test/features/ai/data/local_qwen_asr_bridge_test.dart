@@ -130,7 +130,7 @@ void main() {
         expect(req.url.path, '/v1/audio/transcriptions');
         requestId = req.headers['x-sp-request-id'];
         expect(requestId, matches(RegExp(r'^[0-9a-f]{32}$')));
-        expect(req.body, contains('qwen3-asr-0.6b'));
+        expect(req.body, contains('qwen3-asr-1.7b'));
         return http.Response(jsonEncode(_response()), 200);
       };
       final result = await capability().transcribe(request);

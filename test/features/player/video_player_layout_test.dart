@@ -40,6 +40,20 @@ PlaybackSession _testSession() {
   );
 }
 
+final class _FixedPlayingNotifier extends PlayerIsPlayingNotifier {
+  _FixedPlayingNotifier(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
+final class _FixedBufferingNotifier extends PlayerIsBufferingNotifier {
+  _FixedBufferingNotifier(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
 void main() {
   Future<void> pumpLayout(
     WidgetTester tester, {
@@ -287,8 +301,10 @@ void main() {
         playerControllerProvider.overrideWith(
           () => _SessionPlayerController(_testSession()),
         ),
-        playerIsPlayingProvider.overrideWith((ref) => Stream.value(true)),
-        playerIsBufferingProvider.overrideWith((ref) => Stream.value(false)),
+        playerIsPlayingProvider.overrideWith(() => _FixedPlayingNotifier(true)),
+        playerIsBufferingProvider.overrideWith(
+          () => _FixedBufferingNotifier(false),
+        ),
       ],
     );
 

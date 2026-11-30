@@ -343,22 +343,27 @@ class ComponentStore {
     }
   }
 
-  /// Deletes superseded model files only when the replacement is installed.
-  /// IO failures are logged without propagating to the caller.
+  /// Removes model packs the app no longer ships (the Nemotron live-caption
+  /// engine and the Qwen 0.6B checkpoint), but only once the 1.7B checkpoint
+  /// that replaced them is installed, so a half-finished upgrade never deletes
+  /// the only working weights. IO failures are logged, never propagated.
   Future<void> sweepLegacyFiles() async {
-    const legacyNames = <String>[
-      'encoder-epoch-99-avg-1.int8.onnx',
-      'decoder-epoch-99-avg-1.int8.onnx',
-      'joiner-epoch-99-avg-1.int8.onnx',
+    const retired = <List<String>>[
+      ['live-asr'],
+      ['asr-models', 'qwen3-asr-0.6b'],
     ];
     try {
-      final spec = specOf(ComponentKind.liveAsr);
-      if (!isInstalled(spec)) return;
-      final dir = installDir(spec);
-      for (final name in legacyNames) {
-        final f = File('${dir.path}\\$name');
-        if (f.existsSync()) {
-          await f.delete();
+      if (!_replacementPackComplete()) return;
+      for (final segments in retired) {
+        final dir = Directory(p.joinAll([root, ...segments]));
+        if (!dir.existsSync()) continue;
+        logNamed('components.sweep').info('removing retired pack: $segments');
+        try {
+          await dir.delete(recursive: true);
+        } on Object catch (e, st) {
+          logNamed(
+            'components.sweep',
+          ).warning('could not remove ${dir.path}: $e\n$st');
         }
       }
     } on Object catch (e, st) {
@@ -366,6 +371,22 @@ class ComponentStore {
         'components.sweep',
       ).warning('legacy component sweep failed: $e\n$st');
     }
+  }
+
+  /// Byte-size check for the 1.7B checkpoint (the sha256 receipt is written at
+  /// download time; a copied or archived install may not carry it, and the
+  /// exact byte count is enough to know the pack is complete).
+  bool _replacementPackComplete() {
+    final spec = specOf(ComponentKind.qwenAsrModel);
+    final dir = installDir(spec);
+    if (!dir.existsSync()) return false;
+    for (final file in spec.files) {
+      final target = _installedFile(spec, file);
+      if (!target.existsSync()) return false;
+      final expected = file.expectedBytes;
+      if (expected != null && target.lengthSync() != expected) return false;
+    }
+    return true;
   }
 
   /// Readiness uses file metadata and persisted verification receipts.

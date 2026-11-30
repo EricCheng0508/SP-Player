@@ -25,9 +25,9 @@ import 'package:enjoy_player/features/ai/domain/modality_kind.dart';
 class _MissingLive extends LiveEngineAvailability {
   @override
   Future<LiveEngineReadiness> build() async => const LiveEngineReadiness(
-    engine: LiveCaptionEngine.nemotron,
+    engine: LiveCaptionEngine.qwen,
     status: LiveEngineStatus.missingComponents,
-    missing: [ComponentKind.liveAsr],
+    missing: [ComponentKind.qwenAsrModel],
   );
 }
 

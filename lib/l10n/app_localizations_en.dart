@@ -3347,7 +3347,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get setupWizardAsrDescription =>
-      'Qwen3-ASR-0.6B + ForcedAligner-0.6B · Recognition and word alignment models · 3.43 GB; runtime included with the application';
+      'Qwen3-ASR-1.7B + ForcedAligner-Ultra · Recognition and word alignment models · 5.75 GB; runtime included with the application';
 
   @override
   String get cloudLlmConfigured => 'Configured';
@@ -3385,6 +3385,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get liveEngineTitle => 'Live caption engine';
+
+  @override
+  String get liveEngineQwen => 'Qwen3-ASR 1.7B (streaming)';
+
+  @override
+  String get liveEngineQwenMissing =>
+      'Qwen recognition components are missing or incomplete. Install the Qwen runtime and ASR model under Voice services.';
 
   @override
   String get liveEngineNemotron => 'Nemotron (streaming)';
@@ -3462,6 +3469,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get asrErrorQwenBusy =>
       'Qwen is processing another task. Wait for it to finish or cancel it before generating more subtitles.';
+
+  @override
+  String get asrErrorQwenTimeout =>
+      'The Qwen service did not return a result within 5 minutes, so the job was cancelled. Generate the subtitles again; if this repeats, restart the app.';
+
+  @override
+  String get asrErrorQwenIncomplete =>
+      'Some audio windows could not be transcribed. The remaining result was kept, so the subtitles may be incomplete — you can generate them again.';
 
   @override
   String get qwenRuntimeBundled =>
@@ -3571,7 +3586,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'TranslateGemma 4B · Offline translation · About 2.6 GB';
 
   @override
-  String get qwenSetupInstall => 'Install the Qwen model group (3.43 GB)';
+  String get qwenSetupInstall => 'Install the Qwen model group (5.75 GB)';
 
   @override
   String get qwenSetupReady =>

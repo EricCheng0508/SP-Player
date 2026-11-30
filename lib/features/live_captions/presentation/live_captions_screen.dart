@@ -251,8 +251,20 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
               session: shown,
               live: identical(shown, state.session),
               listening: listening,
-              onBack: () =>
-                  ref.read(liveCaptionsViewingIdProvider.notifier).state = null,
+              onBack: () {
+                // 返回即结束:退出会话视图时自动停止监听(用户拍板行为)。
+                if (listening) {
+                  unawaited(
+                    ref
+                        .read(liveCaptionsControllerProvider.notifier)
+                        .stop()
+                        .whenComplete(
+                          ref.read(liveCaptionsHistoryProvider.notifier).reload,
+                        ),
+                  );
+                }
+                ref.read(liveCaptionsViewingIdProvider.notifier).state = null;
+              },
             ),
             if (identical(shown, state.session))
               const Padding(
@@ -441,7 +453,83 @@ final class _ControlsRow extends ConsumerWidget {
               ),
             ],
           ),
+          const SizedBox(width: 12),
+          const _LanguagePinControl(),
         ],
+      ),
+    );
+  }
+}
+
+/// 识别语言 pin（自动 / 中文 / English）。多语言模型偶发把英文听成中文，
+/// 这里允许把解码偏置到指定语言；更改后下次开始监听生效。
+final class _LanguagePinControl extends ConsumerWidget {
+  const _LanguagePinControl();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final language =
+        ref.watch(liveCaptionsLanguageProvider).asData?.value ?? 'auto';
+    void select(String value) => unawaited(
+      ref.read(liveCaptionsLanguageProvider.notifier).persist(value),
+    );
+
+    final choices = <(String, String)>[
+      ('auto', '自动'),
+      ('zh', '中文'),
+      ('en', 'English'),
+    ];
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < choices.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          _LanguagePinChip(
+            label: choices[i].$2,
+            checked: language == choices[i].$1,
+            onTap: () => select(choices[i].$1),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+final class _LanguagePinChip extends StatelessWidget {
+  const _LanguagePinChip({
+    required this.label,
+    required this.checked,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool checked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EnjoyThemeTokens.of(context);
+    return EnjoyPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: ShapeDecoration(
+          color: checked
+              ? t.original.withValues(alpha: 0.12)
+              : Colors.transparent,
+          shape: StadiumBorder(
+            side: BorderSide(color: checked ? t.original : t.line, width: 1.2),
+          ),
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontSize: 12,
+            color: checked ? t.original : t.ink2,
+            fontWeight: checked ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
       ),
     );
   }
@@ -774,14 +862,15 @@ final class _EmptyState extends StatelessWidget {
   }
 }
 
-final class _ListeningPlaceholder extends StatefulWidget {
+final class _ListeningPlaceholder extends ConsumerStatefulWidget {
   const _ListeningPlaceholder();
 
   @override
-  State<_ListeningPlaceholder> createState() => _ListeningPlaceholderState();
+  ConsumerState<_ListeningPlaceholder> createState() =>
+      _ListeningPlaceholderState();
 }
 
-class _ListeningPlaceholderState extends State<_ListeningPlaceholder>
+class _ListeningPlaceholderState extends ConsumerState<_ListeningPlaceholder>
     with SingleTickerProviderStateMixin {
   late final AnimationController _wave = AnimationController(
     vsync: this,
@@ -797,6 +886,12 @@ class _ListeningPlaceholderState extends State<_ListeningPlaceholder>
   @override
   Widget build(BuildContext context) {
     final t = EnjoyThemeTokens.of(context);
+    // 流式 partial:识别中的半句实时显示出来(端点后转为正式字幕气泡)。
+    final partial = ref
+        .watch(liveCaptionsControllerProvider)
+        .partialText
+        .values
+        .lastOrNull;
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -834,11 +929,15 @@ class _ListeningPlaceholderState extends State<_ListeningPlaceholder>
               ),
             ),
           const SizedBox(width: 10),
-          Text(
-            '正在聆听…',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: t.ink3),
+          Expanded(
+            child: Text(
+              (partial != null && partial.isNotEmpty) ? partial : '正在聆听…',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: partial != null && partial.isNotEmpty ? t.ink : t.ink3,
+              ),
+            ),
           ),
         ],
       ),

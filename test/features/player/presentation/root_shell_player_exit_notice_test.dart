@@ -133,6 +133,21 @@ GoRouter _router() {
   );
 }
 
+final class _FixedPlayingNotifier extends PlayerIsPlayingNotifier {
+  _FixedPlayingNotifier(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
+final class _FixedBufferingNotifier extends PlayerIsBufferingNotifier {
+  _FixedBufferingNotifier(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -218,8 +233,8 @@ void main() {
         transcriptHasLinesForMediaProvider(
           session.mediaId,
         ).overrideWith((ref) => Stream.value(false)),
-        playerIsPlayingProvider.overrideWith((ref) => Stream.value(false)),
-        playerIsBufferingProvider.overrideWith((ref) => Stream.value(false)),
+        playerIsPlayingProvider.overrideWith(() => _FixedPlayingNotifier(false)),
+        playerIsBufferingProvider.overrideWith(() => _FixedBufferingNotifier(false)),
         allTranscriptsForMediaProvider(
           session.mediaId,
         ).overrideWith((ref) => Stream.value(const <TranscriptTrack>[])),

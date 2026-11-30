@@ -6036,7 +6036,7 @@ abstract class AppLocalizations {
   /// No description provided for @setupWizardAsrDescription.
   ///
   /// In en, this message translates to:
-  /// **'Qwen3-ASR-0.6B + ForcedAligner-0.6B · Recognition and word alignment models · 3.43 GB; runtime included with the application'**
+  /// **'Qwen3-ASR-1.7B + ForcedAligner-Ultra · Recognition and word alignment models · 5.75 GB; runtime included with the application'**
   String get setupWizardAsrDescription;
 
   /// No description provided for @cloudLlmConfigured.
@@ -6104,6 +6104,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Live caption engine'**
   String get liveEngineTitle;
+
+  /// No description provided for @liveEngineQwen.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen3-ASR 1.7B (streaming)'**
+  String get liveEngineQwen;
+
+  /// No description provided for @liveEngineQwenMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen recognition components are missing or incomplete. Install the Qwen runtime and ASR model under Voice services.'**
+  String get liveEngineQwenMissing;
 
   /// No description provided for @liveEngineNemotron.
   ///
@@ -6230,6 +6242,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Qwen is processing another task. Wait for it to finish or cancel it before generating more subtitles.'**
   String get asrErrorQwenBusy;
+
+  /// No description provided for @asrErrorQwenTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The Qwen service did not return a result within 5 minutes, so the job was cancelled. Generate the subtitles again; if this repeats, restart the app.'**
+  String get asrErrorQwenTimeout;
+
+  /// No description provided for @asrErrorQwenIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Some audio windows could not be transcribed. The remaining result was kept, so the subtitles may be incomplete — you can generate them again.'**
+  String get asrErrorQwenIncomplete;
 
   /// No description provided for @qwenRuntimeBundled.
   ///
@@ -6408,7 +6432,7 @@ abstract class AppLocalizations {
   /// No description provided for @qwenSetupInstall.
   ///
   /// In en, this message translates to:
-  /// **'Install the Qwen model group (3.43 GB)'**
+  /// **'Install the Qwen model group (5.75 GB)'**
   String get qwenSetupInstall;
 
   /// No description provided for @qwenSetupReady.

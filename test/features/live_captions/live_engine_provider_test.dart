@@ -11,7 +11,7 @@ import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
-import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
+import 'package:enjoy_player/features/live_captions/data/live_streaming_asr.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_caption_models.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
@@ -46,16 +46,14 @@ class _Capture implements LiveCaptionCapture {
 
 class _Streaming implements LiveStreamingAsr {
   bool closed = false;
+  void Function(String)? onFinal;
+  void Function(Object)? onFatal;
   @override
   void feedPcm(Uint8List chunk) {}
   @override
-  String decodeAndGetText() => '';
-  @override
-  bool get isEndpoint => false;
-  @override
   void reset() {}
   @override
-  String finish() => '';
+  Future<void> finish() async {}
   @override
   void close() => closed = true;
 }
@@ -65,16 +63,18 @@ void main() {
   late ProviderContainer container;
   late Set<ComponentKind> installed;
   late List<_Capture> captures;
+  late List<_Streaming> streams;
   late List<String> events;
-  var nemotronLoaded = false;
+  var engineLoaded = false;
   var sourceLoads = true;
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     installed = {};
     captures = [];
+    streams = [];
     events = [];
-    nemotronLoaded = false;
+    engineLoaded = false;
     sourceLoads = true;
     container = ProviderContainer(
       overrides: [
@@ -90,21 +90,28 @@ void main() {
         liveEngineProbeProvider.overrideWith(
           (_) async => LiveEngineProbe(
             isInstalled: installed.contains,
-            loadNemotron: () => nemotronLoaded,
+            loadEngine: () => engineLoaded,
           ),
         ),
-        liveStreamingAsrFactoryProvider.overrideWithValue(
-          () => sourceLoads ? _Streaming() : null,
-        ),
+        liveStreamingAsrFactoryProvider.overrideWithValue(({
+          required onPartial,
+          required onFinal,
+          required onFatal,
+        }) async {
+          if (!sourceLoads) return null;
+          final fake = _Streaming()
+            ..onFinal = onFinal
+            ..onFatal = onFatal;
+          streams.add(fake);
+          return fake;
+        }),
         liveCaptionCaptureFactoryProvider.overrideWithValue(({
           required ref,
           required source,
           required startedAt,
-          required onLine,
           required onFatal,
           required onLevel,
           required streaming,
-          required onEngineFailure,
         }) {
           expect(streaming, isA<LiveStreamingAsr>());
           final capture = _Capture(source, events);
@@ -129,11 +136,11 @@ void main() {
       );
       expect(
         await container.read(liveCaptionEngineProvider.future),
-        LiveCaptionEngine.nemotron,
+        LiveCaptionEngine.qwen,
       );
       await container
           .read(liveCaptionsControllerProvider.notifier)
-          .selectEngine(LiveCaptionEngine.nemotron);
+          .selectEngine(LiveCaptionEngine.qwen);
       expect(
         await db.settingsDao.readSetting(SettingsKeys.liveCaptionsEngine),
         'whisper',
@@ -142,7 +149,7 @@ void main() {
     },
   );
 
-  test('missing Nemotron blocks controller and new session', () async {
+  test('missing Qwen components block controller and new session', () async {
     final controller = container.read(liveCaptionsControllerProvider.notifier);
     await controller.beginNewSession();
     await controller.start();
@@ -156,7 +163,10 @@ void main() {
   });
 
   test('installed files with failed load cannot start', () async {
-    installed.add(ComponentKind.liveAsr);
+    installed.addAll({
+      ComponentKind.qwenAsrRuntime,
+      ComponentKind.qwenAsrModel,
+    });
     await container.read(liveCaptionsControllerProvider.notifier).start();
     expect(
       container.read(liveEngineReadinessProvider).asData!.value.status,
@@ -175,8 +185,11 @@ void main() {
       (await container.read(liveEngineReadinessProvider.future)).ready,
       isFalse,
     );
-    installed.add(ComponentKind.liveAsr);
-    nemotronLoaded = true;
+    installed.addAll({
+      ComponentKind.qwenAsrRuntime,
+      ComponentKind.qwenAsrModel,
+    });
+    engineLoaded = true;
     expect(
       (await container.read(liveEngineReadinessProvider.notifier).refresh())
           .ready,
@@ -206,8 +219,11 @@ void main() {
   test(
     'a second native load failure marks readiness failed before capture',
     () async {
-      installed.add(ComponentKind.liveAsr);
-      nemotronLoaded = true;
+      installed.addAll({
+        ComponentKind.qwenAsrRuntime,
+        ComponentKind.qwenAsrModel,
+      });
+      engineLoaded = true;
       sourceLoads = false;
       await container.read(liveCaptionsControllerProvider.notifier).start();
       expect(captures, isEmpty);

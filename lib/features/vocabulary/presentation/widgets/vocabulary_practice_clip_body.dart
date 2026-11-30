@@ -41,8 +41,7 @@ class VocabularyPracticeClipBody extends ConsumerWidget {
     final thumbnailUrl = ref.watch(
       playerControllerProvider.select((s) => s?.thumbnailUrl),
     );
-    final playing =
-        hasSession && (ref.watch(playerIsPlayingProvider).value ?? false);
+    final playing = hasSession && (ref.watch(playerIsPlayingProvider));
     final mediaError = ref.watch(
       vocabularyReviewSessionProvider.select((s) => s.mediaError),
     );

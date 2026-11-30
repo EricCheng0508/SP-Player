@@ -3184,7 +3184,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get setupWizardAsrDescription =>
-      'Qwen3-ASR-0.6B + ForcedAligner-0.6B · 识别与词级对齐模型共 3.43 GB；运行时随程序提供';
+      'Qwen3-ASR-1.7B + ForcedAligner-Ultra · 识别与词级对齐模型共 5.75 GB；运行时随程序提供';
 
   @override
   String get cloudLlmConfigured => '已配置';
@@ -3220,6 +3220,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get liveEngineTitle => '实时字幕引擎';
+
+  @override
+  String get liveEngineQwen => 'Qwen3-ASR 1.7B（流式）';
+
+  @override
+  String get liveEngineQwenMissing => '千问识别组件缺失或不完整，请在「语音服务」中安装 Qwen 运行时与识别模型。';
 
   @override
   String get liveEngineNemotron => 'Nemotron（流式）';
@@ -3291,6 +3297,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get asrErrorQwenBusy => 'Qwen 正在处理其他任务，请等待其完成或取消该任务后，再生成字幕。';
+
+  @override
+  String get asrErrorQwenTimeout =>
+      'Qwen 本地服务超过 5 分钟没有返回结果，任务已被取消。请重新生成字幕；若反复出现，请重启应用。';
+
+  @override
+  String get asrErrorQwenIncomplete => '部分音频片段识别异常，已保留其余结果。字幕可能不完整，可重新生成。';
 
   @override
   String get qwenRuntimeBundled => 'Qwen 运行时 · 随程序提供';
@@ -3394,7 +3407,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get qwenSetupLocalDescription => 'TranslateGemma 4B · 离线翻译 · 约 2.6 GB';
 
   @override
-  String get qwenSetupInstall => '安装 Qwen 模型组（共 3.43 GB）';
+  String get qwenSetupInstall => '安装 Qwen 模型组（共 5.75 GB）';
 
   @override
   String get qwenSetupReady => 'Qwen 两个模型已校验并实际加载就绪，可以开始使用。';
@@ -6325,7 +6338,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get setupWizardAsrDescription =>
-      'Qwen3-ASR-0.6B + ForcedAligner-0.6B · 识别与词级对齐模型共 3.43 GB；运行时随程序提供';
+      'Qwen3-ASR-1.7B + ForcedAligner-Ultra · 识别与词级对齐模型共 5.75 GB；运行时随程序提供';
 
   @override
   String get cloudLlmConfigured => '已配置';
@@ -6361,6 +6374,12 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get liveEngineTitle => '实时字幕引擎';
+
+  @override
+  String get liveEngineQwen => 'Qwen3-ASR 1.7B（流式）';
+
+  @override
+  String get liveEngineQwenMissing => '千问识别组件缺失或不完整，请在「语音服务」中安装 Qwen 运行时与识别模型。';
 
   @override
   String get liveEngineNemotron => 'Nemotron（流式）';
@@ -6535,7 +6554,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get qwenSetupLocalDescription => 'TranslateGemma 4B · 离线翻译 · 约 2.6 GB';
 
   @override
-  String get qwenSetupInstall => '安装 Qwen 模型组（共 3.43 GB）';
+  String get qwenSetupInstall => '安装 Qwen 模型组（共 5.75 GB）';
 
   @override
   String get qwenSetupReady => 'Qwen 两个模型已校验并实际加载就绪，可以开始使用。';

@@ -61,11 +61,20 @@ abstract final class SettingsKeys {
   /// How the on-video caption overlay shows the active transcript line.
   /// Stored value is one of `off` / `original` / `translation` / `both`.
   /// Missing value ≡ off.
-  static final playerCaptionOverlay = SettingKey<String>(
+  static const playerCaptionOverlay = SettingKey<String>(
     name: 'player.captionOverlay',
     scope: SettingsScope.device,
     codec: StringSettingCodec(),
     defaultValue: 'off',
+  );
+
+  /// Whether the transcript panel rows show the translation column
+  /// (原文 vs 双语). Independent of [playerCaptionOverlay] so each side can
+  /// be controlled separately. Missing value ≡ show translation.
+  static final transcriptPanelTranslation = SettingKey.flag(
+    name: 'transcript.panelTranslation',
+    scope: SettingsScope.device,
+    whenMissing: true,
   );
 
   /// When `true`, the transcript panel highlights the current word if the cue
@@ -130,7 +139,17 @@ abstract final class SettingsKeys {
     name: 'live_captions.engine',
     scope: SettingsScope.device,
     codec: StringSettingCodec(),
-    defaultValue: 'nemotron',
+    defaultValue: 'qwen',
+  );
+
+  /// Language pin for the live-captions streaming engine: `auto` keeps the
+  /// model's native detection; `zh` / `en` pin the decoding language token.
+  /// Missing ≡ auto.
+  static const liveCaptionsLanguage = SettingKey<String>(
+    name: 'live_captions.language',
+    scope: SettingsScope.device,
+    codec: StringSettingCodec(),
+    defaultValue: 'auto',
   );
 
   /// Set once the first-run setup wizard finishes (with or without local
@@ -414,6 +433,8 @@ abstract final class SettingsKeys {
     onboardingTipProgressV1,
     localComponentsRoot,
     liveCaptionsEngine,
+    liveCaptionsLanguage,
+    transcriptPanelTranslation,
     setupWizardCompletedV1,
   ];
 

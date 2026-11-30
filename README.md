@@ -23,9 +23,9 @@ AI 只连你自己填的端点，语音识别和翻译都可以完全跑在本�
 ## 它能做什么
 
 - **精听播放**：本地视频 / YouTube，逐句循环、跟读、听写、生词本
-- **字幕**：内置 Qwen3-ASR 本地生成（可选 faster-whisper），或导入 SRT /
-  抓取 YouTube 自带字幕；词级卡拉OK高亮
-- **实时字幕**：Nemotron-3.5 流式识别，边播边出字
+- **字幕**：内置 Qwen3-ASR 1.7B 本地生成，或导入 SRT / 抓取 YouTube 自带字幕；
+  词级卡拉OK高亮
+- **实时字幕**：同一套 Qwen3-ASR 1.7B 流式会话，边播边出字
 - **AI 翻译**：全片句子手动一键批翻为 LLM 调用（省 token、上下文更准），
   支持任何 OpenAI 兼容端点（云端 API 或 Ollama / LM Studio 等本地模型）
 - **本地翻译**：llama.cpp + TranslateGemma 4B，完全离线

@@ -71,7 +71,7 @@ void main() {
         liveEngineProbeProvider.overrideWith(
           (_) async => LiveEngineProbe(
             isInstalled: (_) => false,
-            loadNemotron: () => false,
+            loadEngine: () => false,
           ),
         ),
         aiModalityConfigRepositoryProvider.overrideWith(

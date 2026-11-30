@@ -32,8 +32,9 @@ class VideoCaptionOverlay extends ConsumerWidget {
     final storedMode =
         ref.watch(captionOverlaySettingsProvider).valueOrNull ??
         CaptionOverlayMode.off;
-    final translationOverride = ref.watch(subtitleTranslationOverrideProvider);
-    final mode = resolvedSubtitleOverlayMode(storedMode, translationOverride);
+    // 覆盖字幕独立控制:只跟持久化的 overlay 模式走(含关闭),
+    // 转录面板的 原文/双语 开关不再影响这里。
+    final mode = resolvedSubtitleOverlayMode(storedMode, null);
     if (mode == CaptionOverlayMode.off) return const SizedBox.shrink();
 
     // 盲听模式（transcript 模糊）联动：覆盖字幕一并隐藏，避免漏答案。
@@ -83,17 +84,29 @@ class VideoCaptionOverlay extends ConsumerWidget {
 
     // Classic hard-edged video subtitle stroke: stack 8 black copies of the
     // text offset around the white original — crisper than soft Shadows,
-    // matching the look of burned-in player subs.
-    Widget captionText(String text, double size, Color color) {
-      final stroke = (size * 0.23).clamp(6.5, 9.0).toDouble();
+    // matching the look of burned-in player subs. Both lines use a thin
+    // stroke (user: "黑边太大") — the original line is Segoe UI (w500), the
+    // translation line is Microsoft YaHei (微软黑体). Font sizes scale with
+    // the video stage width instead of being fixed px.
+    Widget captionText(
+      String text,
+      double size,
+      Color color, {
+      required String fontFamily,
+      required FontWeight fontWeight,
+      double strokeScale = 0.11,
+    }) {
+      final stroke = (size * strokeScale).clamp(2.5, 7.0).toDouble();
       final base = captionTypography.bodyStyle.copyWith(
         inherit: false,
         fontSize: size,
         height: 1.3,
-        fontWeight: FontWeight.w700,
+        fontWeight: fontWeight,
         letterSpacing: 0.2,
         color: color,
         decoration: TextDecoration.none,
+        fontFamily: fontFamily,
+        fontFamilyFallback: const ['Segoe UI', 'Microsoft YaHei UI', 'Arial'],
       );
       return Stack(
         alignment: Alignment.center,
@@ -130,21 +143,42 @@ class VideoCaptionOverlay extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
                 child: IgnorePointer(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showOriginal && originalText.isNotEmpty)
-                        captionText(originalText, 36, Colors.white),
-                      if (showTranslation && hasTranslation) ...[
-                        if (showOriginal && originalText.isNotEmpty)
-                          const SizedBox(height: 6),
-                        captionText(
-                          translationText,
-                          28,
-                          Colors.white.withValues(alpha: 0.94),
-                        ),
-                      ],
-                    ],
+                  // 字号随视频渲染宽度自适应（用户：按视频分辨率动态调整）：
+                  // 原文约 stage 宽的 3.3%，译文为其 76%。
+                  child: LayoutBuilder(
+                    builder: (context, stage) {
+                      final stageWidth = stage.maxWidth;
+                      final originalSize = (stageWidth * 0.033)
+                          .clamp(18.0, 46.0)
+                          .toDouble();
+                      final translationSize = originalSize * 0.76;
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (showOriginal && originalText.isNotEmpty)
+                            captionText(
+                              originalText,
+                              originalSize,
+                              Colors.white,
+                              fontFamily: 'Segoe UI',
+                              fontWeight: FontWeight.w500,
+                              strokeScale: 0.11,
+                            ),
+                          if (showTranslation && hasTranslation) ...[
+                            if (showOriginal && originalText.isNotEmpty)
+                              const SizedBox(height: 6),
+                            captionText(
+                              translationText,
+                              translationSize,
+                              Colors.white.withValues(alpha: 0.94),
+                              fontFamily: 'Microsoft YaHei UI',
+                              fontWeight: FontWeight.w600,
+                              strokeScale: 0.11,
+                            ),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),

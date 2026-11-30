@@ -336,14 +336,14 @@ class TranscriptTypographyTokens
         ),
         secondaryStyle: _withCjkFallbacks(
           TextStyle(
-            fontFamily: kLiterataFamily,
+            fontFamily: kNotoSansFamily,
             fontSize: 14,
             fontWeight: FontWeight.w400,
             height: 1.55,
             letterSpacing: 0.02,
             color: scheme.onSurfaceVariant.withValues(alpha: 0.88),
           ),
-          serif: true,
+          serif: false,
         ),
         timestampStyle: TextStyle(
           fontFamily: kGeistMonoFamily,
@@ -382,7 +382,6 @@ class TranscriptTypographyTokens
       useSerif: false,
       bodyStyle: _withCjkFallbacks(
         (base.bodyLarge ?? const TextStyle()).copyWith(
-          fontFamily: kSubtitleSansFamily,
           fontSize: 16,
           height: 1.6,
           color: scheme.onSurface,
@@ -391,7 +390,7 @@ class TranscriptTypographyTokens
       ),
       secondaryStyle: _withCjkFallbacks(
         TextStyle(
-          fontFamily: kSubtitleSansFamily,
+          fontFamily: kNotoSansFamily,
           fontSize: 13.5,
           fontWeight: FontWeight.w400,
           height: 1.55,

@@ -28,8 +28,8 @@ class FullscreenTransportBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final playing = ref.watch(playerIsPlayingProvider).value ?? false;
-    final buffering = ref.watch(playerIsBufferingProvider).value ?? false;
+    final playing = ref.watch(playerIsPlayingProvider);
+    final buffering = ref.watch(playerIsBufferingProvider);
     final playbackRate = ref.watch(
       playerPreferencesCtrlProvider.select((p) => p.playbackRate),
     );

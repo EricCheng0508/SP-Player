@@ -26,7 +26,7 @@ void main() {
     'Qwen original checkpoint pins official owner, revision, size and hash',
     () {
       final spec = specOf(ComponentKind.qwenAsrModel);
-      expect(spec.installDirName, 'asr-models/qwen3-asr-0.6b');
+      expect(spec.installDirName, 'asr-models/qwen3-asr-1.7b');
       expect(spec.host, kModelScope);
       expect(spec.isBundled, isFalse);
       expect(spec.optional, isFalse);
@@ -37,12 +37,12 @@ void main() {
       ]);
       final expected = <String, (int, String)>{
         'config.json': (
-          2398,
-          '9eecf6f1b383e343889c2e6010e632590fa57d4bc678e151c7d6a160a0dfb04a',
+          2399,
+          '117ac8e63e2af7cae3665e5a632d6eb03f5f384915519ceb6403c15ec6533f63',
         ),
         'model.safetensors': (
-          1564928088,
-          'd3f212dd20abecd315d830bc54ae3865e56ebfc3276484e57b771288ba27fd35',
+          4076193080,
+          '2db53c7d81bd9b8cbc6a074e89be2c968a0d373fb4ee68bb1b1e14f7042dfee1',
         ),
         'tokenizer.json': (
           11429653,
@@ -54,7 +54,7 @@ void main() {
         expect(file.sha256, expected[file.relativePath]!.$2);
         expect(
           file.remotePath,
-          'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/${file.relativePath}',
+          'Qwen/Qwen3-ASR-1.7B-hf/resolve/d4c6c75bbebe9a9730445a33b6cc105dd9873c90/${file.relativePath}',
         );
         expect(
           componentFileUrl(spec, file, kHfChinaMirror),
@@ -113,7 +113,7 @@ void main() {
       );
     }
     expect(spec.uiGroupId, 'qwenAsr');
-    expect(spec.uiGroupSizeHint, '约 3.43 GB');
+    expect(spec.uiGroupSizeHint, '约 5.75 GB');
     expect(
       specOf(ComponentKind.qwenAsrModel).uiGroupSizeHint,
       spec.uiGroupSizeHint,
@@ -123,7 +123,7 @@ void main() {
           specOf(
             ComponentKind.qwenAsrModel,
           ).files.fold<int>(0, (total, file) => total + file.expectedBytes!),
-      3424981595,
+      5936246588,
     );
   });
 
@@ -150,7 +150,6 @@ void main() {
         ComponentKind.qwenAsrModel,
         ComponentKind.qwenAlignerModel,
         ComponentKind.mtModel,
-        ComponentKind.liveAsr,
       }.contains(spec.kind),
     )) {
       expect(spec.isBundled, isFalse);

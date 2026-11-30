@@ -30,47 +30,62 @@ class _Prefs extends AppPreferencesCtrl {
   Future<AppPreferencesState> build() async => AppPreferencesState.initial;
 }
 
+class _Panel extends TranscriptPanelTranslation {
+  @override
+  Future<bool> build() async => false;
+  @override
+  Future<void> setVisible(bool visible) async {
+    state = AsyncData(visible);
+  }
+}
+
 void main() {
-  test(
-    'temporary display never opens an explicitly disabled video overlay',
-    () {
-      for (final value in [null, false, true]) {
-        expect(
-          resolvedSubtitleOverlayMode(CaptionOverlayMode.off, value),
-          CaptionOverlayMode.off,
-        );
-      }
+  test('panel override no longer leaks into the video overlay mode', () {
+    for (final value in [null, false, true]) {
       expect(
-        resolvedSubtitleOverlayMode(CaptionOverlayMode.both, false),
-        CaptionOverlayMode.original,
+        resolvedSubtitleOverlayMode(CaptionOverlayMode.off, value),
+        CaptionOverlayMode.off,
       );
       expect(
-        resolvedSubtitleOverlayMode(CaptionOverlayMode.original, true),
+        resolvedSubtitleOverlayMode(CaptionOverlayMode.both, value),
         CaptionOverlayMode.both,
       );
       expect(
-        resolvedSubtitleOverlayMode(CaptionOverlayMode.translation, null),
+        resolvedSubtitleOverlayMode(CaptionOverlayMode.original, value),
+        CaptionOverlayMode.original,
+      );
+      expect(
+        resolvedSubtitleOverlayMode(CaptionOverlayMode.translation, value),
         CaptionOverlayMode.translation,
       );
-    },
-  );
+    }
+  });
   test(
-    'an explicit mode change clears the temporary display override',
+    'a panel setting change clears the temporary display override',
     () async {
       final container = ProviderContainer(
-        overrides: [captionOverlaySettingsProvider.overrideWith(_Captions.new)],
+        overrides: [
+          captionOverlaySettingsProvider.overrideWith(_Captions.new),
+          transcriptPanelTranslationProvider.overrideWith(_Panel.new),
+        ],
       );
       addTearDown(container.dispose);
-      await container.read(captionOverlaySettingsProvider.future);
+      await container.read(transcriptPanelTranslationProvider.future);
       container
           .read(subtitleTranslationOverrideProvider.notifier)
           .setVisible(false);
       expect(container.read(subtitleTranslationVisibleProvider), isFalse);
+      // 面板持久设置变化后,临时 override 让位给新设置。
+      await container
+          .read(transcriptPanelTranslationProvider.notifier)
+          .setVisible(true);
+      expect(container.read(subtitleTranslationOverrideProvider), isNull);
+      expect(container.read(subtitleTranslationVisibleProvider), isTrue);
+      // 覆盖字幕模式变化与面板开关彻底解耦,不再清 override。
       await container
           .read(captionOverlaySettingsProvider.notifier)
           .setMode(CaptionOverlayMode.original);
-      expect(container.read(subtitleTranslationOverrideProvider), isNull);
-      expect(container.read(subtitleTranslationVisibleProvider), isFalse);
+      expect(container.read(subtitleTranslationVisibleProvider), isTrue);
     },
   );
   testWidgets(
@@ -79,6 +94,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           captionOverlaySettingsProvider.overrideWith(_Captions.new),
+          transcriptPanelTranslationProvider.overrideWith(_Panel.new),
           appPreferencesCtrlProvider.overrideWith(_Prefs.new),
           transcriptBlurModeProvider.overrideWith(_Blur.new),
         ],

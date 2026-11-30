@@ -1,19 +1,36 @@
 use anyhow::{bail, ensure, Context, Result};
 use qwen3_aligner_wgpu::{align_inference::Aligner, gpu::Backend as AlignBackend};
-use qwen3_asr_wgpu::{AsrInference, Backend, StopReason, TranscribeOptions};
+use qwen3_asr_wgpu::{Backend, StopReason, TranscribeOptions};
 use serde::Serialize;
 use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
+
+/// Engine handle shared with the live-caption session thread.
+pub use qwen3_asr_wgpu::{AsrInference, TranscribeOptions as LiveOptions};
 
 const SAMPLE_RATE: usize = 16_000;
 const MAX_PCM_BYTES: u64 = 1_024 * 1_024 * 1_024;
 
+/// Target length of one recognition window. The model handles 1200 s in a
+/// single pass, but the decoder's default budget is 2048 tokens and ~600 s of
+/// speech already spends most of it (a 10 min file hit the ceiling and lost its
+/// tail). 300 s keeps a wide margin while still cutting the number of
+/// decode/align restarts by an order of magnitude versus the former 20–28 s
+/// hard split (a 45 min track: ~100 windows -> ~9).
+const CHUNK_TARGET_SECS: usize = 300;
+/// How far before the target we search for a quiet point to cut on, so the
+/// boundary does not land in the middle of a word.
+const CHUNK_SEARCH_SECS: usize = 40;
+
 pub struct Engines {
-    asr: AsrInference,
+    asr: Arc<AsrInference>,
     aligner: Aligner,
 }
 
@@ -48,6 +65,12 @@ pub struct Transcript {
     pub info: TranscriptionInfo,
     pub engine: &'static str,
     pub alignment: &'static str,
+    /// Non-fatal issues collected while transcribing (a window that produced
+    /// degenerate output, a window whose alignment fell back to estimated
+    /// timings, ...). The transcript is still usable; the client surfaces
+    /// these instead of discarding the whole result.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 impl Engines {
@@ -70,7 +93,19 @@ impl Engines {
         aligner
             .set_local_head_enabled(true)
             .context("qwen_local_head_missing")?;
-        Ok(Self { asr, aligner })
+        Ok(Self {
+            asr: Arc::new(asr),
+            aligner,
+        })
+    }
+
+    /// Shared ASR engine for the live-caption session.
+    ///
+    /// `AsrInference` serialises internally, so a live session and a batch job
+    /// cannot run at the same time; the HTTP layer rejects one while the other
+    /// is active instead of letting a request block indefinitely.
+    pub fn asr(&self) -> Arc<AsrInference> {
+        self.asr.clone()
     }
 
     pub fn devices(&self) -> (String, String) {
@@ -94,27 +129,53 @@ impl Engines {
         let duration = samples.len() as f64 / SAMPLE_RATE as f64;
         let chunks = chunk_ranges(&samples);
         let mut recognized = Vec::with_capacity(chunks.len());
+        let mut warnings: Vec<String> = Vec::new();
         progress("asr", Some(0));
         for (start, end) in chunks {
             ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
             let mut options = TranscribeOptions::default();
+            // The default 2048-token budget is sized for a short clip. A
+            // multi-minute window needs proportionally more, otherwise the
+            // decoder stops mid-sentence and the tail of the window is lost.
+            // Speech runs at most ~6 words/s, so 8 tokens/s is a safe ceiling.
+            let seconds = (end - start) / SAMPLE_RATE;
+            options = options.with_max_new_tokens((seconds * 8 + 256).clamp(1024, 16384));
             if let Some(language) = language.filter(|s| !s.trim().is_empty()) {
                 options = options.with_language(language);
             }
             if let Some(prompt) = prompt.filter(|s| !s.trim().is_empty()) {
                 options = options.with_context(prompt);
             }
-            let result = self.asr.transcribe_samples(&samples[start..end], options)?;
-            ensure!(
-                !matches!(result.stop_reason, StopReason::MaxTokens),
-                "transcription_token_limit"
-            );
-            recognized.push((start, end, result.text, result.language));
+            let result = match self.asr.transcribe_samples(&samples[start..end], options) {
+                Ok(result) => result,
+                Err(error) => {
+                    // A single window must never discard the whole job: keep
+                    // the windows that did succeed and report the failure.
+                    warnings.push(format!("asr_window_failed:{error}"));
+                    progress(
+                        "asr",
+                        Some(((end as f64 / samples.len() as f64) * 100.0) as u8),
+                    );
+                    continue;
+                }
+            };
+            // Hitting the token budget means the decoder looped (repeated
+            // tail) or the window is longer than the budget allows. Treat it
+            // as a truncated window with the degenerate tail removed instead
+            // of failing the entire transcription.
+            let text = if matches!(result.stop_reason, StopReason::MaxTokens) {
+                warnings.push("asr_window_truncated".to_string());
+                trim_degenerate_tail(&result.text)
+            } else {
+                result.text
+            };
+            recognized.push((start, end, text, result.language));
             progress(
                 "asr",
                 Some(((end as f64 / samples.len() as f64) * 100.0) as u8),
             );
         }
+        ensure!(!recognized.is_empty(), "transcription_no_windows");
         let detected = recognized
             .iter()
             .find(|r| !r.2.trim().is_empty())
@@ -126,48 +187,61 @@ impl Engines {
         for (start, end, text, detected_language) in recognized {
             ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
             if !text.trim().is_empty() {
-                let (_, items) = self
-                    .aligner
-                    .align_samples(&samples[start..end], &text, Some(&detected_language))
-                    .context("qwen_alignment_failed")?;
-                ensure!(!items.is_empty(), "qwen_alignment_empty");
-                let surfaces = word_surfaces(
-                    &text,
-                    &items.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
-                )?;
                 let offset = start as f64 / SAMPLE_RATE as f64;
                 let clip_duration = (end - start) as f64 / SAMPLE_RATE as f64;
-                let mut words = Vec::with_capacity(items.len());
-                for (item, word) in items.into_iter().zip(surfaces) {
-                    ensure!(
-                        item.start_time.is_finite() && item.end_time.is_finite(),
-                        "invalid_word_time"
-                    );
-                    let local_start = item.start_time.clamp(0.0, clip_duration);
-                    let local_end = item.end_time.clamp(0.0, clip_duration);
-                    ensure!(local_end > local_start, "invalid_word_duration");
-                    if let Some(previous) = words.last() {
-                        let previous: &Word = previous;
-                        ensure!(
-                            offset + local_start + 0.001 >= previous.start,
-                            "unordered_word_time"
-                        );
+                match self.aligned_words(&samples[start..end], &text, &detected_language) {
+                    Ok(words) if !words.is_empty() => {
+                        let mut placed = Vec::with_capacity(words.len());
+                        let mut bad = false;
+                        for w in words {
+                            let local_start = w.start.clamp(0.0, clip_duration);
+                            let local_end = w.end.clamp(0.0, clip_duration);
+                            if !(local_end > local_start)
+                                || (local_start + offset + 0.001)
+                                    < placed.last().map(|p: &Word| p.start).unwrap_or(0.0)
+                            {
+                                bad = true;
+                                break;
+                            }
+                            placed.push(Word {
+                                word: w.word,
+                                start: offset + local_start,
+                                end: offset + local_end,
+                            });
+                        }
+                        if bad || placed.is_empty() {
+                            warnings.push("alignment_fallback_timing".to_string());
+                            placed = estimate_words(&text, offset, clip_duration);
+                        }
+                        if let (Some(first), Some(last)) = (placed.first(), placed.last()) {
+                            segments.push(Segment {
+                                start: first.start,
+                                end: last.end,
+                                text: text.clone(),
+                                words: placed,
+                            });
+                            texts.push(text);
+                        }
                     }
-                    words.push(Word {
-                        word,
-                        start: offset + local_start,
-                        end: offset + local_end,
-                    });
+                    Ok(_) | Err(_) => {
+                        // Alignment unreachable for this window: keep the
+                        // recognised text with estimated timings rather than
+                        // dropping the window entirely.
+                        warnings.push("alignment_fallback_timing".to_string());
+                        let estimated = estimate_words(&text, offset, clip_duration);
+                        if let (Some(first), Some(last)) =
+                            (estimated.first(), estimated.last())
+                        {
+                            segments.push(Segment {
+                                start: first.start,
+                                end: last.end,
+                                text: text.clone(),
+                                words: estimated,
+                            });
+                            texts.push(text);
+                        }
+                    }
                 }
-                let first = words.first().context("empty_alignment")?;
-                let last = words.last().context("empty_alignment")?;
-                segments.push(Segment {
-                    start: first.start,
-                    end: last.end,
-                    text: text.clone(),
-                    words,
-                });
-                texts.push(text);
             }
             progress(
                 "align",
@@ -188,30 +262,62 @@ impl Engines {
             },
             engine: "qwen3-asr-wgpu",
             alignment: "qwen3-forced-aligner-ultra",
+            warnings,
         };
         progress("segment", Some(100));
         Ok(transcript)
+    }
+
+    /// Aligned word timings for one window, normalised to the window's own
+    /// time base (seconds from the window start).
+    fn aligned_words(
+        &mut self,
+        samples: &[f32],
+        text: &str,
+        language: &str,
+    ) -> Result<Vec<Word>> {
+        let (_, items) = self
+            .aligner
+            .align_samples(samples, text, Some(language))
+            .context("qwen_alignment_failed")?;
+        ensure!(!items.is_empty(), "qwen_alignment_empty");
+        let surfaces = word_surfaces(
+            text,
+            &items.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+        )?;
+        let mut words = Vec::with_capacity(items.len());
+        for (item, word) in items.into_iter().zip(surfaces) {
+            ensure!(
+                item.start_time.is_finite() && item.end_time.is_finite(),
+                "invalid_word_time"
+            );
+            if word.is_empty() {
+                // Token could not be located in the recognised text; keep the
+                // neighbouring timings instead of emitting an empty word.
+                continue;
+            }
+            words.push(Word {
+                word,
+                start: item.start_time,
+                end: item.end_time,
+            });
+        }
+        Ok(words)
     }
 }
 
 pub fn chunk_ranges(samples: &[f32]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut start = 0;
-    while samples.len() - start > SAMPLE_RATE * 30 {
-        let low = start + SAMPLE_RATE * 20;
-        let high = start + SAMPLE_RATE * 28;
-        let cut = (low..=high)
-            .step_by(320)
-            .min_by(|a, b| {
-                let energy = |index: usize| {
-                    samples[index..index + 320]
-                        .iter()
-                        .map(|v| (*v as f64).powi(2))
-                        .sum::<f64>()
-                };
-                energy(*a).total_cmp(&energy(*b))
-            })
-            .unwrap_or(low);
+    // Only split while the remainder is clearly longer than one window, so a
+    // short tail (e.g. 30 min track -> 5 windows) stays attached instead of
+    // becoming its own decode round.
+    while samples.len() - start
+        > SAMPLE_RATE * (CHUNK_TARGET_SECS + CHUNK_SEARCH_SECS)
+    {
+        let low = start + SAMPLE_RATE * (CHUNK_TARGET_SECS - CHUNK_SEARCH_SECS);
+        let high = start + SAMPLE_RATE * CHUNK_TARGET_SECS;
+        let cut = quietest_point(samples, low, high);
         ranges.push((start, cut));
         start = cut;
     }
@@ -221,36 +327,171 @@ pub fn chunk_ranges(samples: &[f32]) -> Vec<(usize, usize)> {
     ranges
 }
 
+/// Index of the quietest 20 ms frame in `[low, high]`, used as a cut point so
+/// the boundary lands in a pause rather than inside a word.
+fn quietest_point(samples: &[f32], low: usize, high: usize) -> usize {
+    let high = high.min(samples.len().saturating_sub(1));
+    if low >= high {
+        return high;
+    }
+    (low..=high)
+        .step_by(320)
+        .filter(|index| index + 320 <= samples.len())
+        .min_by(|a, b| {
+            let energy = |index: usize| {
+                samples[index..index + 320]
+                    .iter()
+                    .map(|v| (*v as f64).powi(2))
+                    .sum::<f64>()
+            };
+            energy(*a).total_cmp(&energy(*b))
+        })
+        .unwrap_or(low)
+}
+
+/// Removes a looping tail such as `"The. The. The. The. …"` that made the
+/// decoder run to its token budget. Returns an empty string when the whole
+/// window was degenerate, so the caller can skip it.
+pub fn trim_degenerate_tail(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() < 4 {
+        return text.trim().to_string();
+    }
+    let mut cut: Option<usize> = None;
+    for period in 1..=12.min(words.len() / 3) {
+        let tail = &words[words.len() - period..];
+        let mut repeats = 1;
+        let mut cursor = words.len() - period;
+        while cursor >= period && &words[cursor - period..cursor] == tail {
+            repeats += 1;
+            cursor -= period;
+        }
+        if repeats >= 3 {
+            cut = Some(cursor + period);
+            break;
+        }
+    }
+    let trimmed = match cut {
+        Some(end) => words[..end].join(" "),
+        None => words.join(" "),
+    };
+    // A window that degenerated into a couple of hallucinated tokens carries
+    // no usable content — treat it as empty instead of inventing subtitles.
+    if words.len() > 20 && trimmed.split_whitespace().count() <= 2 {
+        return String::new();
+    }
+    trimmed
+}
+
+/// Last-resort timings when the forced aligner cannot be used for a window:
+/// spread the recognised text evenly across it so the cue still appears with a
+/// sensible position instead of being dropped.
+pub fn estimate_words(text: &str, offset: f64, clip_duration: f64) -> Vec<Word> {
+    let mut pieces: Vec<String> = text
+        .split_whitespace()
+        .map(|word| word.to_string())
+        .collect();
+    if pieces.len() <= 1 {
+        // CJK text has no spaces: chunk it into short runs so per-word
+        // highlighting still has something to move through.
+        let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if chars.is_empty() {
+            return Vec::new();
+        }
+        let size = (chars.len() / 8).max(2);
+        pieces = chars
+            .chunks(size)
+            .map(|chunk| chunk.iter().collect::<String>())
+            .filter(|piece| !piece.is_empty())
+            .collect();
+    }
+    let count = pieces.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let step = clip_duration / count as f64;
+    pieces
+        .into_iter()
+        .enumerate()
+        .map(|(index, word)| {
+            let start = offset + step * index as f64;
+            let end = offset + step * (index + 1) as f64;
+            Word {
+                word,
+                start,
+                end,
+            }
+        })
+        .collect()
+}
+
+/// Maps the aligner's token strings back onto the recognised text.
+///
+/// The aligner normalises tokens (case, punctuation, hyphenation, curly vs
+/// straight quotes), so a strict substring search constantly misses and used to
+/// abort the whole transcription with `aligned_text_mismatch` — the exact
+/// error behind "regenerate subtitles failed" on long media. Matching is now
+/// best-effort: tokens that cannot be located yield an empty surface (the
+/// caller drops them and keeps the surrounding timings) instead of failing.
 pub fn word_surfaces(text: &str, aligned: &[&str]) -> Result<Vec<String>> {
-    let mut starts = Vec::with_capacity(aligned.len());
+    let mut spans: Vec<Option<(usize, usize)>> = Vec::with_capacity(aligned.len());
     let mut cursor = 0;
     for word in aligned {
-        ensure!(!word.is_empty(), "empty_aligned_word");
-        let relative = text[cursor..].find(word).context("aligned_text_mismatch")?;
-        let start = cursor + relative;
-        ensure!(
-            !text[cursor..start].chars().any(char::is_alphanumeric),
-            "aligned_text_gap"
-        );
-        starts.push(start);
-        cursor = start + word.len();
+        if word.trim().is_empty() {
+            spans.push(None);
+            continue;
+        }
+        let found = text[cursor..]
+            .find(word)
+            .map(|relative| (cursor + relative, cursor + relative + word.len()))
+            .or_else(|| find_normalized(text, word, cursor));
+        match found {
+            Some((start, end)) => {
+                spans.push(Some((start, end)));
+                cursor = end;
+            }
+            None => spans.push(None),
+        }
     }
-    ensure!(
-        !text[cursor..].chars().any(char::is_alphanumeric),
-        "aligned_text_tail"
-    );
-    if let Some(first) = starts.first_mut() {
-        *first = 0;
-    }
-    Ok(starts
+    Ok(spans
         .iter()
-        .enumerate()
-        .map(|(i, start)| {
-            text[*start..starts.get(i + 1).copied().unwrap_or(text.len())]
-                .trim()
-                .to_string()
+        .map(|span| match span {
+            Some((start, end)) => text[*start..*end].trim().to_string(),
+            None => String::new(),
         })
         .collect())
+}
+
+/// Case/punctuation-insensitive search for `needle` in `text` at or after
+/// `from`, returning the original byte span.
+fn find_normalized(text: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
+    let needle_norm: String = needle
+        .chars()
+        .flat_map(|c| c.to_lowercase())
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    if needle_norm.is_empty() {
+        return None;
+    }
+    let mut norm = String::new();
+    let mut origin: Vec<usize> = Vec::new();
+    for (index, character) in text.char_indices().filter(|(i, _)| *i >= from) {
+        for lower in character.to_lowercase() {
+            if lower.is_alphanumeric() {
+                norm.push(lower);
+                origin.push(index);
+            }
+        }
+    }
+    let position = norm.find(&needle_norm)?;
+    let start = *origin.get(position)?;
+    let last = *origin.get(position + needle_norm.len() - 1)?;
+    let end = text[last..]
+        .chars()
+        .next()
+        .map(|c| last + c.len_utf8())
+        .unwrap_or(text.len());
+    Some((start, end))
 }
 
 fn language_tag(language: &str) -> String {

@@ -1,11 +1,17 @@
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 
 enum LiveCaptionEngine {
-  nemotron;
+  /// Native Qwen3-ASR 1.7B streaming session (same weights as batch ASR).
+  qwen;
 
-  static LiveCaptionEngine fromSetting(String value) => nemotron;
+  /// Any persisted legacy value (Nemotron/Whisper) resolves to the only
+  /// engine the app ships.
+  static LiveCaptionEngine fromSetting(String value) => qwen;
 
-  List<ComponentKind> get components => const [ComponentKind.liveAsr];
+  List<ComponentKind> get components => const [
+    ComponentKind.qwenAsrRuntime,
+    ComponentKind.qwenAsrModel,
+  ];
 }
 
 enum LiveEngineStatus { ready, missingComponents, loadFailed }
@@ -27,13 +33,10 @@ final class LiveEngineReadiness {
 }
 
 final class LiveEngineProbe {
-  const LiveEngineProbe({
-    required this.isInstalled,
-    required this.loadNemotron,
-  });
+  const LiveEngineProbe({required this.isInstalled, required this.loadEngine});
 
   final bool Function(ComponentKind) isInstalled;
-  final bool Function() loadNemotron;
+  final bool Function() loadEngine;
 
   Future<LiveEngineReadiness> check(LiveCaptionEngine engine) async {
     try {
@@ -47,7 +50,7 @@ final class LiveEngineProbe {
       }
       return LiveEngineReadiness(
         engine: engine,
-        status: loadNemotron()
+        status: loadEngine()
             ? LiveEngineStatus.ready
             : LiveEngineStatus.loadFailed,
       );

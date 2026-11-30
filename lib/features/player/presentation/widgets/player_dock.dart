@@ -79,8 +79,8 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
     final recording = ref.watch(
       shadowReadingHotkeyBusProvider.select((b) => b.isRecordingActive),
     );
-    final playing = ref.watch(playerIsPlayingProvider).value ?? false;
-    final buffering = ref.watch(playerIsBufferingProvider).value ?? false;
+    final playing = ref.watch(playerIsPlayingProvider);
+    final buffering = ref.watch(playerIsBufferingProvider);
     final hasLines =
         ref.watch(transcriptHasLinesForMediaProvider(chrome.mediaId)).value ??
         false;

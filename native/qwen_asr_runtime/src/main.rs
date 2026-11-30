@@ -4,7 +4,7 @@ mod pipeline;
 
 use anyhow::{ensure, Context, Result};
 use multipart::server::Multipart;
-use pipeline::Engines;
+use pipeline::{AsrInference, Engines, LiveOptions};
 use serde_json::{json, Value};
 use std::{
     fs::OpenOptions,
@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{sync_channel, Receiver, TrySendError},
+        mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySendError},
         Arc, Mutex,
     },
     thread,
@@ -22,6 +22,10 @@ use tempfile::NamedTempFile;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 const MAX_UPLOAD: u64 = 512 * 1024 * 1024;
+/// One live-caption audio POST is a few hundred milliseconds of s16le PCM;
+/// anything far larger means the caller misbehaved.
+const MAX_LIVE_AUDIO: u64 = 4 * 1024 * 1024;
+const LIVE_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 struct Config {
@@ -104,6 +108,94 @@ struct State {
 
 type Shared = Arc<Mutex<State>>;
 
+/// Text state of the single live-caption session, polled by the client.
+struct LiveState {
+    active: bool,
+    revision: u64,
+    /// Committed text, monotonic while the session lives.
+    stable: String,
+    /// Unfixed tail that the next decode round may still revise.
+    partial: String,
+    error: Option<String>,
+}
+
+type LiveShared = Arc<Mutex<LiveState>>;
+
+enum LiveCmd {
+    /// Raw s16le mono PCM at 16 kHz, converted on the session thread.
+    Push(Vec<u8>),
+    /// Final round; the ack carries the complete text (or an error).
+    Flush(SyncSender<std::result::Result<String, String>>),
+    Stop,
+}
+
+type LiveSender = Arc<Mutex<Option<Sender<LiveCmd>>>>;
+
+/// Owns the streaming session (and therefore the engine lock) on its own
+/// thread, because `AsrStreamSession` is `!Send`.
+fn live_worker(
+    asr: Arc<AsrInference>,
+    options: LiveOptions,
+    live: LiveShared,
+    rx: Receiver<LiveCmd>,
+) {
+    let updates = live.clone();
+    let session = asr.create_stream_session(options, move |update| {
+        if let Ok(mut live) = updates.lock() {
+            if live.stable != update.stable || live.partial != update.partial {
+                live.stable = update.stable;
+                live.partial = update.partial;
+                live.revision += 1;
+            }
+        }
+    });
+    let mut session = match session {
+        Ok(session) => session,
+        Err(error) => {
+            let mut live = live.lock().unwrap();
+            live.error = Some(format!("{error:#}"));
+            live.active = false;
+            live.revision += 1;
+            return;
+        }
+    };
+    for command in rx {
+        match command {
+            LiveCmd::Push(bytes) => {
+                let samples = bytes
+                    .chunks_exact(2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
+                    .collect::<Vec<_>>();
+                if let Err(error) = session.push_samples(&samples) {
+                    let mut live = live.lock().unwrap();
+                    live.error = Some(format!("{error:#}"));
+                    live.revision += 1;
+                    break;
+                }
+            }
+            LiveCmd::Flush(ack) => {
+                let result = session
+                    .flush()
+                    .map(|result| result.text)
+                    .map_err(|error| format!("{error:#}"));
+                if let Ok(text) = &result {
+                    let mut live = live.lock().unwrap();
+                    live.stable = text.clone();
+                    live.partial.clear();
+                    live.revision += 1;
+                }
+                let _ = ack.send(result);
+                break;
+            }
+            LiveCmd::Stop => break,
+        }
+    }
+    let mut live = live.lock().unwrap();
+    live.active = false;
+    live.partial.clear();
+    live.revision += 1;
+}
+
 fn model_load_error(state: &State) -> Option<&str> {
     if state.loaded {
         None
@@ -148,6 +240,29 @@ fn header(request: &Request, name: &'static str) -> Option<String> {
 
 fn authorized(request: &Request, token: &str) -> bool {
     header(request, "Authorization").as_deref() == Some(format!("Bearer {token}").as_str())
+}
+
+/// Optional `{"language": "zh"}` body for `/v1/live/start`.
+fn read_live_language(request: &mut Request) -> Option<String> {
+    if request.body_length().unwrap_or(0) == 0 {
+        return None;
+    }
+    let mut body = String::new();
+    if request
+        .as_reader()
+        .take(4096)
+        .read_to_string(&mut body)
+        .is_err()
+    {
+        return None;
+    }
+    let value: Value = serde_json::from_str(&body).ok()?;
+    let language = value.get("language")?.as_str()?.trim().to_lowercase();
+    if language.is_empty() || language == "auto" {
+        None
+    } else {
+        Some(language)
+    }
 }
 
 fn upload(request: &mut Request) -> Result<(NamedTempFile, Option<String>, Option<String>)> {
@@ -220,7 +335,13 @@ fn upload(request: &mut Request) -> Result<(NamedTempFile, Option<String>, Optio
     Ok((file, language, prompt))
 }
 
-fn worker(config: Config, state: Shared, cancelled: Arc<AtomicBool>, rx: Receiver<Request>) {
+fn worker(
+    config: Config,
+    state: Shared,
+    cancelled: Arc<AtomicBool>,
+    rx: Receiver<Request>,
+    asr_slot: Arc<Mutex<Option<Arc<AsrInference>>>>,
+) {
     let engines = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Engines::load(&config.model, &config.align_model, &config.backend)
     }));
@@ -236,6 +357,7 @@ fn worker(config: Config, state: Shared, cancelled: Arc<AtomicBool>, rx: Receive
             return;
         }
     };
+    *asr_slot.lock().unwrap() = Some(engines.asr());
     let (asr, aligner) = engines.devices();
     {
         let mut state = state.lock().unwrap();
@@ -314,13 +436,25 @@ fn run(config: Config) -> Result<()> {
     }));
     let cancelled = Arc::new(AtomicBool::new(false));
     let (tx, rx) = sync_channel(1);
+    let asr_slot = Arc::new(Mutex::new(None));
+    let live = Arc::new(Mutex::new(LiveState {
+        active: false,
+        revision: 0,
+        stable: String::new(),
+        partial: String::new(),
+        error: None,
+    }));
+    let live_tx: LiveSender = Arc::new(Mutex::new(None));
     let worker_config = config.clone();
     let worker_state = state.clone();
     let worker_cancelled = cancelled.clone();
-    thread::spawn(move || worker(worker_config, worker_state, worker_cancelled, rx));
+    let worker_asr = asr_slot.clone();
+    thread::spawn(move || {
+        worker(worker_config, worker_state, worker_cancelled, rx, worker_asr)
+    });
     watch_parent(config.parent_pid);
     let mut sequence = 0u64;
-    for request in server.incoming_requests() {
+    for mut request in server.incoming_requests() {
         if !authorized(&request, &config.token) {
             error_reply(request, 401, "unauthorized", "Authentication required.");
             continue;
@@ -360,6 +494,16 @@ fn run(config: Config) -> Result<()> {
                     error_reply(request, 409, "busy", "A transcription is already running.");
                     continue;
                 }
+                if live.lock().unwrap().active {
+                    drop(current);
+                    error_reply(
+                        request,
+                        409,
+                        "live_active",
+                        "Live captions are using the engine.",
+                    );
+                    continue;
+                }
                 if request.body_length().unwrap_or(0) as u64 > MAX_UPLOAD {
                     drop(current);
                     error_reply(
@@ -392,6 +536,160 @@ fn run(config: Config) -> Result<()> {
                     );
                 }
             }
+            (&Method::Post, "/v1/live/start") => {
+                if request.body_length().is_none() {
+                    error_reply(
+                        request,
+                        411,
+                        "length_required",
+                        "Content-Length is required.",
+                    );
+                    continue;
+                }
+                let language = read_live_language(&mut request);
+                {
+                    let batch = state.lock().unwrap();
+                    if !batch.loaded {
+                        drop(batch);
+                        error_reply(
+                            request,
+                            503,
+                            "model_not_ready",
+                            "Qwen models are not loaded.",
+                        );
+                        continue;
+                    }
+                    if batch.busy {
+                        drop(batch);
+                        error_reply(request, 409, "busy", "A transcription is already running.");
+                        continue;
+                    }
+                }
+                {
+                    let mut current = live.lock().unwrap();
+                    if current.active {
+                        drop(current);
+                        error_reply(request, 409, "live_active", "Live captions are already running.");
+                        continue;
+                    }
+                    current.active = true;
+                    current.stable.clear();
+                    current.partial.clear();
+                    current.error = None;
+                    current.revision += 1;
+                }
+                let asr = asr_slot.lock().unwrap().clone();
+                let Some(asr) = asr else {
+                    live.lock().unwrap().active = false;
+                    error_reply(
+                        request,
+                        503,
+                        "model_not_ready",
+                        "Qwen models are not loaded.",
+                    );
+                    continue;
+                };
+                let mut options = LiveOptions::default().with_max_new_tokens(2048);
+                if let Some(language) = language {
+                    options = options.with_language(language);
+                }
+                let (live_tx_new, live_rx) = channel();
+                let shared = live.clone();
+                thread::spawn(move || live_worker(asr, options, shared, live_rx));
+                *live_tx.lock().unwrap() = Some(live_tx_new);
+                reply(request, 200, json!({"active":true}));
+            }
+            (&Method::Post, "/v1/live/audio") => {
+                if request.body_length().is_none() {
+                    error_reply(
+                        request,
+                        411,
+                        "length_required",
+                        "Content-Length is required.",
+                    );
+                    continue;
+                }
+                let sender = {
+                    let current = live.lock().unwrap();
+                    if !current.active {
+                        drop(current);
+                        error_reply(request, 409, "live_inactive", "No live caption session.");
+                        continue;
+                    }
+                    live_tx.lock().unwrap().clone()
+                };
+                let Some(sender) = sender else {
+                    error_reply(request, 409, "live_inactive", "No live caption session.");
+                    continue;
+                };
+                let mut body = Vec::new();
+                let read = request
+                    .as_reader()
+                    .take(MAX_LIVE_AUDIO + 1)
+                    .read_to_end(&mut body);
+                if read.is_err() || body.len() as u64 > MAX_LIVE_AUDIO {
+                    error_reply(request, 413, "audio_chunk_too_large", "Audio chunk too large.");
+                    continue;
+                }
+                if body.len() % 2 != 0 {
+                    error_reply(request, 400, "invalid_audio", "PCM must be 16-bit samples.");
+                    continue;
+                }
+                if body.is_empty() {
+                    reply(request, 202, json!({"queued":true}));
+                    continue;
+                }
+                if sender.send(LiveCmd::Push(body)).is_err() {
+                    live.lock().unwrap().active = false;
+                    error_reply(request, 409, "live_inactive", "Live session ended.");
+                    continue;
+                }
+                reply(request, 202, json!({"queued":true}));
+            }
+            (&Method::Get, "/v1/live/state") => {
+                let current = live.lock().unwrap();
+                reply(
+                    request,
+                    200,
+                    json!({
+                        "active": current.active,
+                        "revision": current.revision,
+                        "stable": current.stable,
+                        "partial": current.partial,
+                        "error": current.error,
+                    }),
+                );
+            }
+            (&Method::Post, "/v1/live/stop") => {
+                let sender = live_tx.lock().unwrap().take();
+                let mut text = String::new();
+                let mut error: Option<String> = None;
+                if let Some(sender) = sender {
+                    let (ack_tx, ack_rx) = sync_channel(1);
+                    if sender.send(LiveCmd::Flush(ack_tx)).is_ok() {
+                        match ack_rx.recv_timeout(LIVE_FLUSH_TIMEOUT) {
+                            Ok(Ok(final_text)) => text = final_text,
+                            Ok(Err(message)) => error = Some(message),
+                            Err(_) => error = Some("live_flush_timeout".into()),
+                        }
+                    }
+                    let _ = sender.send(LiveCmd::Stop);
+                }
+                {
+                    let mut current = live.lock().unwrap();
+                    if !text.is_empty() {
+                        current.stable = text.clone();
+                    }
+                    current.partial.clear();
+                    current.active = false;
+                    current.revision += 1;
+                }
+                reply(
+                    request,
+                    200,
+                    json!({"active":false, "text":text, "error":error}),
+                );
+            }
             (&Method::Post, "/v1/cancel") => {
                 let current = state.lock().unwrap();
                 if current.busy
@@ -415,6 +713,10 @@ fn run(config: Config) -> Result<()> {
             }
             (&Method::Post, "/v1/shutdown") => {
                 cancelled.store(true, Ordering::Relaxed);
+                if let Some(sender) = live_tx.lock().unwrap().take() {
+                    let _ = sender.send(LiveCmd::Stop);
+                }
+                live.lock().unwrap().active = false;
                 reply(request, 200, json!({"shutdown":true}));
                 thread::spawn(|| {
                     thread::sleep(Duration::from_millis(100));

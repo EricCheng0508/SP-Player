@@ -15,8 +15,8 @@ class VideoPausedGate extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isPlaying = ref.watch(playerIsPlayingProvider).value ?? false;
-    final isBuffering = ref.watch(playerIsBufferingProvider).value ?? false;
+    final isPlaying = ref.watch(playerIsPlayingProvider);
+    final isBuffering = ref.watch(playerIsBufferingProvider);
     final visible = !isPlaying || isBuffering;
 
     return IgnorePointer(

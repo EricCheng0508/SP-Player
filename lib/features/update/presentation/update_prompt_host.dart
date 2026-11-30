@@ -44,7 +44,7 @@ class _UpdatePromptHostState extends ConsumerState<UpdatePromptHost> {
   Widget build(BuildContext context) {
     ref.listen<UpdateCheckResult?>(updateCtrlProvider, (prev, next) {
       if (next == null || !next.hasUpdate || _showingPrompt) return;
-      if (ref.read(playerIsPlayingProvider).value ?? false) return;
+      if (ref.read(playerIsPlayingProvider)) return;
       unawaited(_maybeShowPrompt(next));
     });
     return widget.child;

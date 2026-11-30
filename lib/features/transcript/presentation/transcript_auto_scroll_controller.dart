@@ -171,11 +171,7 @@ final class TranscriptAutoScrollController {
     // browsing, and cue changes don't happen anyway. Explicit resyncs
     // (panel rebuild after fullscreen) pass [ignorePlaying] to override.
     if (!ignorePlaying) {
-      final playingAsync = ref().read(playerIsPlayingProvider);
-      final playing = switch (playingAsync) {
-        AsyncData(:final value) => value,
-        _ => false,
-      };
+      final playing = ref().read(playerIsPlayingProvider);
       if (!playing) return;
     }
 

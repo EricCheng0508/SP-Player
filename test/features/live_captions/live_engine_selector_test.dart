@@ -17,7 +17,6 @@ import 'package:enjoy_player/features/live_captions/domain/live_caption_models.d
 import 'package:enjoy_player/features/live_captions/presentation/live_captions_screen.dart';
 import 'package:enjoy_player/features/live_captions/presentation/live_engine_selector.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
-import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 class _EmptyHistory extends LiveCaptionsStore {
@@ -27,7 +26,7 @@ class _EmptyHistory extends LiveCaptionsStore {
 
 class _Preference extends LiveCaptionEnginePreference {
   @override
-  Future<LiveCaptionEngine> build() => Future.value(LiveCaptionEngine.nemotron);
+  Future<LiveCaptionEngine> build() => Future.value(LiveCaptionEngine.qwen);
   @override
   Future<void> persistSelection(LiveCaptionEngine engine) async {
     state = AsyncData(engine);
@@ -74,7 +73,7 @@ void main() {
           AsyncData(
             LiveEngineProbe(
               isInstalled: (_) => installed,
-              loadNemotron: () => loaded,
+              loadEngine: () => loaded,
             ),
           ),
         ),
@@ -110,7 +109,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('shared single-engine panels show only Nemotron dependencies', (
+  testWidgets('shared single-engine panels show only the Qwen engine', (
     tester,
   ) async {
     final l10n = await AppLocalizations.delegate.load(const Locale('en'));
@@ -123,16 +122,12 @@ void main() {
     expect(find.byType(EnjoySegmentedControl<LiveCaptionEngine>), findsNothing);
     expect(find.text(l10n.liveEngineWhisper), findsNothing);
     expect(
-      find.text(l10n.liveEngineSelected(l10n.liveEngineNemotron)),
+      find.text(l10n.liveEngineSelected(l10n.liveEngineQwen)),
       findsNWidgets(2),
     );
-    final rows = tester
-        .widgetList<AsrLocalComponents>(find.byType(AsrLocalComponents))
-        .toList();
-    expect(rows, hasLength(2));
-    for (final row in rows) {
-      expect(row.kinds, [ComponentKind.liveAsr]);
-    }
+    // The Qwen runtime/model rows live in the voice-services section above;
+    // the live panel itself never repeats an install row.
+    expect(find.byType(AsrLocalComponents), findsNothing);
     expect(container.read(liveEngineCanStartProvider), isFalse);
   });
 
@@ -163,7 +158,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(liveEngineCanStartProvider), isTrue);
     expect(tester.widget<FilledButton>(newSession).onPressed, isNotNull);
-    expect(find.byType(AsrLocalComponents), findsOneWidget);
+    // 引擎就绪后组件安装块与重新检查按钮整体隐藏(只留状态行)。
+    expect(find.byType(AsrLocalComponents), findsNothing);
+    expect(find.text(l10n.liveEngineCheckAgain), findsNothing);
     expect(find.text(l10n.liveEngineWhisper), findsNothing);
   });
 }

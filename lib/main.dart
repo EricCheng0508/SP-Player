@@ -21,7 +21,6 @@ import 'core/logging/log.dart';
 import 'core/logging/setup_logging.dart';
 import 'core/platform/linux_url_scheme_handler.dart';
 import 'core/webview/platform_webview_environment.dart';
-
 import 'features/local_components/data/component_store.dart';
 
 Future<void> main() async {
@@ -66,6 +65,8 @@ Future<void> _bootstrap() async {
       defaultTargetPlatform == TargetPlatform.linux) {
     unawaited(ComponentStore(rootOverride: null).sweepLegacyFiles());
   }
+  // 本地版：千问 sidecar 在首次调用时懒启动（实测冷启动约 0.3 秒），
+  // 不再预热随包已移除的 faster-whisper 服务。
   MediaKit.ensureInitialized();
 
   if (defaultTargetPlatform == TargetPlatform.windows ||
@@ -100,7 +101,8 @@ Future<void> _configureDesktopWindow() async {
     await windowManager.ensureInitialized();
     await windowManager.waitUntilReadyToShow(
       const WindowOptions(
-        size: Size(1200, 800),
+        // 16:9（视频比例）的默认窗口，视频页上下不浪费空间。
+        size: Size(1280, 720),
         minimumSize: Size(880, 560),
         title: 'SP Player',
       ),

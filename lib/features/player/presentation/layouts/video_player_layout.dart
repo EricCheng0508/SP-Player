@@ -264,8 +264,8 @@ class _VideoPausedTitleOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isPlaying = ref.watch(playerIsPlayingProvider).value ?? false;
-    final isBuffering = ref.watch(playerIsBufferingProvider).value ?? false;
+    final isPlaying = ref.watch(playerIsPlayingProvider);
+    final isBuffering = ref.watch(playerIsBufferingProvider);
     final chrome = ref.watch(playerControllerProvider.select(playbackChromeOf));
     final isVisible = !isPlaying || isBuffering;
     final title = chrome?.mediaTitle ?? '';

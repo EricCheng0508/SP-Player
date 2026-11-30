@@ -4,6 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+final class _FixedPlaying extends PlayerIsPlayingNotifier {
+  _FixedPlaying(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
+final class _FixedBuffering extends PlayerIsBufferingNotifier {
+  _FixedBuffering(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
 void main() {
   Future<void> pumpGate(
     WidgetTester tester, {
@@ -13,9 +27,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          playerIsPlayingProvider.overrideWith((ref) => Stream.value(playing)),
+          playerIsPlayingProvider.overrideWith(() => _FixedPlaying(playing)),
           playerIsBufferingProvider.overrideWith(
-            (ref) => Stream.value(buffering),
+            () => _FixedBuffering(buffering),
           ),
         ],
         child: const MaterialApp(

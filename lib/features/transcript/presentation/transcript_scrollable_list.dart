@@ -197,7 +197,13 @@ class _TranscriptScrollableListState
       (prev, next) {
         if (prev == next) return;
         _autoScroll.resumeAutoFollow();
-        _autoScroll.scheduleScrollIntoView(force: true);
+        // Entering/leaving echo (loop) or dictation is an explicit mode
+        // switch, so the region must snap to the top of the viewport even
+        // while playback is paused. Without `ignorePlaying` the follow gate
+        // silently drops the request and the region keeps the previous
+        // offset, which is why dictation opened mid-list instead of at the
+        // top until the user switched lines.
+        _autoScroll.scheduleScrollIntoView(force: true, ignorePlaying: true);
       },
     );
 

@@ -1,9 +1,9 @@
 /// Local-bundle default pronunciation assessment: transcribes the take with
-/// the bundled faster-whisper service (word timestamps) and scores it by
+/// the bundled Qwen3-ASR service (word timestamps) and scores it by
 /// sequence-aligning the recognized words against the reference sentence.
 ///
-/// Zero configuration — same auto-start contract as the ASR default
-/// (`LocalSubgenAsrCapability`). Output is Azure-shaped JSON so the existing
+/// Zero configuration — same auto-start contract as the subtitle pipeline
+/// (`LocalQwenAsrCapability`). Output is Azure-shaped JSON so the existing
 /// assessment UI, storage, and score display work unchanged. When the user
 /// explicitly configures Azure Speech in settings, `ByokAssessmentAzureCapability`
 /// takes precedence (phoneme-level diagnosis) and this pipeline is unused.
@@ -15,7 +15,8 @@ import 'package:logging/logging.dart';
 
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/features/ai/data/local/local_assessment_scoring.dart';
-import 'package:enjoy_player/features/ai/data/local_subgen_asr_capability.dart';
+import 'package:enjoy_player/features/ai/data/local_qwen_asr_capability.dart';
+import 'package:enjoy_player/features/ai/domain/capabilities/asr_capability.dart';
 import 'package:enjoy_player/features/ai/domain/capabilities/assessment_capability.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_request.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_result.dart';
@@ -25,10 +26,14 @@ import 'package:enjoy_player/features/ai/domain/models/assessment_result.dart';
 final Logger _log = logNamed('local.assessment');
 
 final class LocalAssessmentCapability implements AssessmentCapability {
-  LocalAssessmentCapability({http.Client? httpClient})
-    : _asr = LocalSubgenAsrCapability(httpClient: httpClient);
+  /// [asr] is injectable for tests; the default is the bundled Qwen pipeline,
+  /// the same engine that produces the subtitles. Scoring used to hard-wire
+  /// the faster-whisper sidecar, which is no longer shipped — every take then
+  /// waited on a service that could never answer.
+  LocalAssessmentCapability({http.Client? httpClient, AsrCapability? asr})
+    : _asr = asr ?? LocalQwenAsrCapability(httpClient: httpClient);
 
-  final LocalSubgenAsrCapability _asr;
+  final AsrCapability _asr;
 
   @override
   Future<AssessmentResult> assess(AssessmentRequest request) async {
@@ -36,7 +41,6 @@ final class LocalAssessmentCapability implements AssessmentCapability {
       AsrRequest(
         audioBytes: request.audioBytes,
         audioPath: request.audioPath,
-        // LocalSubgenAsrCapability strips the region ("en-US" → "en").
         language: request.language,
         filename: 'assessment-take.wav',
         // 逐词时间戳需要 verbose_json(本地服务原生支持)。

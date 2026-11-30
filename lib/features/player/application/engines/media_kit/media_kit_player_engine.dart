@@ -53,7 +53,22 @@ class MediaKitPlayerEngine
 
   final _NativeBackendGate _nativeBackendGate = _NativeBackendGate();
 
-  mk.Player get _player => __player ??= mk.Player();
+  /// Fires when the lazy [mk.Player] is actually allocated. Transport streams
+  /// (`playing` / `buffering` / `completed`) park on this when a subscriber
+  /// arrives before allocation, then attach and replay current state — a
+  /// bare `Stream.empty()` stranded the dock's play/pause icon forever after
+  /// the first tap (2026-11 field report).
+  final StreamController<void> _playerCreated =
+      StreamController<void>.broadcast();
+
+  mk.Player get _player {
+    final existing = __player;
+    if (existing != null) return existing;
+    final created = mk.Player();
+    __player = created;
+    _playerCreated.add(null);
+    return created;
+  }
 
   mk.Player get player => _player;
 
@@ -104,17 +119,17 @@ class MediaKitPlayerEngine
   }
 
   @override
-  Stream<Duration> get position =>
-      __player?.stream.position ?? const Stream<Duration>.empty();
+  Stream<Duration> get position => _transportStream<Duration>(
+    (player) => player.stream.position,
+    seed: (player, add) => add(player.state.position),
+  );
 
   /// [_player.stream.duration] is a broadcast stream that does not replay.
   /// [PlayerController] subscribes after `open` + other awaits, so the first
   /// duration event can be missed on Android. Seed from [_player.state.duration].
   @override
-  Stream<Duration> get duration {
-    final player = __player;
-    if (player == null) return const Stream<Duration>.empty();
-    return Stream.multi((controller) {
+  Stream<Duration> get duration => _transportStream<Duration>((player) {
+    return Stream<Duration>.multi((controller) {
       final current = player.state.duration;
       if (current > Duration.zero) {
         controller.add(current);
@@ -124,9 +139,9 @@ class MediaKitPlayerEngine
         onError: controller.addError,
         onDone: controller.close,
       );
-      controller.onCancel = sub.cancel;
+      controller.onCancel = () => sub.cancel();
     });
-  }
+  });
 
   /// Buffered-ahead end position. Only meaningful for network streams — a
   /// local file's mpv cache band tells the user nothing, so [open] rewires
@@ -153,20 +168,69 @@ class MediaKitPlayerEngine
     );
   }
 
-  @override
-  Stream<bool> get playing =>
-      __player?.stream.playing ?? const Stream<bool>.empty();
+  /// Parks on [_playerCreated] when mpv is not allocated yet, then replays
+  /// the current state before following the live stream. A late subscriber
+  /// must always see where playback actually is.
+  Stream<T> _transportStream<T>(
+    Stream<T> Function(mk.Player player) live, {
+    void Function(mk.Player player, void Function(T) add)? seed,
+  }) {
+    final existing = __player;
+    if (existing != null) {
+      return Stream<T>.multi((controller) {
+        seed?.call(existing, controller.add);
+        final sub = live(existing).listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller.onCancel = () => sub.cancel();
+      });
+    }
+    return Stream<T>.multi((controller) {
+      StreamSubscription<T>? sub;
+      StreamSubscription<void>? wake;
+      void attach(mk.Player player) {
+        seed?.call(player, controller.add);
+        sub = live(player).listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+      }
+
+      wake = _playerCreated.stream.listen((_) {
+        unawaited(wake?.cancel());
+        wake = null;
+        final player = __player;
+        if (player != null) attach(player);
+      }, onDone: controller.close);
+      controller.onCancel = () async {
+        await wake?.cancel();
+        await sub?.cancel();
+      };
+    });
+  }
 
   @override
-  Stream<bool> get buffering =>
-      __player?.stream.buffering ?? const Stream<bool>.empty();
+  Stream<bool> get playing => _transportStream<bool>(
+    (player) => player.stream.playing,
+    seed: (player, add) => add(player.state.playing),
+  );
+
+  @override
+  Stream<bool> get buffering => _transportStream<bool>(
+    (player) => player.stream.buffering,
+    seed: (player, add) => add(player.state.buffering),
+  );
 
   @override
   Stream<void> get completed =>
-      __player?.stream.completed ?? const Stream<void>.empty();
+      _transportStream<void>((player) => player.stream.completed);
 
   @override
-  Stream<mk.Tracks>? get mkTracksStream => __player?.stream.tracks;
+  Stream<mk.Tracks>? get mkTracksStream =>
+      _transportStream<mk.Tracks>((player) => player.stream.tracks);
 
   @override
   bool get supportsVideoPosterCapture => true;
@@ -301,6 +365,7 @@ class MediaKitPlayerEngine
     }
     await __player?.dispose();
     __player = null;
+    await _playerCreated.close();
     await _bufferEndSub?.cancel();
     _bufferEndSub = null;
     await _bufferEndController.close();

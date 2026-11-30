@@ -264,6 +264,21 @@ Future<void> _seedTakes(AppDatabase db) async {
   }
 }
 
+final class _FixedPlayingNotifier extends PlayerIsPlayingNotifier {
+  _FixedPlayingNotifier(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
+final class _FixedBufferingNotifier extends PlayerIsBufferingNotifier {
+  _FixedBufferingNotifier(this.value);
+  final bool value;
+  @override
+  bool build() => value;
+}
+
+
 List<Override> _listenOverrides(
   AppDatabase db,
   FakePlayerEngine engine, {
@@ -280,7 +295,7 @@ List<Override> _listenOverrides(
   transcriptLinesForMediaProvider(
     _mediaId,
   ).overrideWith((ref) => Stream.value(_lines)),
-  playerIsPlayingProvider.overrideWith((ref) => Stream.value(playing)),
+  playerIsPlayingProvider.overrideWith(() => _FixedPlayingNotifier(playing)),
   displayPositionProvider.overrideWith(
     (ref) => Stream.value(const Duration(seconds: 22)),
   ),
@@ -290,7 +305,7 @@ List<Override> _listenOverrides(
   secondaryTranscriptLinesForMediaProvider(
     _mediaId,
   ).overrideWith((ref) => Stream.value(_translations)),
-  playerIsBufferingProvider.overrideWith((ref) => Stream.value(false)),
+  playerIsBufferingProvider.overrideWith(() => _FixedBufferingNotifier(false)),
   allTranscriptsForMediaProvider(
     _mediaId,
   ).overrideWith((ref) => Stream.value(const <TranscriptTrack>[])),

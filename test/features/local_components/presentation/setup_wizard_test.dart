@@ -163,7 +163,7 @@ void main() {
       expect(find.text(l10n.qwenRuntimeBundled), findsOneWidget);
       expect(find.text(l10n.qwenModelGroup), findsOneWidget);
       expect(find.text(l10n.localComponentDownload), findsOneWidget);
-      expect(find.textContaining('3.43 GB'), findsWidgets);
+      expect(find.textContaining('5.75 GB'), findsWidgets);
       expect(find.text(l10n.liveEngineImportZip), findsNothing);
       expect(find.textContaining('https://'), findsNothing);
       expect(
@@ -401,7 +401,6 @@ void main() {
         containsAll([ComponentKind.mtRuntime, ComponentKind.mtModel]),
       );
       expect(row.kinds, isNot(contains(ComponentKind.qwenAsrModel)));
-      expect(row.kinds, isNot(contains(ComponentKind.liveAsr)));
       expect(row.kinds, isNot(contains(ComponentKind.asrRuntime)));
     },
   );

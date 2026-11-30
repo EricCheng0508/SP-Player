@@ -31,6 +31,11 @@ class _TestHighlightIndexNotifier extends Notifier<int> {
   int build() => 0;
 }
 
+final class _FixedPlaying extends PlayerIsPlayingNotifier {
+  @override
+  bool build() => true;
+}
+
 /// Drives [transcriptPlaybackHighlightProvider] in widget tests.
 final _testHighlightIndexProvider =
     NotifierProvider<_TestHighlightIndexNotifier, int>(
@@ -61,7 +66,7 @@ List<Override> _scrollTestOverrides({
   final lineList = lines ?? const <TranscriptLine>[];
   return [
     ..._scrollTestDbOverrides(),
-    playerIsPlayingProvider.overrideWith((ref) => Stream.value(true)),
+    playerIsPlayingProvider.overrideWith(_FixedPlaying.new),
     transcriptLinesForMediaProvider(
       _mediaId,
     ).overrideWith((ref) => Stream.value(lineList)),
@@ -93,7 +98,7 @@ List<Override> _scrollTestOverridesWithMutableHighlight({
 }) {
   return [
     ..._scrollTestDbOverrides(),
-    playerIsPlayingProvider.overrideWith((ref) => Stream.value(true)),
+    playerIsPlayingProvider.overrideWith(_FixedPlaying.new),
     transcriptLinesForMediaProvider(
       _mediaId,
     ).overrideWith((ref) => Stream.value(lines)),

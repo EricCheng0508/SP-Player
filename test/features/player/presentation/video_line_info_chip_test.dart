@@ -51,6 +51,16 @@ class _PlayingNotifier extends Notifier<bool> {
   bool build() => false;
 }
 
+final class _FollowPlayingNotifier extends PlayerIsPlayingNotifier {
+  @override
+  bool build() => ref.watch(_playingProvider);
+}
+
+final class _FixedFalseNotifier extends PlayerIsBufferingNotifier {
+  @override
+  bool build() => false;
+}
+
 class _WordIndexNotifier extends Notifier<int?> {
   @override
   int? build() => null;
@@ -66,10 +76,8 @@ List<Override> _overrides() {
     appDatabaseProvider.overrideWithValue(db),
     deviceGlobalAppDatabaseProvider.overrideWithValue(db),
     playerControllerProvider.overrideWith(_SessionPlayerController.new),
-    playerIsPlayingProvider.overrideWith(
-      (ref) => Stream.value(ref.watch(_playingProvider)),
-    ),
-    playerIsBufferingProvider.overrideWith((ref) => Stream.value(false)),
+    playerIsPlayingProvider.overrideWith(() => _FollowPlayingNotifier()),
+    playerIsBufferingProvider.overrideWith(() => _FixedFalseNotifier()),
     transcriptLinesForMediaProvider(_mediaId).overrideWith(
       (ref) => Stream.value(
         List.generate(

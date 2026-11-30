@@ -1,9 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/settings_keys.dart';
-import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
+import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_engine.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
@@ -35,17 +37,43 @@ class LiveCaptionEnginePreference extends AsyncNotifier<LiveCaptionEngine> {
   }
 }
 
+/// Language pin for the streaming engine (`auto` / `zh` / `en`).
+final liveCaptionsLanguageProvider =
+    AsyncNotifierProvider<LiveCaptionsLanguagePreference, String>(
+      LiveCaptionsLanguagePreference.new,
+    );
+
+class LiveCaptionsLanguagePreference extends AsyncNotifier<String> {
+  @override
+  Future<String> build() async {
+    final db = settingsDatabaseFor(ref, SettingsKeys.liveCaptionsLanguage);
+    final value = await db.settingsDao.readSetting(
+      SettingsKeys.liveCaptionsLanguage,
+    );
+    return switch (value) {
+      'zh' || 'en' => value,
+      _ => 'auto',
+    };
+  }
+
+  Future<void> persist(String language) async {
+    final db = settingsDatabaseFor(ref, SettingsKeys.liveCaptionsLanguage);
+    await db.settingsDao.writeSetting(
+      SettingsKeys.liveCaptionsLanguage,
+      language,
+    );
+    state = AsyncData(language);
+  }
+}
+
 final liveEngineProbeProvider = FutureProvider<LiveEngineProbe>((ref) async {
   await ref.watch(componentRootSettingProvider.future);
   final store = ref.watch(componentStoreProvider);
   return LiveEngineProbe(
     isInstalled: (kind) => store.isInstalled(specOf(kind)),
-    loadNemotron: () {
-      final recognizer = SherpaStreamingAsr.tryCreate(store: store);
-      if (recognizer == null) return false;
-      recognizer.close();
-      return true;
-    },
+    // Presence check only: the sidecar loads the 1.7B weights when the session
+    // opens, and a real load failure surfaces there.
+    loadEngine: () => store.isInstalled(specOf(ComponentKind.qwenAsrModel)),
   );
 });
 
@@ -70,7 +98,19 @@ class LiveEngineAvailability extends AsyncNotifier<LiveEngineReadiness> {
     final engineFuture = ref.watch(liveCaptionEngineProvider.future);
     final probeFuture = ref.watch(liveEngineProbeProvider.future);
     final engine = await engineFuture;
-    return (await probeFuture).check(engine);
+    final result = await (await probeFuture).check(engine);
+    // Warm the engine isolate in the background so 新会话/开始监听 doesn't
+    // wait for the 0.7 GB model load. Failure surfaces at stream open.
+    if (result.ready) unawaited(_prewarm());
+    return result;
+  }
+
+  Future<void> _prewarm() async {
+    try {
+      await warmUpQwenAsrService(store: ref.read(componentStoreProvider));
+    } on Object catch (e) {
+      logNamed('liveCaptions.engine').fine('engine prewarm failed: $e');
+    }
   }
 
   Future<LiveEngineReadiness> refresh() async {

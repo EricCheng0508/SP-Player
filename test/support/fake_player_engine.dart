@@ -62,6 +62,7 @@ class FakePlayerEngine
 
   /// Simulates a buffering transition (used by post-open readiness gates).
   void emitBuffering(bool value) {
+    _snapshotBuffering = value;
     if (!_buffering.isClosed) _buffering.add(value);
   }
 
@@ -151,7 +152,17 @@ class FakePlayerEngine
 
   @override
   ({bool playing, bool buffering}) get transportSnapshot =>
-      (playing: false, buffering: false);
+      (playing: _snapshotPlaying, buffering: _snapshotBuffering);
+
+  bool _snapshotPlaying = false;
+  bool _snapshotBuffering = false;
+
+  /// Emits a playing transition on the event stream and mirrors it into
+  /// [transportSnapshot], so both sync paths (stream + poll) see it.
+  void emitPlaying(bool value) {
+    _snapshotPlaying = value;
+    if (!_playing.isClosed) _playing.add(value);
+  }
 
   void _recordUriFromSource(PlayableSource source) {
     switch (source) {

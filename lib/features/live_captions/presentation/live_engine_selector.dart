@@ -3,13 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/notices/app_notice.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
-import 'package:enjoy_player/features/ai/presentation/settings/widgets/asr_local_components.dart';
-import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 String liveEngineLabel(AppLocalizations l10n, LiveCaptionEngine engine) =>
-    l10n.liveEngineNemotron;
+    l10n.liveEngineQwen;
 
 String liveEngineStatusLabel(
   AppLocalizations l10n,
@@ -17,7 +15,7 @@ String liveEngineStatusLabel(
 ) => switch (readiness.status) {
   LiveEngineStatus.ready => l10n.liveEngineReady,
   LiveEngineStatus.loadFailed => l10n.liveEngineLoadFailed,
-  LiveEngineStatus.missingComponents => l10n.liveEngineNemotronMissing,
+  LiveEngineStatus.missingComponents => l10n.liveEngineQwenMissing,
 };
 
 class LiveEngineSelector extends ConsumerStatefulWidget {
@@ -54,6 +52,9 @@ class _LiveEngineSelectorState extends ConsumerState<LiveEngineSelector> {
     final readiness = availability.asData?.value;
     final loading = availability.isLoading || preference.isLoading;
     final current = !loading ? readiness : null;
+    // 引擎已就绪时只保留状态行,不再显示安装/管理入口(用户拍板:装好了
+    // 就没必要展示;未安装时才显示组件下载与管理)。
+    final installed = current != null && current.ready;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -64,7 +65,7 @@ class _LiveEngineSelectorState extends ConsumerState<LiveEngineSelector> {
         ),
         const SizedBox(height: 8),
         Text(
-          l10n.liveEngineSelected(l10n.liveEngineNemotron),
+          l10n.liveEngineSelected(l10n.liveEngineQwen),
           style: Theme.of(context).textTheme.bodySmall,
         ),
         Text(
@@ -75,33 +76,23 @@ class _LiveEngineSelectorState extends ConsumerState<LiveEngineSelector> {
               : liveEngineStatusLabel(l10n, current),
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        ...[
+        if (!installed && !loading) ...[
           const SizedBox(height: 8),
-          AsrLocalComponents(
-            key: const ValueKey('live-engine-components-nemotron'),
-            kinds: LiveCaptionEngine.nemotron.components,
-            allowArchiveImport: true,
-            onChanged: () => _run(() async {
-              await ref.read(liveCaptionsControllerProvider.notifier).stop();
-              ref.invalidate(liveEngineReadinessProvider);
-            }),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: EnjoyButton.secondary(
+              size: EnjoyButtonSize.small,
+              onPressed: _busy
+                  ? null
+                  : () => _run(() async {
+                      await ref
+                          .read(liveEngineReadinessProvider.notifier)
+                          .refresh();
+                    }),
+              child: Text(l10n.liveEngineCheckAgain),
+            ),
           ),
         ],
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: EnjoyButton.secondary(
-            size: EnjoyButtonSize.small,
-            onPressed: _busy || loading
-                ? null
-                : () => _run(() async {
-                    await ref
-                        .read(liveEngineReadinessProvider.notifier)
-                        .refresh();
-                  }),
-            child: Text(l10n.liveEngineCheckAgain),
-          ),
-        ),
       ],
     );
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
@@ -14,6 +16,8 @@ class SubtitleDisplayControls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    // 面板自己的 原文/双语 开关:只控制转录列表,不影响视频覆盖字幕
+    // (覆盖字幕在显示设置里独立开关,含关闭)。
     final translated = ref.watch(subtitleTranslationVisibleProvider);
     final blurred = ref.watch(transcriptBlurModeProvider);
     return Padding(
@@ -35,9 +39,11 @@ class SubtitleDisplayControls extends ConsumerWidget {
               ],
               value: translated,
               compact: true,
-              onChanged: ref
-                  .read(subtitleTranslationOverrideProvider.notifier)
-                  .setVisible,
+              onChanged: (v) => unawaited(
+                ref
+                    .read(transcriptPanelTranslationProvider.notifier)
+                    .setVisible(v),
+              ),
             ),
           ),
           const Spacer(),

@@ -45,13 +45,14 @@ void main() {
     expect(tokens.bodyStyle.fontFamily, kLiterataFamily);
   });
 
-  testWidgets('Clean uses the same sans family for both subtitle languages', (
-    tester,
-  ) async {
+  testWidgets('Clean switches the transcript face to Geist', (tester) async {
+    final book = buildAppTheme(
+      Brightness.light,
+    ).extension<TranscriptTypographyTokens>()!;
     final clean = await _tokensUnder(tester, TranscriptTypeface.clean);
     expect(clean.useSerif, isFalse);
-    expect(clean.bodyStyle.fontFamily, kSubtitleSansFamily);
-    expect(clean.bodyStyle.fontSize, 16);
-    expect(clean.secondaryStyle.fontFamily, kSubtitleSansFamily);
+    expect(clean.bodyStyle.fontFamily, kGeistFamily);
+    expect(clean.bodyStyle.fontSize, book.bodyStyle.fontSize);
+    expect(clean.secondaryStyle, book.secondaryStyle);
   });
 }

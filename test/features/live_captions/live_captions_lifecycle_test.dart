@@ -11,7 +11,7 @@ import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
-import 'package:enjoy_player/features/live_captions/data/sherpa_streaming_asr.dart';
+import 'package:enjoy_player/features/live_captions/data/live_streaming_asr.dart';
 import 'package:enjoy_player/features/live_captions/domain/live_caption_models.dart';
 import 'package:enjoy_player/features/live_captions/presentation/live_captions_screen.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
@@ -47,23 +47,23 @@ class _Sessions extends LiveCaptionsStore {
 
 class _Streaming implements LiveStreamingAsr {
   bool closed = false;
+  void Function(String)? onFinal;
+  void Function(Object)? onFatal;
   @override
   void feedPcm(Uint8List chunk) {}
   @override
-  String decodeAndGetText() => '';
-  @override
-  bool get isEndpoint => false;
-  @override
   void reset() {}
   @override
-  String finish() => '';
+  Future<void> finish() async {}
   @override
   void close() => closed = true;
+
+  void emit(String text) => onFinal?.call(text);
 }
 
 class _Preference extends LiveCaptionEnginePreference {
   @override
-  Future<LiveCaptionEngine> build() async => LiveCaptionEngine.nemotron;
+  Future<LiveCaptionEngine> build() async => LiveCaptionEngine.qwen;
 }
 
 class _Capture implements LiveCaptionCapture {
@@ -71,10 +71,8 @@ class _Capture implements LiveCaptionCapture {
     required this.source,
     required this.startedAt,
     required this.streaming,
-    required this.onLine,
     required this.onFatal,
     required this.onLevel,
-    required this.onEngineFailure,
     this.startGate,
     this.startError,
     this.fatalOnStart = false,
@@ -83,10 +81,8 @@ class _Capture implements LiveCaptionCapture {
   final LiveCaptionSource source;
   final DateTime startedAt;
   final LiveStreamingAsr streaming;
-  final void Function(LiveCaptionLine) onLine;
   final void Function(String) onFatal;
   final void Function(double) onLevel;
-  final void Function(Object) onEngineFailure;
   final Completer<void>? startGate;
   final Object? startError;
   final bool fatalOnStart;
@@ -113,14 +109,7 @@ class _Capture implements LiveCaptionCapture {
     streaming.close();
   }
 
-  void emit(String text, {double? offset}) => onLine(
-    LiveCaptionLine(
-      offsetSeconds:
-          offset ?? DateTime.now().difference(startedAt).inMilliseconds / 1000,
-      source: source,
-      text: text,
-    ),
-  );
+  void emit(String text) => (streaming as _Streaming).emit(text);
 }
 
 class _Controller extends LiveCaptionsController {
@@ -149,28 +138,34 @@ class _Fixture {
         liveEngineProbeProvider.overrideWith(
           (_) async => LiveEngineProbe(
             isInstalled: (_) => ready,
-            loadNemotron: () => ready,
+            loadEngine: () => ready,
           ),
         ),
-        liveStreamingAsrFactoryProvider.overrideWithValue(() => _Streaming()),
+        liveStreamingAsrFactoryProvider.overrideWithValue(({
+          required onPartial,
+          required onFinal,
+          required onFatal,
+        }) async {
+          final fake = _Streaming()
+            ..onFinal = onFinal
+            ..onFatal = onFatal;
+          streams.add(fake);
+          return fake;
+        }),
         liveCaptionCaptureFactoryProvider.overrideWithValue(({
           required ref,
           required source,
           required startedAt,
-          required onLine,
           required onFatal,
           required onLevel,
           required streaming,
-          required onEngineFailure,
         }) {
           final capture = _Capture(
             source: source,
             startedAt: startedAt,
             streaming: streaming,
-            onLine: onLine,
             onFatal: onFatal,
             onLevel: onLevel,
-            onEngineFailure: onEngineFailure,
             startGate: startGate,
             startError: failSource == source
                 ? StateError('device unavailable')
@@ -188,6 +183,7 @@ class _Fixture {
   late final ProviderContainer container;
   final store = _Sessions();
   final captures = <_Capture>[];
+  final streams = <_Streaming>[];
   bool ready = true;
   bool fatalOnStart = false;
   LiveCaptionSource? failSource;
@@ -328,7 +324,7 @@ void main() {
     'native failure releases capture and is not reported as an audio device error',
     () async {
       await f.start();
-      f.captures.single.onEngineFailure(StateError('native decoder failed'));
+      f.streams.single.onFatal!(StateError('native decoder failed'));
       await f.flush();
       expect(f.captures.single.stopped, isTrue);
       expect(f.state.phase, LiveCaptionsPhase.error);
@@ -403,7 +399,7 @@ void main() {
     () async {
       await f.start();
       final session = f.state.session!;
-      f.captures.single.emit('existing caption', offset: 0);
+      f.captures.single.emit('existing caption');
       await f.controller.stop();
       expect(session.lines, isNotEmpty);
       expect(session.endedAt, isNotNull);
@@ -482,7 +478,7 @@ void main() {
       final count = session.lines.length;
       oldCapture.emit('stale caption');
       oldCapture.onFatal('stale fatal');
-      oldCapture.onEngineFailure(StateError('stale native failure'));
+      oldCapture.emit('stale caption dup');
       await f.flush();
       expect(session.lines, hasLength(count));
       expect(f.state.phase, LiveCaptionsPhase.listening);

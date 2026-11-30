@@ -94,22 +94,24 @@ void main() {
   test('CJK fallbacks are name-only lookups the platform resolves', () {
     final theme = buildAppTheme(Brightness.light);
 
-    for (final useSerif in [true, false]) {
-      final tokens = TranscriptTypographyTokens.build(
-        useSerif: useSerif,
-        base: theme.textTheme,
-        scheme: theme.colorScheme,
-      );
-      final noto = useSerif ? kCjkNotoSerifFallbacks : kCjkNotoSansFallbacks;
-      final platform = useSerif ? kCjkSerifFallbacks : kCjkSansFallbacks;
-      for (final style in [tokens.bodyStyle, tokens.secondaryStyle]) {
-        expect(style.fontFamilyFallback, containsAll(noto));
-        expect(
-          style.fontFamilyFallback,
-          containsAll(platform),
-          reason: 'installed-platform CJK faces remain the last resort',
-        );
-      }
-    }
+    final tokens = TranscriptTypographyTokens.build(
+      useSerif: true,
+      base: theme.textTheme,
+      scheme: theme.colorScheme,
+    );
+
+    expect(
+      tokens.secondaryStyle.fontFamilyFallback,
+      containsAll(kCjkNotoSansFallbacks),
+    );
+    expect(
+      tokens.bodyStyle.fontFamilyFallback,
+      containsAll(kCjkNotoSerifFallbacks),
+    );
+    expect(
+      tokens.secondaryStyle.fontFamilyFallback,
+      containsAll(kCjkSansFallbacks),
+      reason: 'installed-platform CJK faces remain the last resort',
+    );
   });
 }

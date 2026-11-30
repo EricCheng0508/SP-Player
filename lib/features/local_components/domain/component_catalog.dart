@@ -23,7 +23,7 @@ enum ComponentKind {
   /// Bundled qwen3-asr-wgpu native sidecar.
   qwenAsrRuntime,
 
-  /// Qwen3-ASR-0.6B original safetensors checkpoint.
+  /// Qwen3-ASR-1.7B original safetensors checkpoint.
   qwenAsrModel,
 
   /// Qwen3-ForcedAligner-Ultra checkpoint and local head.
@@ -37,10 +37,6 @@ enum ComponentKind {
 
   /// omniASR-CTC-300M-v2 weights for transcript matching (P1).
   ctcAlignerModel,
-
-  /// NVIDIA Nemotron-3.5 streaming transducer (int8) for the live captions
-  /// real-time engine — sub-second latency, CPU-only decode, no server.
-  liveAsr,
 }
 
 /// One downloadable file of a [ComponentSpec].
@@ -148,23 +144,23 @@ const kModelScope = 'https://modelscope.cn/models';
 const _qwenAsrFiles = <ComponentFile>[
   ComponentFile(
     remotePath:
-        'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/config.json',
+        'Qwen/Qwen3-ASR-1.7B-hf/resolve/d4c6c75bbebe9a9730445a33b6cc105dd9873c90/config.json',
     relativePath: 'config.json',
-    minBytes: 2398,
-    expectedBytes: 2398,
-    sha256: '9eecf6f1b383e343889c2e6010e632590fa57d4bc678e151c7d6a160a0dfb04a',
+    minBytes: 2399,
+    expectedBytes: 2399,
+    sha256: '117ac8e63e2af7cae3665e5a632d6eb03f5f384915519ceb6403c15ec6533f63',
   ),
   ComponentFile(
     remotePath:
-        'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/model.safetensors',
+        'Qwen/Qwen3-ASR-1.7B-hf/resolve/d4c6c75bbebe9a9730445a33b6cc105dd9873c90/model.safetensors',
     relativePath: 'model.safetensors',
-    minBytes: 1564928088,
-    expectedBytes: 1564928088,
-    sha256: 'd3f212dd20abecd315d830bc54ae3865e56ebfc3276484e57b771288ba27fd35',
+    minBytes: 4076193080,
+    expectedBytes: 4076193080,
+    sha256: '2db53c7d81bd9b8cbc6a074e89be2c968a0d373fb4ee68bb1b1e14f7042dfee1',
   ),
   ComponentFile(
     remotePath:
-        'Qwen/Qwen3-ASR-0.6B-hf/resolve/c4650525d0d40f32f1517abe624a89be04386bef/tokenizer.json',
+        'Qwen/Qwen3-ASR-1.7B-hf/resolve/d4c6c75bbebe9a9730445a33b6cc105dd9873c90/tokenizer.json',
     relativePath: 'tokenizer.json',
     minBytes: 11429653,
     expectedBytes: 11429653,
@@ -301,14 +297,14 @@ const kComponentSpecs = <ComponentSpec>[
   ),
   ComponentSpec(
     kind: ComponentKind.qwenAsrModel,
-    displayName: '千问识别模型 Qwen3-ASR-0.6B',
-    installDirName: 'asr-models/qwen3-asr-0.6b',
+    displayName: '千问识别模型 Qwen3-ASR-1.7B',
+    installDirName: 'asr-models/qwen3-asr-1.7b',
     host: kModelScope,
     uiGroupId: 'qwenAsr',
     uiGroupLabel: '千问识别引擎 Qwen3-ASR',
-    uiGroupSizeHint: '约 3.43 GB',
+    uiGroupSizeHint: '约 5.75 GB',
     files: _qwenAsrFiles,
-    sizeHint: '约 1.58 GB',
+    sizeHint: '约 3.90 GB',
   ),
   ComponentSpec(
     kind: ComponentKind.qwenAlignerModel,
@@ -317,7 +313,7 @@ const kComponentSpecs = <ComponentSpec>[
     host: kModelScope,
     uiGroupId: 'qwenAsr',
     uiGroupLabel: '千问识别引擎 Qwen3-ASR',
-    uiGroupSizeHint: '约 3.43 GB',
+    uiGroupSizeHint: '约 5.75 GB',
     files: _qwenAlignerFiles,
     sizeHint: '约 1.85 GB',
   ),
@@ -422,44 +418,6 @@ const kComponentSpecs = <ComponentSpec>[
       ),
     ],
     sizeHint: '约 2.5 GB',
-  ),
-  ComponentSpec(
-    kind: ComponentKind.liveAsr,
-    displayName: '流式识别引擎 Nemotron-3.5 0.6B',
-    installDirName: 'live-asr',
-    host: kHfOfficial,
-    files: [
-      ComponentFile(
-        remotePath:
-            'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/encoder.int8.onnx',
-        relativePath: 'encoder.int8.onnx',
-        minBytes: 657601403,
-        expectedBytes: 657601403,
-      ),
-      ComponentFile(
-        remotePath:
-            'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/decoder.int8.onnx',
-        relativePath: 'decoder.int8.onnx',
-        minBytes: 14978075,
-        expectedBytes: 14978075,
-      ),
-      ComponentFile(
-        remotePath:
-            'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/joiner.int8.onnx',
-        relativePath: 'joiner.int8.onnx',
-        minBytes: 9504438,
-        expectedBytes: 9504438,
-      ),
-      ComponentFile(
-        remotePath:
-            'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main/tokens.txt',
-        relativePath: 'tokens.txt',
-        minBytes: 131440,
-        expectedBytes: 131440,
-      ),
-    ],
-    sizeHint: '约 0.7 GB',
-    optional: true,
   ),
 ];
 

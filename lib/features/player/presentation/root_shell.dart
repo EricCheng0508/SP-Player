@@ -41,11 +41,19 @@ class RootShell extends ConsumerStatefulWidget {
   ConsumerState<RootShell> createState() => _RootShellState();
 }
 
-class _RootShellState extends ConsumerState<RootShell> {
+class _RootShellState extends ConsumerState<RootShell>
+    with WidgetsBindingObserver {
   static const _navHome = 0;
   static const _navDiscover = 1;
   static const _navLibrary = 2;
   static const _navSettings = 3;
+  static const _destinationPaths = {
+    '/',
+    '/discover',
+    '/library',
+    '/settings',
+    '/vocabulary',
+  };
 
   /// Fullscreen dock auto-reveal: idle delay before the floating dock slides
   /// away again after a mouse move.
@@ -89,9 +97,29 @@ class _RootShellState extends ConsumerState<RootShell> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// System back on a top-level destination returns to Home instead of leaving
+  /// the app: destinations replace each other, so there is nothing to pop.
+  /// Pushed sub-pages and the player route fall through to the navigator.
+  @override
+  Future<bool> didPopRoute() async {
+    if (!mounted) return false;
+    final path = GoRouterState.of(context).uri.path;
+    if (!_destinationPaths.contains(path)) return false;
+    if (_navIndexForPath(path) == _navHome) return false;
+    _goNavIndex(context, _navHome);
+    return true;
+  }
+
+  @override
   void dispose() {
     _dockHideTimer?.cancel();
     _setKeyRevealHandler(false);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -372,7 +400,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                                           .read(
                                             sidebarCollapsedProvider.notifier,
                                           )
-                                          .state = !ref.watch(
+                                          .state = !ref.read(
                                         sidebarCollapsedProvider,
                                       ),
                                 ),

@@ -14,13 +14,15 @@ Color enjoyModalBarrierColor([BuildContext? context]) {
   return light ? AppColors.scrimLight : AppColors.scrimDark;
 }
 
-/// Aurora dialog motion: a quick soft fade (Material's dialog transition with
-/// the Aurora curve and timing).
+/// Aurora modal motion — dialogs and sheets share one timing: 260 ms in and
+/// 160 ms out (tokens `motionEnter` / `motionExit`) on the shared ease curve.
 const AnimationStyle enjoyDialogAnimationStyle = AnimationStyle(
-  duration: Duration(milliseconds: 220),
-  reverseDuration: Duration(milliseconds: 150),
+  duration: Duration(milliseconds: 260),
+  reverseDuration: Duration(milliseconds: 160),
   curve: EnjoyThemeTokens.ease,
 );
+
+const AnimationStyle enjoySheetAnimationStyle = enjoyDialogAnimationStyle;
 
 /// Whether [context] should use a compact bottom sheet vs a centered modal.
 ///
@@ -50,6 +52,7 @@ Future<T?> showEnjoySheet<T>({
     isScrollControlled: isScrollControlled,
     useRootNavigator: useRootNavigator,
     useSafeArea: useSafeArea,
+    sheetAnimationStyle: enjoySheetAnimationStyle,
     showDragHandle: false,
     backgroundColor: t.raised,
     barrierColor: enjoyModalBarrierColor(context),

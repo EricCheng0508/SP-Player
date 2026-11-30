@@ -27,6 +27,7 @@ void main() {
       'transcript.karaokeHighlight': SettingsScope.device,
       'transcript.ipaOverlay': SettingsScope.device,
       'transcript.cleanTypeface': SettingsScope.device,
+      'transcript.typeface_clean_reset_v1': SettingsScope.device,
       'update.last_check_at': SettingsScope.device,
       'update.snooze_until': SettingsScope.device,
       'update.snooze_version': SettingsScope.device,
@@ -52,6 +53,7 @@ void main() {
       'onboarding.tip_progress_v1': SettingsScope.user,
       'local_components.root': SettingsScope.device,
       'live_captions.engine': SettingsScope.device,
+      'player.captionOverlay': SettingsScope.device,
       'setup.wizard_completed_v1': SettingsScope.device,
     };
 

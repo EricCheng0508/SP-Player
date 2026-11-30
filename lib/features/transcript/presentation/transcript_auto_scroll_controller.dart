@@ -100,15 +100,16 @@ final class TranscriptAutoScrollController {
   /// offset and only re-joins the cue on the NEXT cue change. Deliberately
   /// bypasses the playing gate: the cue at the paused position is still the
   /// current line and must be scrolled into view (paused + exit fullscreen).
-  void resyncToActiveCue() {
+  void resyncToActiveCue({int remainingAttempts = 8}) {
     if (!_positionReady) {
       // The scrollable's dimensions may not exist until a frame after the
       // first layout; retry instead of silently dropping the sync.
+      if (remainingAttempts <= 0) return;
       _scrollGeneration++;
       final generation = _scrollGeneration;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!isMounted() || generation != _scrollGeneration) return;
-        resyncToActiveCue();
+        resyncToActiveCue(remainingAttempts: remainingAttempts - 1);
       });
       return;
     }
@@ -259,16 +260,14 @@ final class TranscriptAutoScrollController {
     required int generation,
   }) {
     if (!isMounted() || generation != _scrollGeneration) return;
-    try {
-      unawaited(
-        Scrollable.ensureVisible(
-          ctx,
-          alignment: alignment,
-          duration: duration,
-          curve: curve,
-        ),
-      );
-    } catch (_) {}
+    unawaited(
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: alignment,
+        duration: duration,
+        curve: curve,
+      ).catchError((Object _) {}),
+    );
   }
 
   /// Scrolls [key] into view when built, otherwise bootstraps with a line-index

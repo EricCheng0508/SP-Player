@@ -92,6 +92,14 @@ abstract final class SettingsKeys {
     whenMissing: true,
   );
 
+  /// One-shot marker for the migration that put [transcriptCleanTypeface] back
+  /// on Clean after Book (serif) had been persisted.
+  static final transcriptTypefaceCleanResetV1 = SettingKey.flag(
+    name: 'transcript.typeface_clean_reset_v1',
+    scope: SettingsScope.device,
+    whenMissing: false,
+  );
+
   /// ISO-8601 UTC timestamp of the last successful update feed check.
   static const updateLastCheckAt = SettingKey<DateTime?>(
     name: 'update.last_check_at',
@@ -389,6 +397,7 @@ abstract final class SettingsKeys {
     transcriptKaraokeHighlight,
     transcriptIpaOverlay,
     transcriptCleanTypeface,
+    transcriptTypefaceCleanResetV1,
     updateLastCheckAt,
     updateSnoozeUntil,
     updateSnoozeVersion,
@@ -414,6 +423,7 @@ abstract final class SettingsKeys {
     onboardingTipProgressV1,
     localComponentsRoot,
     liveCaptionsEngine,
+    playerCaptionOverlay,
     setupWizardCompletedV1,
   ];
 

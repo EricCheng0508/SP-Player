@@ -66,7 +66,7 @@ class MediaKitPlayerEngine
     if (existing != null) return existing;
     final created = mk.Player();
     __player = created;
-    _playerLifecycle.add(created);
+    if (!_playerLifecycle.isClosed) _playerLifecycle.add(created);
     return created;
   }
 
@@ -346,6 +346,7 @@ class MediaKitPlayerEngine
     }
     await __player?.dispose();
     __player = null;
+    _videoController = null;
     await _bufferEndSub?.cancel();
     _bufferEndSub = null;
     await _bufferEndController.close();

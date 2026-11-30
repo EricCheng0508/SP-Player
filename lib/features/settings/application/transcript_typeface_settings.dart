@@ -17,6 +17,20 @@ class TranscriptTypefaceSettings extends _$TranscriptTypefaceSettings {
   @override
   Future<TranscriptTypeface> build() async {
     final db = ref.watch(deviceGlobalAppDatabaseProvider);
+    final reset = await db.settingsDao.readSetting(
+      SettingsKeys.transcriptTypefaceCleanResetV1,
+    );
+    if (!reset) {
+      await db.settingsDao.writeSetting(
+        SettingsKeys.transcriptCleanTypeface,
+        true,
+      );
+      await db.settingsDao.writeSetting(
+        SettingsKeys.transcriptTypefaceCleanResetV1,
+        true,
+      );
+      return TranscriptTypeface.clean;
+    }
     final clean = await db.settingsDao.readSetting(
       SettingsKeys.transcriptCleanTypeface,
     );

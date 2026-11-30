@@ -14,6 +14,7 @@ const _knownFamilies = [
   'analytics.',
   'transcript.',
   'player_',
+  'player.',
   'craft.',
   'hotkeys_',
   'ai.',

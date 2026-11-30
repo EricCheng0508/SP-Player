@@ -18,6 +18,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
+import 'package:enjoy_player/core/window/desktop_window.dart'
+    show kMainWindowMinimumSize;
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/data/live_captions_store.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
@@ -524,6 +526,7 @@ final class _CaptionStream extends ConsumerStatefulWidget {
 class _CaptionStreamState extends ConsumerState<_CaptionStream> {
   bool _follow = true;
   double _lastMax = 0;
+  bool _programmaticScroll = false;
 
   ScrollController get _scroll => widget.scroll;
 
@@ -541,22 +544,26 @@ class _CaptionStreamState extends ConsumerState<_CaptionStream> {
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
+    _lastMax = _scroll.position.maxScrollExtent;
+    if (_programmaticScroll) return;
     final atBottom =
         _scroll.position.pixels >= _scroll.position.maxScrollExtent - 80;
     if (atBottom != _follow && mounted) setState(() => _follow = atBottom);
-    _lastMax = _scroll.position.maxScrollExtent;
   }
 
   void _jumpToBottom() {
     if (!_scroll.hasClients) return;
-    unawaited(
-      _scroll.animateTo(
-        _scroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      ),
-    );
+    _programmaticScroll = true;
     if (mounted) setState(() => _follow = true);
+    unawaited(
+      _scroll
+          .animateTo(
+            _scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() => _programmaticScroll = false),
+    );
   }
 
   List<_StreamItem> _buildItems(List<LiveCaptionLine> lines) =>
@@ -580,13 +587,19 @@ class _CaptionStreamState extends ConsumerState<_CaptionStream> {
         final target = _scroll.position.maxScrollExtent;
         if (target <= _lastMax) return;
         _lastMax = target;
+        _programmaticScroll = true;
         if (reduceMotion) {
           _scroll.jumpTo(target);
+          _programmaticScroll = false;
         } else {
-          _scroll.animateTo(
-            target,
-            duration: tokens.motionFast,
-            curve: Curves.easeOut,
+          unawaited(
+            _scroll
+                .animateTo(
+                  target,
+                  duration: tokens.motionFast,
+                  curve: Curves.easeOut,
+                )
+                .whenComplete(() => _programmaticScroll = false),
           );
         }
       });
@@ -1219,6 +1232,7 @@ Future<void> exitFloatMode(WidgetRef ref) async {
   await windowManager.setAlwaysOnTop(false);
   await windowManager.setSkipTaskbar(false);
   await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+  await windowManager.setMinimumSize(kMainWindowMinimumSize);
   final bounds = ref.read(floatWindowBoundsProvider.notifier).state;
   if (bounds != null) {
     await windowManager.setBounds(bounds);

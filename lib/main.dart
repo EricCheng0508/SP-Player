@@ -16,6 +16,7 @@ import 'app.dart';
 import 'core/network/proxy/proxy_http_overrides.dart';
 import 'core/network/proxy/proxy_providers.dart';
 import 'core/platform/device_form_factor.dart';
+import 'core/window/desktop_window.dart' show kMainWindowMinimumSize;
 import 'core/platform/espeak_android_provisioner.dart';
 import 'core/recovery/widget_error_surface.dart';
 import 'core/logging/log.dart';
@@ -107,7 +108,7 @@ Future<void> _configureDesktopWindow() async {
     await windowManager.waitUntilReadyToShow(
       const WindowOptions(
         size: _kFallbackWindowSize,
-        minimumSize: Size(880, 560),
+        minimumSize: kMainWindowMinimumSize,
         center: true,
         title: 'SP Player',
       ),

@@ -89,12 +89,12 @@ class VideoCaptionOverlay extends ConsumerWidget {
     // text offset around the white original — crisper than soft Shadows,
     // matching the look of burned-in player subs.
     Widget captionText(String text, double size, Color color) {
-      final stroke = (size * 0.23).clamp(6.5, 9.0).toDouble();
+      final stroke = (size * 0.16).clamp(4.0, 6.5).toDouble();
       final base = captionTypography.bodyStyle.copyWith(
         inherit: false,
         fontSize: size,
         height: 1.3,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w500,
         letterSpacing: 0.2,
         color: color,
         decoration: TextDecoration.none,

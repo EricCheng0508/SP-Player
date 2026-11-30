@@ -61,7 +61,7 @@ const double kMaxTranscriptFraction = 0.5;
 /// app's own minimum window height: an ideal height under it is clamped rather
 /// than dropped, so the stage still lands as close to the video ratio as the
 /// window allows instead of keeping its letterbox bars.
-const double _kMinPlayerWindowHeight = 560;
+const double _kMinPlayerWindowHeight = 480;
 const double _kMaxPlayerWindowHeight = 2400;
 
 /// Transcript column width (px) for a [totalWidth]-px layout row, honoring a
@@ -125,8 +125,14 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       try {
+        if (await windowManager.isMaximized()) {
+          _windowMatchedAspect = aspect;
+          return;
+        }
         final size = await windowManager.getSize();
+        if (!mounted) return;
         final wanted = size.height - delta;
         if (!wanted.isFinite) {
           _windowMatchedAspect = aspect;
@@ -217,6 +223,7 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
             child: _VideoColumn(
               engine: widget.engine,
               bottomInset: transportInset,
+              fitStageToVideo: false,
             ),
           );
         }
@@ -308,7 +315,10 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
               right: false,
               child: AspectRatio(
                 aspectRatio: videoAspect,
-                child: _VideoColumn(engine: widget.engine),
+                child: _VideoColumn(
+                  engine: widget.engine,
+                  fitStageToVideo: false,
+                ),
               ),
             ),
             Expanded(
@@ -325,21 +335,42 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
 }
 
 /// Wraps the video stage with persistent back + paused title overlay.
-class _VideoColumn extends StatelessWidget {
-  const _VideoColumn({required this.engine, this.bottomInset = 0});
+/// Wraps the video stage with persistent back + paused title overlay.
+///
+/// With [fitStageToVideo] the native surface itself is constrained to the
+/// loaded video's ratio, so the letterbox bars that a stretched surface
+/// produces never appear: leftover height becomes page background around the
+/// stage instead of black bands inside it.
+class _VideoColumn extends ConsumerWidget {
+  const _VideoColumn({
+    required this.engine,
+    this.bottomInset = 0,
+    this.fitStageToVideo = true,
+  });
 
   final PlayerEngine engine;
 
   /// Height of the floating transport capsule strip the surface must clear.
   final double bottomInset;
 
+  /// Constrains the surface to the video ratio; off for OS fullscreen, which
+  /// owns the whole window and letterboxes inside black by design.
+  final bool fitStageToVideo;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = EnjoyThemeTokens.of(context);
+    final aspect = ref.watch(playerVideoAspectProvider).valueOrNull ?? (16 / 9);
+    final stage = _VideoStageWithChrome(engine: engine);
     return ColoredBox(
-      color: EnjoyThemeTokens.of(context).video,
+      color: fitStageToVideo ? t.ground : Colors.black,
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
-        child: _VideoStageWithChrome(engine: engine),
+        child: fitStageToVideo
+            ? Center(
+                child: AspectRatio(aspectRatio: aspect, child: stage),
+              )
+            : stage,
       ),
     );
   }

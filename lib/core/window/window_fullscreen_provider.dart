@@ -41,7 +41,12 @@ class WindowFullscreen extends _$WindowFullscreen with WindowListener {
   void onWindowEnterFullScreen() => state = true;
 
   @override
-  void onWindowLeaveFullScreen() => state = false;
+  void onWindowLeaveFullScreen() {
+    state = false;
+    if (!_wasMaximizedBeforeFullscreen) return;
+    _wasMaximizedBeforeFullscreen = false;
+    unawaited(windowManager.maximize());
+  }
 
   Future<void> setFullscreen(bool value) async {
     if (!isDesktop) return;

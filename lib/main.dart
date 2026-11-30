@@ -99,17 +99,33 @@ Future<void> _bootstrap() async {
 Future<void> _configureDesktopWindow() async {
   try {
     await windowManager.ensureInitialized();
-    final size = await _preferredWindowSize();
+    // The display query is a platform-channel round trip. Start it here and
+    // create the window at the fallback size so it never sits on the startup
+    // path; the window is still hidden when the result lands, so the resize
+    // below is never visible.
+    final preferred = _preferredWindowSize();
     await windowManager.waitUntilReadyToShow(
-      WindowOptions(
-        size: size,
-        minimumSize: const Size(880, 560),
+      const WindowOptions(
+        size: _kFallbackWindowSize,
+        minimumSize: Size(880, 560),
         center: true,
         title: 'SP Player',
       ),
       // Stay hidden here: EnjoyApp reveals the window once the real router
       // UI has painted stable frames — the boot skeleton is never visible.
       () async {},
+    );
+    // Applied off the startup path: the window is still hidden, so the resize
+    // lands before the first visible frame without delaying window-ready.
+    unawaited(
+      preferred.then((size) async {
+        try {
+          await windowManager.setSize(size);
+          await windowManager.center();
+        } on Object catch (e, st) {
+          _bootstrapLog.warning('window sizing failed', e, st);
+        }
+      }),
     );
     // Safety net: if the app fails to signal ready within 8s, show anyway.
     Future.delayed(const Duration(seconds: 8), () async {

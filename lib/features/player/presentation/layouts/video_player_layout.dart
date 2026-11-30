@@ -18,6 +18,7 @@ import 'package:enjoy_player/core/transcript/transcript_lens_metrics.dart';
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/application/player_engine.dart';
+import 'package:enjoy_player/features/player/application/player_engine_constants.dart';
 import 'package:enjoy_player/features/player/application/player_engine_capabilities_provider.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
@@ -56,6 +57,13 @@ class VideoPlayerLayout extends ConsumerStatefulWidget {
 /// Transcript may use at most this fraction of total width (video keeps >=50%).
 const double kMaxTranscriptFraction = 0.5;
 
+/// Bounds for the window height the video stage is fitted to. The floor is the
+/// app's own minimum window height: an ideal height under it is clamped rather
+/// than dropped, so the stage still lands as close to the video ratio as the
+/// window allows instead of keeping its letterbox bars.
+const double _kMinPlayerWindowHeight = 560;
+const double _kMaxPlayerWindowHeight = 2400;
+
 /// Transcript column width (px) for a [totalWidth]-px layout row, honoring a
 /// persisted [widthPx] (`null` uses the default share). Shared with the
 /// local-video loading body so the open-in-flight frame matches the chrome
@@ -80,6 +88,11 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
   /// Hit target for the invisible resize strip.
   static const double _kSplitterHitWidth = 12;
 
+  /// Ratio of the fixed native video texture ([kVideoControllerWidth] ×
+  /// [kVideoControllerHeight]); only videos near it letterbox-free in the stage.
+  static const double _kVideoTextureAspect =
+      kVideoControllerWidth / kVideoControllerHeight;
+
   /// Video ratio the window height was last matched to; prevents re-fitting on
   /// every rebuild and leaves a user's manual resize alone.
   double? _windowMatchedAspect;
@@ -94,6 +107,14 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     if (!isDesktop) return;
     if (aspect == null || !aspect.isFinite || aspect <= 0) return;
     if (transportHeight <= 0) return;
+    if ((aspect - _kVideoTextureAspect).abs() > 0.05) {
+      _windowMatchedAspect = aspect;
+      logNamed('player.video').info(
+        'window fit skipped: aspect=${aspect.toStringAsFixed(3)} '
+        'differs from the fixed texture ratio',
+      );
+      return;
+    }
     if (_windowMatchedAspect == aspect) return;
     if (stageWidth <= 0 || stageHeight <= 0) return;
     final idealStageHeight = stageWidth / aspect;
@@ -106,13 +127,19 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         final size = await windowManager.getSize();
-        final targetHeight = size.height - delta;
-        if (!targetHeight.isFinite ||
-            targetHeight < 560 ||
-            targetHeight > 2400) {
+        final wanted = size.height - delta;
+        if (!wanted.isFinite) {
+          _windowMatchedAspect = aspect;
+          return;
+        }
+        final targetHeight = wanted
+            .clamp(_kMinPlayerWindowHeight, _kMaxPlayerWindowHeight)
+            .toDouble();
+        if ((targetHeight - size.height).abs() < 1) {
           _windowMatchedAspect = aspect;
           logNamed('player.video').info(
-            'window fit skipped: target=${targetHeight.toStringAsFixed(0)}',
+            'window fit held at ${targetHeight.toStringAsFixed(0)} '
+            '(wanted ${wanted.toStringAsFixed(0)}): size bound reached',
           );
           return;
         }

@@ -1,7 +1,6 @@
-/// The player's ⋯ More menu (Duet v30): the transcript actions, the Media
-/// group (Edit details, loop clip export), and the keyboard shortcuts
-/// cheatsheet, anchored
-/// under the top bar's More button.
+/// The player's ⋯ More menu (Duet v30): one subtitle entry that opens the
+/// subtitle sheet, the Media group (Edit details, loop clip export), and the
+/// keyboard shortcuts cheatsheet, anchored under the top bar's More button.
 library;
 
 import 'dart:async';
@@ -20,7 +19,7 @@ import 'package:enjoy_player/features/hotkeys/presentation/hotkeys_help_dialog.d
 import 'package:enjoy_player/features/library/presentation/edit_media_details.dart';
 import 'package:enjoy_player/features/player/application/loop_clip_export_availability.dart';
 import 'package:enjoy_player/features/player/presentation/loop_clip_export_flow.dart';
-import 'package:enjoy_player/features/transcript/presentation/transcript_actions.dart';
+import 'package:enjoy_player/features/transcript/presentation/subtitle_track_picker_sheet.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 const double _menuWidth = 284;
@@ -63,7 +62,6 @@ class PlayerMoreMenuPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final actions = watchTranscriptActions(ref, l10n, mediaId);
     final exportAvailable =
         ref.watch(loopClipExportAvailableProvider(mediaId)).valueOrNull ??
         false;
@@ -93,14 +91,18 @@ class PlayerMoreMenuPanel extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
                   child: EnjoyOverline(l10n.playerMoreTranscriptSection),
                 ),
-                for (final (i, action) in actions.indexed)
-                  PlayerMenuRow(
-                    key: action.key,
-                    label: action.label,
-                    description: action.description,
-                    autofocus: i == 0,
-                    onTap: () => onChoose(action.run),
+                // Every transcript action (edit, import, embedded, AI
+                // generate, translate all, word timings, refresh, download)
+                // lives in the subtitle sheet; the menu only opens it so the
+                // same job has one entry point.
+                PlayerMenuRow(
+                  key: const ValueKey('player-more-subtitles'),
+                  label: l10n.subtitlesPanelTitle,
+                  autofocus: true,
+                  onTap: () => onChoose(
+                    (context) => showSubtitleTrackPicker(context, ref, mediaId),
                   ),
+                ),
                 const _MenuDivider(),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),

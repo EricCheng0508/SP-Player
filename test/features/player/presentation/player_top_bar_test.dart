@@ -175,10 +175,7 @@ void main() {
 
     expect(find.byType(PlayerMoreMenuPanel), findsOneWidget);
     expect(find.text('TRANSCRIPT'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('transcript-action-refreshCloud')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('player-more-subtitles')), findsOneWidget);
     expect(find.byKey(const ValueKey('transcript-action-edit')), findsNothing);
     expect(
       find.byKey(const ValueKey('player-more-edit-details')),
@@ -191,7 +188,7 @@ void main() {
     expect(find.byType(PlayerMoreMenuPanel), findsNothing);
   });
 
-  testWidgets('⋯ More lists Edit transcript first when a track exists', (
+  testWidgets('⋯ More exposes a single subtitle entry when a track exists', (
     tester,
   ) async {
     await _pumpBar(
@@ -207,22 +204,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('player-top-bar-more')));
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const ValueKey('player-more-subtitles')), findsOneWidget);
+    expect(find.byKey(const ValueKey('transcript-action-edit')), findsNothing);
     expect(
-      find.byKey(const ValueKey('transcript-action-edit')),
-      findsOneWidget,
-    );
-    expect(find.text('Edit transcript'), findsOneWidget);
-    expect(
-      tester
-          .getTopLeft(find.byKey(const ValueKey('transcript-action-edit')))
-          .dy,
-      lessThan(
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey('transcript-action-importFile')),
-            )
-            .dy,
-      ),
+      find.byKey(const ValueKey('transcript-action-importFile')),
+      findsNothing,
     );
   });
 

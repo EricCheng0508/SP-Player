@@ -189,29 +189,13 @@ List<Widget> buildTrackListBody({
       ),
     ),
     const SubtitlePanelDivider(),
+    TranscriptActionsList(actions: watchTranscriptActions(ref, l10n, mediaId)),
+    const SubtitlePanelDivider(),
     TranscriptDisplaySettingsSection(
       mediaId: mediaId,
       readiness: readiness,
-      actionsBelow: !inlineExpandedLists,
+      actionsBelow: false,
     ),
-    if (inlineExpandedLists)
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-        child: Text(
-          l10n.subtitlesManageFromMore,
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontSize: 12.5,
-            height: 1.45,
-            color: t.ink3,
-          ),
-        ),
-      )
-    else ...[
-      const SubtitlePanelDivider(),
-      TranscriptActionsList(
-        actions: watchTranscriptActions(ref, l10n, mediaId),
-      ),
-    ],
   ];
 }
 

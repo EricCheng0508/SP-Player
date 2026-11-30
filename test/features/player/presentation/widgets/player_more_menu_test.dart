@@ -78,7 +78,7 @@ Future<(PlayerMoreMenuPanel, List<PlayerMenuChoice>)> _pump(
 
 void main() {
   testWidgets(
-    'Media group shows the export entry between transcript rows and shortcuts',
+    'Media group shows the export entry between the subtitle entry and shortcuts',
     (tester) async {
       await _pump(tester, exportAvailable: true);
 
@@ -89,9 +89,9 @@ void main() {
           .widgetList<PlayerMenuRow>(find.byType(PlayerMenuRow))
           .toList();
       final keys = rows.map((r) => r.key).toList();
-      expect(keys, contains(const ValueKey('transcript-action-refreshCloud')));
+      expect(keys, contains(const ValueKey('player-more-subtitles')));
       expect(
-        keys.indexOf(const ValueKey('transcript-action-refreshCloud')),
+        keys.indexOf(const ValueKey('player-more-subtitles')),
         lessThan(keys.indexOf(_exportRowKey)),
       );
       expect(

@@ -275,3 +275,24 @@ A separate diagnostic replay used copies of the local user's databases with a
 placeholder readable-key backend, without reading or changing real secrets,
 opening the player or calling the API. The copies reproduced the saved/local
 state and verified activation of the retained endpoint through the outer UI.
+
+## Caption typography
+
+The video caption overlay and the transcript rail are two different reading
+surfaces, and they intentionally use different type:
+
+- **Video captions:** `Microsoft YaHei UI`, weight 700, letter spacing 0.5,
+  original line 30 px and translation 23 px, with the classic eight-direction
+  black offset outline at 2.2 px. Captions do **not** follow the Book/Clean
+  transcript preference; a serif body face is unreadable over video and was
+  reverted after a field report.
+- **Transcript rail:** Book (default) uses Literata for Latin text and a sans
+  CJK fallback (Noto Sans, then the installed Microsoft YaHei UI) for Chinese.
+  Clean uses the sans family for both. The preference only affects transcript
+  surfaces, never the video overlay.
+
+`transcript.cleanTypeface` defaults to Book when missing. One earlier release
+flipped every install onto Clean through a one-shot migration
+(`transcript.typeface_clean_reset_v1`); that marker now restores Book once
+instead, so the persisted preference matches the documented default. Later
+explicit Book/Clean choices are still honoured.

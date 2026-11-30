@@ -55,6 +55,17 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
   Timer? _hideTimer;
   bool _hovering = false;
   bool _pinned = false;
+  bool _visible = false;
+  Timer? _exitTimer;
+
+  Duration get _fade => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : EnjoyThemeTokens.of(context).motionFast;
+
+  void _cancelExitTimer() {
+    _exitTimer?.cancel();
+    _exitTimer = null;
+  }
 
   void _cancelHideTimer() {
     _hideTimer?.cancel();
@@ -66,8 +77,9 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (visible) {
+        _cancelExitTimer();
+        if (!_visible) setState(() => _visible = true);
         if (!_portal.isShowing) {
-          // Close any other instance's menu first — one menu at a time.
           if (_activeRateMenu != null && !identical(_activeRateMenu, _portal)) {
             _activeRateMenuCloser?.call();
           }
@@ -76,11 +88,16 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
           _portal.show();
         }
       } else if (_portal.isShowing) {
-        _portal.hide();
+        if (_visible) setState(() => _visible = false);
         if (identical(_activeRateMenu, _portal)) {
           _activeRateMenu = null;
           _activeRateMenuCloser = null;
         }
+        _exitTimer?.cancel();
+        _exitTimer = Timer(_fade, () {
+          if (!mounted || _visible) return;
+          _portal.hide();
+        });
       }
     });
   }
@@ -115,16 +132,14 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
     _cancelHideTimer();
     _hovering = false;
     _pinned = false;
-    if (_portal.isShowing) _portal.hide();
-    if (identical(_activeRateMenu, _portal)) {
-      _activeRateMenu = null;
-      _activeRateMenuCloser = null;
-    }
+    if (!mounted) return;
+    _syncPopup();
   }
 
   @override
   void dispose() {
     _cancelHideTimer();
+    _cancelExitTimer();
     if (identical(_activeRateMenu, _portal)) {
       _activeRateMenu = null;
       _activeRateMenuCloser = null;
@@ -170,7 +185,15 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
                   onTap: _dismissPinned,
                 ),
               ),
-            panel,
+            IgnorePointer(
+              ignoring: !_visible,
+              child: AnimatedOpacity(
+                opacity: _visible ? 1 : 0,
+                duration: _fade,
+                curve: EnjoyThemeTokens.ease,
+                child: panel,
+              ),
+            ),
           ],
         );
       },

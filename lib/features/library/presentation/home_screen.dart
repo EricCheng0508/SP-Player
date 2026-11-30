@@ -63,6 +63,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return mediaAsync.when(
           data: (recent) {
             return CustomScrollView(
+              key: const PageStorageKey<String>('home-recent'),
               slivers: [
                 const SliverToBoxAdapter(child: _HomeHeader()),
                 SliverPadding(

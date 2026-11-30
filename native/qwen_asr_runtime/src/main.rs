@@ -406,15 +406,18 @@ fn worker(
                 );
             }
             Err(_) => {
-                let mut state = state.lock().unwrap();
-                state.loaded = false;
-                state.error = Some("worker_panicked".into());
                 error_reply(
                     request,
                     500,
                     "worker_panicked",
-                    "Native inference failed; restart the service.",
+                    "Native inference failed; the worker is restarting.",
                 );
+                log_event(
+                    &config.log_file,
+                    "worker_panicked",
+                    json!({"job_id": state.lock().unwrap().job_id}),
+                );
+                std::process::exit(3);
             }
         }
         state.lock().unwrap().busy = false;

@@ -87,6 +87,7 @@ class _PlaylistList extends ConsumerWidget {
             // both the create button and the poster grid.
             final inset = libraryBodyInset(context, constraints.maxWidth);
             return CustomScrollView(
+              key: const PageStorageKey<String>('library-playlist'),
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(

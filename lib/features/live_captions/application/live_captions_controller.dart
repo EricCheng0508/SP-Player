@@ -781,8 +781,15 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     // whatever the speakers play, so the same utterance arrives twice (once
     // per pipeline, racing each other). Compare normalized text against the
     // last few lines; close in time and identical in content = same audio.
+    // Same-source repeats are only deduped when the capture offsets also
+    // overlap, so a speaker genuinely repeating a word keeps every line.
     final normalized = _normalizeForDedupe(line.text);
     for (final existing in session.lines.reversed.take(4)) {
+      final sameSource = existing.source == line.source;
+      final offsetsOverlap =
+          (existing.offsetSeconds - line.offsetSeconds).abs() <=
+          _kDedupeMaxOffsetDeltaSeconds;
+      if (sameSource && !offsetsOverlap) continue;
       if (_normalizeForDedupe(existing.text) == normalized) {
         // Merge: if the older twin already has a translation, keep it.
         if (existing.translation == null && line.translation != null) {
@@ -801,6 +808,8 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   static String _normalizeForDedupe(String text) =>
       text.toLowerCase().replaceAll(RegExp(r'[\s\p{P}]', unicode: true), '');
+
+  static const double _kDedupeMaxOffsetDeltaSeconds = 2.0;
 
   static String? _captureExePath() {
     final exe = Platform.resolvedExecutable;

@@ -21,10 +21,18 @@ import 'package:enjoy_player/features/player/domain/playable_source.dart';
 /// constructor) so swapping between YouTube and local media does not stall the
 /// main isolate with an unnecessary native allocation (issue #283, P8).
 class MediaKitPlayerEngine
-    implements PlayerEngine, PosterCapture, SubtitleTrackControl {
+    implements
+        PlayerEngine,
+        PosterCapture,
+        SubtitleTrackControl,
+        VideoGeometrySource {
   MediaKitPlayerEngine();
 
   mk.Player? __player;
+
+  /// Emits each [mk.Player] this engine creates, immediately after creation.
+  final StreamController<mk.Player> _playerLifecycle =
+      StreamController<mk.Player>.broadcast();
 
   /// Set by [prepareNativeBackend] after the previous platform view has
   /// detached. Only the video stage consults it (via [nativeBackendAllowed]):
@@ -53,20 +61,12 @@ class MediaKitPlayerEngine
 
   final _NativeBackendGate _nativeBackendGate = _NativeBackendGate();
 
-  /// Fires when the lazy [mk.Player] is actually allocated. Transport streams
-  /// (`playing` / `buffering` / `completed`) park on this when a subscriber
-  /// arrives before allocation, then attach and replay current state — a
-  /// bare `Stream.empty()` stranded the dock's play/pause icon forever after
-  /// the first tap (2026-11 field report).
-  final StreamController<void> _playerCreated =
-      StreamController<void>.broadcast();
-
   mk.Player get _player {
     final existing = __player;
     if (existing != null) return existing;
     final created = mk.Player();
     __player = created;
-    _playerCreated.add(null);
+    if (!_playerLifecycle.isClosed) _playerLifecycle.add(created);
     return created;
   }
 
@@ -168,7 +168,7 @@ class MediaKitPlayerEngine
     );
   }
 
-  /// Parks on [_playerCreated] when mpv is not allocated yet, then replays
+  /// Parks on [_playerLifecycle] when mpv is not allocated yet, then replays
   /// the current state before following the live stream. A late subscriber
   /// must always see where playback actually is.
   Stream<T> _transportStream<T>(
@@ -189,7 +189,7 @@ class MediaKitPlayerEngine
     }
     return Stream<T>.multi((controller) {
       StreamSubscription<T>? sub;
-      StreamSubscription<void>? wake;
+      StreamSubscription<mk.Player>? wake;
       void attach(mk.Player player) {
         seed?.call(player, controller.add);
         sub = live(player).listen(
@@ -199,11 +199,10 @@ class MediaKitPlayerEngine
         );
       }
 
-      wake = _playerCreated.stream.listen((_) {
+      wake = _playerLifecycle.stream.listen((player) {
         unawaited(wake?.cancel());
         wake = null;
-        final player = __player;
-        if (player != null) attach(player);
+        attach(player);
       }, onDone: controller.close);
       controller.onCancel = () async {
         await wake?.cancel();
@@ -227,6 +226,19 @@ class MediaKitPlayerEngine
   @override
   Stream<void> get completed =>
       _transportStream<void>((player) => player.stream.completed);
+
+  @override
+  Stream<double?> get videoAspectRatio =>
+      _transportStream<mk.VideoParams>(
+        (player) => player.stream.videoParams,
+      ).map((params) {
+        final aspect = params.aspect;
+        if (aspect != null && aspect > 0) return aspect;
+        final dw = params.dw;
+        final dh = params.dh;
+        if (dw != null && dh != null && dh > 0) return dw / dh;
+        return null;
+      }).distinct();
 
   @override
   Stream<mk.Tracks>? get mkTracksStream =>
@@ -365,10 +377,11 @@ class MediaKitPlayerEngine
     }
     await __player?.dispose();
     __player = null;
-    await _playerCreated.close();
+    _videoController = null;
     await _bufferEndSub?.cancel();
     _bufferEndSub = null;
     await _bufferEndController.close();
+    await _playerLifecycle.close();
   }
 }
 

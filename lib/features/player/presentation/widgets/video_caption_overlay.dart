@@ -14,7 +14,6 @@ import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/typography.dart';
 import 'package:enjoy_player/data/subtitle/subtitle_text_content.dart';
-import 'package:enjoy_player/features/settings/application/transcript_typeface_settings.dart';
 import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_line_alignment.dart';
 import 'package:enjoy_player/features/player/application/caption_overlay_settings.dart';
@@ -32,9 +31,8 @@ class VideoCaptionOverlay extends ConsumerWidget {
     final storedMode =
         ref.watch(captionOverlaySettingsProvider).valueOrNull ??
         CaptionOverlayMode.off;
-    // 覆盖字幕独立控制:只跟持久化的 overlay 模式走(含关闭),
-    // 转录面板的 原文/双语 开关不再影响这里。
-    final mode = resolvedSubtitleOverlayMode(storedMode, null);
+    final translationOverride = ref.watch(subtitleTranslationOverrideProvider);
+    final mode = resolvedSubtitleOverlayMode(storedMode, translationOverride);
     if (mode == CaptionOverlayMode.off) return const SizedBox.shrink();
 
     // 盲听模式（transcript 模糊）联动：覆盖字幕一并隐藏，避免漏答案。
@@ -64,14 +62,6 @@ class VideoCaptionOverlay extends ConsumerWidget {
       secondaryLine?.text ?? contentParts.translation ?? '',
     ).plainOriginal;
     final originalText = contentParts.plainOriginal;
-    final typeface =
-        ref.watch(transcriptTypefaceSettingsProvider).valueOrNull ??
-        TranscriptTypeface.clean;
-    final captionTypography = TranscriptTypographyTokens.build(
-      useSerif: typeface == TranscriptTypeface.book,
-      base: Theme.of(context).textTheme,
-      scheme: Theme.of(context).colorScheme,
-    );
     final hasTranslation = translationText.isNotEmpty;
 
     final showOriginal =
@@ -84,46 +74,52 @@ class VideoCaptionOverlay extends ConsumerWidget {
 
     // Classic hard-edged video subtitle stroke: stack 8 black copies of the
     // text offset around the white original — crisper than soft Shadows,
-    // matching the look of burned-in player subs. Both lines use a thin
-    // stroke (user: "黑边太大") — the original line is Segoe UI (w500), the
-    // translation line is Microsoft YaHei (微软黑体). Font sizes scale with
-    // the video stage width instead of being fixed px.
-    Widget captionText(
-      String text,
-      double size,
-      Color color, {
-      required String fontFamily,
-      required FontWeight fontWeight,
-      double strokeScale = 0.11,
-    }) {
-      final stroke = (size * strokeScale).clamp(2.5, 7.0).toDouble();
-      final base = captionTypography.bodyStyle.copyWith(
+    // matching the look of burned-in player subs.
+    // Classic hard-edged video subtitle stroke: stack 8 black copies of the
+    // text offset around the white original — crisper than soft Shadows,
+    // matching the look of burned-in player subs.
+    Widget captionText(String text, double size, Color color) {
+      const stroke = 2.2;
+      const offsets = [
+        Offset(-stroke, -stroke),
+        Offset(stroke, -stroke),
+        Offset(-stroke, stroke),
+        Offset(stroke, stroke),
+        Offset(-stroke, 0),
+        Offset(stroke, 0),
+        Offset(0, -stroke),
+        Offset(0, stroke),
+      ];
+      final base = TextStyle(
         inherit: false,
+        fontFamily: kSubtitleSansFamily,
         fontSize: size,
         height: 1.3,
-        fontWeight: fontWeight,
-        letterSpacing: 0.2,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.5,
         color: color,
         decoration: TextDecoration.none,
-        fontFamily: fontFamily,
-        fontFamilyFallback: const ['Segoe UI', 'Microsoft YaHei UI', 'Arial'],
       );
       return Stack(
         alignment: Alignment.center,
         children: [
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: base.copyWith(
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = stroke
-                ..strokeJoin = StrokeJoin.round
-                ..color = Colors.black,
+          for (final _ in offsets)
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: base.copyWith(
+                color: Colors.black,
+                shadows: [
+                  Shadow(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    offset: const Offset(0, 1.5),
+                    blurRadius: 3,
+                  ),
+                ],
+              ),
             ),
-          ),
           Text(
             text,
             textAlign: TextAlign.center,
@@ -143,42 +139,21 @@ class VideoCaptionOverlay extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
                 child: IgnorePointer(
-                  // 字号随视频渲染宽度自适应（用户：按视频分辨率动态调整）：
-                  // 原文约 stage 宽的 3.3%，译文为其 76%。
-                  child: LayoutBuilder(
-                    builder: (context, stage) {
-                      final stageWidth = stage.maxWidth;
-                      final originalSize = (stageWidth * 0.033)
-                          .clamp(18.0, 46.0)
-                          .toDouble();
-                      final translationSize = originalSize * 0.76;
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (showOriginal && originalText.isNotEmpty)
-                            captionText(
-                              originalText,
-                              originalSize,
-                              Colors.white,
-                              fontFamily: 'Segoe UI',
-                              fontWeight: FontWeight.w500,
-                              strokeScale: 0.11,
-                            ),
-                          if (showTranslation && hasTranslation) ...[
-                            if (showOriginal && originalText.isNotEmpty)
-                              const SizedBox(height: 6),
-                            captionText(
-                              translationText,
-                              translationSize,
-                              Colors.white.withValues(alpha: 0.94),
-                              fontFamily: 'Microsoft YaHei UI',
-                              fontWeight: FontWeight.w600,
-                              strokeScale: 0.11,
-                            ),
-                          ],
-                        ],
-                      );
-                    },
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showOriginal && originalText.isNotEmpty)
+                        captionText(originalText, 30, Colors.white),
+                      if (showTranslation && hasTranslation) ...[
+                        if (showOriginal && originalText.isNotEmpty)
+                          const SizedBox(height: 6),
+                        captionText(
+                          translationText,
+                          23,
+                          Colors.white.withValues(alpha: 0.94),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),

@@ -4,6 +4,7 @@ library;
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:enjoy_player/core/layout/enjoy_page_kind.dart';
@@ -22,6 +23,10 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 const double _kSearchMaxWidth = 320;
 const double _kPhoneBelow = 600;
 
+/// Selected local-library kind tab (Video / Audio / Playlists), kept outside the
+/// page state so switching shell tabs restores it.
+final libraryKindTabIndexProvider = StateProvider<int>((ref) => 0);
+
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
@@ -37,7 +42,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   void initState() {
     super.initState();
     // 视频 / 音频 / 播放列表
-    _localKindController = TabController(length: 3, vsync: this);
+    _localKindController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: ref.read(libraryKindTabIndexProvider),
+    )..addListener(_persistKindIndex);
+  }
+
+  void _persistKindIndex() {
+    if (!mounted || _localKindController.indexIsChanging) return;
+    ref.read(libraryKindTabIndexProvider.notifier).state =
+        _localKindController.index;
   }
 
   @override

@@ -127,6 +127,10 @@ final class LocalQwenAsrCapability implements AsrCapability {
           map['alignment'] != kQwenAlignmentEngine) {
         throw const QwenAsrFailure('asrErrorQwenAlignment');
       }
+      final warnings = map['warnings'];
+      if (warnings is List && warnings.isNotEmpty) {
+        logNamed('local.qwen').warning('native degradation: $warnings');
+      }
       final result = AsrResult.fromJson(map);
       result.validateRequiredWordTimings();
       logNamed('local.qwen').info(

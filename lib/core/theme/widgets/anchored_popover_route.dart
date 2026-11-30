@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
+
 /// Resolves the insets between the anchored edge and the popover's child.
 typedef AnchoredPopoverInsets =
     EdgeInsetsGeometry Function(BuildContext context);
@@ -21,10 +23,10 @@ class AnchoredPopoverRoute<T> extends PopupRoute<T> {
     required this.barrierLabel,
     this.alignment = Alignment.topRight,
     this.insets = _noInsets,
-    this.transitionDuration = const Duration(milliseconds: 140),
-    this.reverseTransitionDuration = const Duration(milliseconds: 100),
+    this.transitionDuration = const Duration(milliseconds: 160),
+    this.reverseTransitionDuration = const Duration(milliseconds: 160),
     this.slideOffset,
-    this.slideCurve = Curves.easeOut,
+    this.slideCurve = EnjoyThemeTokens.ease,
     this.fade = true,
   });
 
@@ -51,7 +53,7 @@ class AnchoredPopoverRoute<T> extends PopupRoute<T> {
   /// Where the child slides in from; no slide when null.
   final Offset? slideOffset;
 
-  /// The curve of the slide; the fade always uses [Curves.easeOut].
+  /// The curve of the slide and the fade.
   final Curve slideCurve;
 
   /// Whether the child fades in.
@@ -82,6 +84,7 @@ class AnchoredPopoverRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
     Widget result = child;
     final slideOffset = this.slideOffset;
     if (slideOffset != null) {
@@ -95,7 +98,7 @@ class AnchoredPopoverRoute<T> extends PopupRoute<T> {
     }
     if (fade) {
       result = FadeTransition(
-        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        opacity: CurvedAnimation(parent: animation, curve: slideCurve),
         child: result,
       );
     }

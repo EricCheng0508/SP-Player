@@ -135,6 +135,68 @@ void main() {
     });
   });
 
+  group('AsrTimelineBuilder — minLineDurationMs', () {
+    const AsrResult flashLineResult = AsrResult(
+      text: 'Okay. Long sentence follows here.',
+      segments: [
+        AsrSegment(
+          start: 0,
+          end: 4.0,
+          text: 'Okay. Long sentence follows here.',
+          words: [
+            AsrWord(word: 'Okay.', start: 0.0, end: 0.3),
+            AsrWord(word: 'Long', start: 1.0, end: 1.3),
+            AsrWord(word: 'sentence', start: 1.3, end: 1.6),
+            AsrWord(word: 'follows', start: 1.6, end: 1.9),
+            AsrWord(word: 'here.', start: 1.9, end: 2.2),
+          ],
+        ),
+      ],
+    );
+
+    test('extends short lines into the gap before the next line', () {
+      final lines = buildAsrTranscriptLines(
+        result: flashLineResult,
+        mediaDurationMs: 5000,
+        minLineDurationMs: 800,
+      );
+      expect(lines, hasLength(2));
+      expect(lines[0].text, 'Okay.');
+      expect(lines[0].durationMs, 800);
+    });
+
+    test('never extends past the next line start', () {
+      final lines = buildAsrTranscriptLines(
+        result: flashLineResult,
+        mediaDurationMs: 5000,
+        minLineDurationMs: 3000,
+      );
+      expect(lines, hasLength(2));
+      expect(lines[0].durationMs, 1000);
+      expect(lines[0].startMs + lines[0].durationMs, lines[1].startMs);
+    });
+
+    test('leaves the last line untouched', () {
+      final lines = buildAsrTranscriptLines(
+        result: flashLineResult,
+        mediaDurationMs: 5000,
+        minLineDurationMs: 800,
+      );
+      final last = lines.last;
+      expect(last.startMs + last.durationMs, 2200);
+    });
+
+    test('zero min duration leaves timings untouched', () {
+      final lines = buildAsrTranscriptLines(
+        result: flashLineResult,
+        mediaDurationMs: 5000,
+        minLineDurationMs: 0,
+      );
+      expect(lines, hasLength(2));
+      expect(lines[0].durationMs, 300);
+    });
+  });
+
   group('AsrTimelineBuilder — segment-level fallback', () {
     test('coalesces adjacent short segments with no words', () {
       final result = const AsrResult(

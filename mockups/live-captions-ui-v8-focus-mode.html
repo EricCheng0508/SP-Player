@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>实时字幕 · 专注模式交互重设计 v8</title>
+<style>
+  :root{
+    --bg:#f4f2ee; --paper:#ffffff; --line:#e4e0d8; --ink:#1d1c1a;
+    --ink2:#5c5852; --ink3:#8f8a82; --brand:#2f5af4; --green:#1fa971; --red:#d64545;
+    --bubble-me:#dcf1e6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;}
+  body{background:var(--bg);color:var(--ink);padding:26px;display:flex;flex-direction:column;gap:26px;}
+  h1{font-size:16px;}
+  h2{font-size:14px;color:var(--ink2);margin-bottom:10px;}
+  .note{background:#fffbe8;border:1px solid #eadfa8;border-radius:10px;padding:10px 14px;font-size:13px;color:#6b5d1e;max-width:920px;line-height:1.75;}
+  .note b{color:#514217;}
+  .note .bad{color:var(--red);font-weight:600;}
+  .demo{display:flex;border:1px solid var(--line);border-radius:14px;overflow:hidden;height:400px;background:var(--paper);}
+  /* 侧边栏（展开） */
+  .sb{width:200px;background:#faf9f6;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 12px 12px;}
+  .sb-title{font-size:14px;font-weight:600;margin-bottom:12px;display:flex;gap:8px;align-items:center;}
+  .search{height:34px;border:1px solid var(--line);border-radius:9px;font-size:12px;color:var(--ink3);display:flex;align-items:center;padding:0 10px;margin-bottom:14px;background:#fff;}
+  .nav{padding:8px 10px;border-radius:9px;font-size:13px;color:var(--ink2);display:flex;gap:9px;align-items:center;}
+  .nav.on{background:#fff;color:var(--brand);font-weight:600;box-shadow:0 2px 8px rgba(47,90,244,.15);}
+  .sb .sp{flex:1;}
+  .sb-bottom{display:flex;align-items:center;gap:4px;}
+  .sb-bottom .nav{flex:1;}
+  .chev{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--ink2);}
+  /* 侧边栏（折叠成图标） */
+  .sbi{width:64px;background:#faf9f6;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 10px;gap:6px;}
+  .sbi .logo{font-size:16px;margin-bottom:10px;}
+  .ic{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;color:var(--ink2);position:relative;}
+  .ic.on{background:#fff;color:var(--brand);box-shadow:0 2px 8px rgba(47,90,244,.18);}
+  .ic .dot{position:absolute;right:4px;top:4px;width:8px;height:8px;border-radius:50%;background:var(--green);border:1.5px solid #faf9f6;}
+  .sbi .sp{flex:1;}
+  /* 会话栏 */
+  .rail{width:230px;border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;background:#faf9f6;}
+  .rail-h{display:flex;align-items:center;gap:6px;}
+  .rail-h b{font-size:13.5px;flex:1;}
+  .focus-btn{font-size:11.5px;border:1px solid var(--brand);color:var(--brand);border-radius:8px;padding:3px 10px;display:flex;gap:5px;align-items:center;cursor:pointer;background:#f4f7ff;font-weight:600;}
+  .btn-new{height:38px;border-radius:10px;background:var(--brand);color:#fff;font-weight:600;font-size:13px;display:flex;align-items:center;justify-content:center;gap:6px;}
+  .sess{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:#fff;position:relative;}
+  .sess.cur{border-color:var(--brand);background:#f4f7ff;}
+  .sess-t{font-size:12.5px;font-weight:600;}
+  .sess-s{font-size:11px;color:var(--ink3);margin-top:3px;}
+  /* 聊天区 */
+  .chat{flex:1;display:flex;flex-direction:column;background:#fbfaf8;position:relative;}
+  .chat-h{padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink2);display:flex;gap:8px;align-items:center;}
+  .msgs{flex:1;padding:12px 16px;display:flex;flex-direction:column;gap:8px;}
+  .m{display:flex;gap:8px;max-width:75%;}
+  .m.me{align-self:flex-end;flex-direction:row-reverse;}
+  .m .b{border-radius:11px;padding:6px 11px;font-size:12.5px;font-weight:600;}
+  .m.o .b{background:#fff;border:1px solid #dfe4f9;}
+  .m.me .b{background:var(--bubble-me);border:1px solid #bfe0cf;}
+  .m .z{font-size:11.5px;color:var(--ink2);font-weight:400;margin-top:2px;}
+  .status{border-top:1px solid var(--line);padding:5px 14px;font-size:10.5px;color:var(--ink3);font-family:Consolas,monospace;display:flex;gap:12px;}
+  /* 专注模式返回条 */
+  .restore{position:absolute;left:0;right:0;top:0;background:#fbfaf8;border-bottom:1px dashed var(--line);padding:6px 14px;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink2);z-index:3;}
+  .restore .btn{margin-left:auto;font-size:11.5px;border:1px solid var(--brand);color:var(--brand);border-radius:8px;padding:3px 12px;cursor:pointer;background:#f4f7ff;font-weight:600;}
+  /* flyout */
+  .flyout{position:absolute;left:60px;top:150px;width:220px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:8px;z-index:6;}
+  .ft{font-size:11px;color:var(--ink3);padding:2px 8px 6px;}
+  .fs{border-radius:8px;padding:7px 10px;font-size:12px;color:var(--ink2);display:flex;gap:8px;align-items:center;}
+  .fs.cur{background:#eef1fe;color:var(--brand);font-weight:600;}
+  .fs.add{color:var(--brand);font-weight:600;}
+</style>
+</head>
+<body>
+<h1>实时字幕 · 专注模式交互重设计（一个开关，点一次）</h1>
+<div class="note">
+  <b>旧逻辑的问题（废弃）：</b>会话栏有自己的 ⌈、侧边栏有自己的 ⌈，两级折叠各管各的——要得到干净聊天区得点两次，恢复还得想半天点哪。<span class="bad">会话栏的折叠按钮和竖条形态整体删除。</span><br><br>
+  <b>新逻辑（单开关）：</b>整个页面只有一个「专注模式」开关 = 侧边栏折叠状态本身。<b>点一次「专注」→ 侧边栏收起 + 会话栏消失 + 聊天区占满</b>；恢复也只有一次点击（⌉ 展开侧边栏），一切回来。
+</div>
+
+<h2>状态 ① · 展开态（入口：会话栏头部的「专注模式」按钮）</h2>
+<div class="demo">
+  <div class="sb">
+    <div class="sb-title">▶ SP Player</div>
+    <div class="search">🔍 搜索媒体库</div>
+    <div class="nav">🏠 首页</div>
+    <div class="nav">🧭 发现</div>
+    <div class="nav">📚 资料库</div>
+    <div class="nav">📖 生词本</div>
+    <div class="nav">✏️ Craft</div>
+    <div class="nav on">💬 实时字幕</div>
+    <div class="sp"></div>
+    <div class="sb-bottom">
+      <div class="nav">⚙ 设置</div>
+      <div class="chev">⌅</div>
+    </div>
+  </div>
+  <div class="rail">
+    <div class="rail-h">
+      <b>历史会话</b>
+      <span class="focus-btn">专注模式</span>
+    </div>
+    <div class="btn-new">＋ 新会话</div>
+    <div class="sess cur"><div class="sess-t">11-27 10:26</div><div class="sess-s">监听中 · 2 句 · 已译</div></div>
+    <div class="sess"><div class="sess-t">11-27 09:49</div><div class="sess-s">2 句 · 已译</div></div>
+  </div>
+  <div class="chat">
+    <div class="chat-h">监听中 · 扬声器 ✓ 麦克风 ✓</div>
+    <div class="msgs">
+      <div class="m o"><div class="b">Could you share your screen?<div class="z">你能共享一下屏幕吗？</div></div></div>
+      <div class="m me"><div class="b">Sure, one second.<div class="z">好的，等我一下。</div></div></div>
+    </div>
+    <div class="status">loopback ✓ mic ✓ queue 0</div>
+  </div>
+</div>
+
+<h2>状态 ② · 专注态（点过「专注模式」之后：侧边栏自动收起、会话栏消失，聊天区占满）</h2>
+<div class="demo">
+  <div class="sbi">
+    <div class="logo">▶</div>
+    <div class="ic">🏠</div><div class="ic">🧭</div><div class="ic">📚</div><div class="ic">📖</div><div class="ic">✏️</div>
+    <div class="ic on">💬<span class="dot"></span></div>
+    <div class="sp"></div>
+    <div class="ic">⚙</div>
+    <div class="ic" style="color:var(--brand);border:1px dashed var(--brand);">⌇</div>
+  </div>
+  <div class="chat">
+    <div class="restore">
+      <span>👋 专注模式 · 点侧边栏 <b style="color:var(--brand);">⌇ 展开侧边栏</b>（或下面按钮）即可回到完整界面</span>
+      <span class="btn" id="exit">⌅ 退出专注模式</span>
+    </div>
+    <div class="msgs" style="margin-top:36px;">
+      <div class="m o"><div class="b">Could you share your screen so we can review the design together?<div class="z">你能共享一下屏幕吗，我们一起过一下设计？</div></div></div>
+      <div class="m me"><div class="b">Sure, give me one second.<div class="z">好的，等我一下。</div></div></div>
+      <div class="m o"><div class="b">The layout looks good, but the spacing feels tight.<div class="z">布局不错，不过间距有点挤。</div></div></div>
+    </div>
+    <div class="status">loopback ✓ mic ✓ queue 0 · 会话入口：侧边栏 💬 图标点击弹出</div>
+  </div>
+  <div class="flyout">
+    <div class="ft">实时字幕会话 · 监听中</div>
+    <div class="fs add">＋ 新会话（开始监听）</div>
+    <div class="fs cur">● 会话 27日 10:26（进行中）</div>
+    <div class="fs">会话 27日 09:49 · 2 条</div>
+  </div>
+</div>
+<div class="note">
+  专注态下想切会话/开新会话：<b>点侧边栏 💬 图标弹浮层</b>（上一版已实现）；想退出专注：<b>侧边栏底部 ⌇ 或聊天区顶部的「退出专注模式」按钮</b>，一键恢复侧边栏 + 会话栏。
+</div>
+
+</body>
+</html>

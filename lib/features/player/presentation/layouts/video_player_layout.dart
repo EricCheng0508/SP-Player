@@ -6,15 +6,19 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'package:enjoy_player/core/interaction/haptics.dart';
 import 'package:enjoy_player/core/interaction/mouse_tracker_safe.dart';
+import 'package:enjoy_player/core/logging/log.dart';
+import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/window/desktop_window.dart' show isDesktop;
 import 'package:enjoy_player/core/transcript/transcript_lens_metrics.dart';
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/application/player_engine.dart';
+import 'package:enjoy_player/features/player/application/player_engine_constants.dart';
 import 'package:enjoy_player/features/player/application/player_engine_capabilities_provider.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
@@ -53,6 +57,13 @@ class VideoPlayerLayout extends ConsumerStatefulWidget {
 /// Transcript may use at most this fraction of total width (video keeps >=50%).
 const double kMaxTranscriptFraction = 0.5;
 
+/// Bounds for the window height the video stage is fitted to. The floor is the
+/// app's own minimum window height: an ideal height under it is clamped rather
+/// than dropped, so the stage still lands as close to the video ratio as the
+/// window allows instead of keeping its letterbox bars.
+const double _kMinPlayerWindowHeight = 480;
+const double _kMaxPlayerWindowHeight = 2400;
+
 /// Transcript column width (px) for a [totalWidth]-px layout row, honoring a
 /// persisted [widthPx] (`null` uses the default share). Shared with the
 /// local-video loading body so the open-in-flight frame matches the chrome
@@ -77,9 +88,82 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
   /// Hit target for the invisible resize strip.
   static const double _kSplitterHitWidth = 12;
 
-  /// Stacked (narrow) layout: video stage matches TV-safe 16:9 frame width.
-  static const double _kMobileVideoAspectWidth = 16;
-  static const double _kMobileVideoAspectHeight = 9;
+  /// Ratio of the fixed native video texture ([kVideoControllerWidth] ×
+  /// [kVideoControllerHeight]); only videos near it letterbox-free in the stage.
+  static const double _kVideoTextureAspect =
+      kVideoControllerWidth / kVideoControllerHeight;
+
+  /// Video ratio the window height was last matched to; prevents re-fitting on
+  /// every rebuild and leaves a user's manual resize alone.
+  double? _windowMatchedAspect;
+
+  /// Resizes the window height once per video so the stage shows no letterbox.
+  void _matchWindowToVideo({
+    required double stageWidth,
+    required double stageHeight,
+    required double? aspect,
+    required double transportHeight,
+  }) {
+    if (!isDesktop) return;
+    if (aspect == null || !aspect.isFinite || aspect <= 0) return;
+    if (transportHeight <= 0) return;
+    if ((aspect - _kVideoTextureAspect).abs() > 0.05) {
+      _windowMatchedAspect = aspect;
+      logNamed('player.video').info(
+        'window fit skipped: aspect=${aspect.toStringAsFixed(3)} '
+        'differs from the fixed texture ratio',
+      );
+      return;
+    }
+    if (_windowMatchedAspect == aspect) return;
+    if (stageWidth <= 0 || stageHeight <= 0) return;
+    final idealStageHeight = stageWidth / aspect;
+    final visibleStageHeight = stageHeight - transportHeight;
+    final delta = visibleStageHeight - idealStageHeight;
+    if (delta.abs() < 48) {
+      _windowMatchedAspect = aspect;
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        if (await windowManager.isMaximized()) {
+          _windowMatchedAspect = aspect;
+          return;
+        }
+        final size = await windowManager.getSize();
+        if (!mounted) return;
+        final wanted = size.height - delta;
+        if (!wanted.isFinite) {
+          _windowMatchedAspect = aspect;
+          return;
+        }
+        final targetHeight = wanted
+            .clamp(_kMinPlayerWindowHeight, _kMaxPlayerWindowHeight)
+            .toDouble();
+        if ((targetHeight - size.height).abs() < 1) {
+          _windowMatchedAspect = aspect;
+          logNamed('player.video').info(
+            'window fit held at ${targetHeight.toStringAsFixed(0)} '
+            '(wanted ${wanted.toStringAsFixed(0)}): size bound reached',
+          );
+          return;
+        }
+        await windowManager.setSize(Size(size.width, targetHeight));
+        _windowMatchedAspect = aspect;
+        logNamed('player.video').info(
+          'window fit: aspect=${aspect.toStringAsFixed(3)} '
+          'vw=${stageWidth.toStringAsFixed(0)} '
+          'stageH=${stageHeight.toStringAsFixed(0)} '
+          'delta=${delta.toStringAsFixed(0)} '
+          'h=${size.height.toStringAsFixed(0)}->${targetHeight.toStringAsFixed(0)}',
+        );
+      } on Object catch (error) {
+        _windowMatchedAspect = aspect;
+        logNamed('player.video').warning('window fit failed', error);
+      }
+    });
+  }
 
   /// User-chosen transcript width in pixels; `null` = use default fraction.
   late final ValueNotifier<double?> _transcriptWidthNotifier = ValueNotifier(
@@ -127,6 +211,9 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     // OS window fullscreen = true video fullscreen: the stage takes the whole
     // surface; transcript panel and aspect-ratio letterboxing are dropped.
     final fullscreen = ref.watch(windowFullscreenProvider);
+    final rawAspect = ref.watch(playerVideoAspectProvider).valueOrNull;
+    final videoAspect = rawAspect ?? (16 / 9);
+    final measuredTransportHeight = ref.watch(playerTransportHeightProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
         final useSideBySide = constraints.maxWidth > constraints.maxHeight;
@@ -136,6 +223,7 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
             child: _VideoColumn(
               engine: widget.engine,
               bottomInset: transportInset,
+              fitStageToVideo: false,
             ),
           );
         }
@@ -147,6 +235,13 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
             builder: (context, widthPx, child) {
               final tw = _transcriptWidthForTotal(total, widthPx);
               final vw = math.max(0.0, total - tw - _kSplitterHitWidth);
+
+              _matchWindowToVideo(
+                stageWidth: vw,
+                stageHeight: constraints.maxHeight,
+                aspect: rawAspect,
+                transportHeight: measuredTransportHeight,
+              );
 
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,9 +314,11 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
               left: false,
               right: false,
               child: AspectRatio(
-                aspectRatio:
-                    _kMobileVideoAspectWidth / _kMobileVideoAspectHeight,
-                child: _VideoColumn(engine: widget.engine),
+                aspectRatio: videoAspect,
+                child: _VideoColumn(
+                  engine: widget.engine,
+                  fitStageToVideo: false,
+                ),
               ),
             ),
             Expanded(
@@ -238,21 +335,42 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
 }
 
 /// Wraps the video stage with persistent back + paused title overlay.
-class _VideoColumn extends StatelessWidget {
-  const _VideoColumn({required this.engine, this.bottomInset = 0});
+/// Wraps the video stage with persistent back + paused title overlay.
+///
+/// With [fitStageToVideo] the native surface itself is constrained to the
+/// loaded video's ratio, so the letterbox bars that a stretched surface
+/// produces never appear: leftover height becomes page background around the
+/// stage instead of black bands inside it.
+class _VideoColumn extends ConsumerWidget {
+  const _VideoColumn({
+    required this.engine,
+    this.bottomInset = 0,
+    this.fitStageToVideo = true,
+  });
 
   final PlayerEngine engine;
 
   /// Height of the floating transport capsule strip the surface must clear.
   final double bottomInset;
 
+  /// Constrains the surface to the video ratio; off for OS fullscreen, which
+  /// owns the whole window and letterboxes inside black by design.
+  final bool fitStageToVideo;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = EnjoyThemeTokens.of(context);
+    final aspect = ref.watch(playerVideoAspectProvider).valueOrNull ?? (16 / 9);
+    final stage = _VideoStageWithChrome(engine: engine);
     return ColoredBox(
-      color: EnjoyThemeTokens.of(context).video,
+      color: fitStageToVideo ? t.ground : Colors.black,
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
-        child: _VideoStageWithChrome(engine: engine),
+        child: fitStageToVideo
+            ? Center(
+                child: AspectRatio(aspectRatio: aspect, child: stage),
+              )
+            : stage,
       ),
     );
   }
@@ -369,7 +487,7 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
               ),
             ),
           const _VideoPausedTitleOverlay(),
-          const VideoCaptionOverlay(),
+          const _CaptionFrame(child: VideoCaptionOverlay()),
           if (isYoutube) ...[
             const Positioned(left: 12, bottom: 12, child: VideoLineInfoChip()),
             const Positioned(
@@ -429,6 +547,21 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
                 visible: true,
               ),
       ),
+    );
+  }
+}
+
+/// Constrains [child] to the loaded video's display ratio, centred in the stage.
+class _CaptionFrame extends ConsumerWidget {
+  const _CaptionFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final aspect = ref.watch(playerVideoAspectProvider).valueOrNull ?? (16 / 9);
+    return Center(
+      child: AspectRatio(aspectRatio: aspect, child: child),
     );
   }
 }

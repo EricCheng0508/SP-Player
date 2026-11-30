@@ -10,11 +10,13 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:logging/logging.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 
 import 'app.dart';
 import 'core/network/proxy/proxy_http_overrides.dart';
 import 'core/network/proxy/proxy_providers.dart';
 import 'core/platform/device_form_factor.dart';
+import 'core/window/desktop_window.dart' show kMainWindowMinimumSize;
 import 'core/platform/espeak_android_provisioner.dart';
 import 'core/recovery/widget_error_surface.dart';
 import 'core/logging/log.dart';
@@ -99,16 +101,33 @@ Future<void> _bootstrap() async {
 Future<void> _configureDesktopWindow() async {
   try {
     await windowManager.ensureInitialized();
+    // The display query is a platform-channel round trip. Start it here and
+    // create the window at the fallback size so it never sits on the startup
+    // path; the window is still hidden when the result lands, so the resize
+    // below is never visible.
+    final preferred = _preferredWindowSize();
     await windowManager.waitUntilReadyToShow(
       const WindowOptions(
-        // 16:9（视频比例）的默认窗口，视频页上下不浪费空间。
-        size: Size(1280, 720),
-        minimumSize: Size(880, 560),
+        size: _kFallbackWindowSize,
+        minimumSize: kMainWindowMinimumSize,
+        center: true,
         title: 'SP Player',
       ),
       // Stay hidden here: EnjoyApp reveals the window once the real router
       // UI has painted stable frames — the boot skeleton is never visible.
       () async {},
+    );
+    // Applied off the startup path: the window is still hidden, so the resize
+    // lands before the first visible frame without delaying window-ready.
+    unawaited(
+      preferred.then((size) async {
+        try {
+          await windowManager.setSize(size);
+          await windowManager.center();
+        } on Object catch (e, st) {
+          _bootstrapLog.warning('window sizing failed', e, st);
+        }
+      }),
     );
     // Safety net: if the app fails to signal ready within 8s, show anyway.
     Future.delayed(const Duration(seconds: 8), () async {
@@ -119,6 +138,26 @@ Future<void> _configureDesktopWindow() async {
     });
   } on Object catch (e, st) {
     _bootstrapLog.warning('desktop window setup failed', e, st);
+  }
+}
+
+const Size _kFallbackWindowSize = Size(1280, 800);
+
+Future<Size> _preferredWindowSize() async {
+  try {
+    final display = await screenRetriever.getPrimaryDisplay();
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    final ratio = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
+    if (display.size.width > 0 && display.size.height > 0 && ratio > 0) {
+      final logical = display.size / ratio;
+      return Size(
+        (logical.width * 0.72).clamp(1024.0, 1680.0).toDouble(),
+        (logical.height * 0.80).clamp(680.0, 1040.0).toDouble(),
+      );
+    }
+    return _kFallbackWindowSize;
+  } on Object {
+    return _kFallbackWindowSize;
   }
 }
 

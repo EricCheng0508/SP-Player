@@ -94,11 +94,19 @@ abstract final class SettingsKeys {
   );
 
   /// When `true`, transcript lines use the Clean (sans) typeface instead of
-  /// Book (serif). Missing value uses Clean.
+  /// Book (serif). Missing value ≡ Book.
   static final transcriptCleanTypeface = SettingKey.flag(
     name: 'transcript.cleanTypeface',
     scope: SettingsScope.device,
-    whenMissing: true,
+    whenMissing: false,
+  );
+
+  /// One-shot marker for the migration that restores [transcriptCleanTypeface]
+  /// to Book after an earlier release forced every install onto Clean.
+  static final transcriptTypefaceCleanResetV1 = SettingKey.flag(
+    name: 'transcript.typeface_clean_reset_v1',
+    scope: SettingsScope.device,
+    whenMissing: false,
   );
 
   /// ISO-8601 UTC timestamp of the last successful update feed check.
@@ -408,6 +416,7 @@ abstract final class SettingsKeys {
     transcriptKaraokeHighlight,
     transcriptIpaOverlay,
     transcriptCleanTypeface,
+    transcriptTypefaceCleanResetV1,
     updateLastCheckAt,
     updateSnoozeUntil,
     updateSnoozeVersion,
@@ -435,6 +444,7 @@ abstract final class SettingsKeys {
     liveCaptionsEngine,
     liveCaptionsLanguage,
     transcriptPanelTranslation,
+    playerCaptionOverlay,
     setupWizardCompletedV1,
   ];
 

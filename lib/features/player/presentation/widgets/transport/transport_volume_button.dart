@@ -44,6 +44,17 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
   Timer? _hideTimer;
   bool _hovering = false;
   bool _pinned = false;
+  bool _visible = false;
+  Timer? _exitTimer;
+
+  Duration get _fade => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : EnjoyThemeTokens.of(context).motionFast;
+
+  void _cancelExitTimer() {
+    _exitTimer?.cancel();
+    _exitTimer = null;
+  }
 
   void _cancelHideTimer() {
     _hideTimer?.cancel();
@@ -55,9 +66,16 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (visible) {
+        _cancelExitTimer();
+        if (!_visible) setState(() => _visible = true);
         if (!_portal.isShowing) _portal.show();
       } else if (_portal.isShowing) {
-        _portal.hide();
+        if (_visible) setState(() => _visible = false);
+        _exitTimer?.cancel();
+        _exitTimer = Timer(_fade, () {
+          if (!mounted || _visible) return;
+          _portal.hide();
+        });
       }
     });
   }
@@ -91,6 +109,7 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
   @override
   void dispose() {
     _cancelHideTimer();
+    _cancelExitTimer();
     super.dispose();
   }
 
@@ -197,7 +216,15 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
                   onTap: _dismissPinned,
                 ),
               ),
-            popup,
+            IgnorePointer(
+              ignoring: !_visible,
+              child: AnimatedOpacity(
+                opacity: _visible ? 1 : 0,
+                duration: _fade,
+                curve: EnjoyThemeTokens.ease,
+                child: popup,
+              ),
+            ),
           ],
         );
       },

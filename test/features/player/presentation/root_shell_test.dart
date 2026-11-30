@@ -168,7 +168,9 @@ List<Override> _shellOverrides(
         playerSession.mediaId,
       ).overrideWith((ref) => Stream.value(false)),
       playerIsPlayingProvider.overrideWith(() => _FixedPlayingNotifier(false)),
-      playerIsBufferingProvider.overrideWith(() => _FixedBufferingNotifier(false)),
+      playerIsBufferingProvider.overrideWith(
+        () => _FixedBufferingNotifier(false),
+      ),
       allTranscriptsForMediaProvider(
         playerSession.mediaId,
       ).overrideWith((ref) => Stream.value(const <TranscriptTrack>[])),
@@ -245,7 +247,6 @@ final class _FixedBufferingNotifier extends PlayerIsBufferingNotifier {
   @override
   bool build() => value;
 }
-
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -472,6 +473,34 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(router.state.uri.path, '/library');
+    });
+
+    shellTest('system back returns a destination to home', (tester) async {
+      final router = _router(initial: '/library');
+      await _pump(
+        tester,
+        router: router,
+        overrides: _shellOverrides(db),
+        surface: const Size(400, 900),
+      );
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pump();
+
+      expect(router.state.uri.path, '/');
+    });
+
+    shellTest('system back on home is left to the platform', (tester) async {
+      final router = _router(initial: '/');
+      await _pump(
+        tester,
+        router: router,
+        overrides: _shellOverrides(db),
+        surface: const Size(400, 900),
+      );
+
+      expect(await tester.binding.handlePopRoute(), isFalse);
+      expect(router.state.uri.path, '/');
     });
 
     shellTest('tapping bottom-nav Settings navigates to /settings', (

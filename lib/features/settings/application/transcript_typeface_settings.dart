@@ -1,4 +1,4 @@
-/// Persisted shared subtitle typeface; missing values use Clean.
+/// Persisted shared subtitle typeface; missing values use Book.
 ///
 /// Stored as the [SettingsKeys.transcriptCleanTypeface] device flag.
 library;
@@ -17,6 +17,20 @@ class TranscriptTypefaceSettings extends _$TranscriptTypefaceSettings {
   @override
   Future<TranscriptTypeface> build() async {
     final db = ref.watch(deviceGlobalAppDatabaseProvider);
+    final reset = await db.settingsDao.readSetting(
+      SettingsKeys.transcriptTypefaceCleanResetV1,
+    );
+    if (!reset) {
+      await db.settingsDao.writeSetting(
+        SettingsKeys.transcriptCleanTypeface,
+        false,
+      );
+      await db.settingsDao.writeSetting(
+        SettingsKeys.transcriptTypefaceCleanResetV1,
+        true,
+      );
+      return TranscriptTypeface.book;
+    }
     final clean = await db.settingsDao.readSetting(
       SettingsKeys.transcriptCleanTypeface,
     );

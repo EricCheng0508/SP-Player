@@ -117,6 +117,12 @@ void main() {
     await tester.pump();
     await tester.pump();
 
+    expect(find.byType(Slider), findsOneWidget);
+
+    const exitFade = Duration(milliseconds: 200);
+    await tester.pump(exitFade);
+    await tester.pump();
+
     expect(find.byType(Slider), findsNothing);
   });
 

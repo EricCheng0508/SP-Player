@@ -59,6 +59,7 @@ class DiscoverScreen extends ConsumerWidget {
       body: (context, metrics) => RefreshIndicator(
         onRefresh: onRefresh,
         child: CustomScrollView(
+          key: const PageStorageKey<String>('discover-feed'),
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
@@ -168,6 +169,40 @@ void _showPartialFailure(
   );
 }
 
+/// Feed placeholder using the real grid's columns, spacing and tile ratio.
+class _DiscoverFeedSkeleton extends StatelessWidget {
+  const _DiscoverFeedSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const crossAxisSpacing = 22.0;
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 900.0;
+        final crossAxisCount =
+            ((width + crossAxisSpacing) / (250 + crossAxisSpacing))
+                .floor()
+                .clamp(1, 6);
+        final tileWidth =
+            (width - crossAxisSpacing * (crossAxisCount - 1)) / crossAxisCount;
+        return SkeletonMediaGrid(
+          crossAxisCount: crossAxisCount,
+          crossAxisSpacing: crossAxisSpacing,
+          mainAxisSpacing: 28,
+          childAspectRatio: mediaCardTileGridAspectRatioForWidth(
+            tileWidth,
+            metaHeight: discoverFeedTileMetaHeight,
+          ),
+          itemCount: crossAxisCount * 2,
+          padding: EdgeInsets.zero,
+        );
+      },
+    );
+  }
+}
+
 class _DiscoverFeedSliver extends StatelessWidget {
   const _DiscoverFeedSliver({
     required this.feedAsync,
@@ -188,7 +223,7 @@ class _DiscoverFeedSliver extends StatelessWidget {
       loading: () => SliverToBoxAdapter(
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: inset),
-          child: const SkeletonMediaList(itemCount: 5),
+          child: const _DiscoverFeedSkeleton(),
         ),
       ),
       error: (_, _) => SliverToBoxAdapter(

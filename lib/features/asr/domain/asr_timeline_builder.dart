@@ -6,6 +6,9 @@
 /// 1. **Word-level** when [AsrSegment.words] is non-empty with timings —
 ///    group consecutive words until `maxLineDurationMs` / `maxLineChars`
 ///    / a sentence terminator / a long pause (> 350 ms) is reached.
+///    Afterwards [minLineDurationMs] extends each too-short line's end
+///    into the gap before the next line (never past it, never shortening,
+///    never moving the next line's start); the last line is left as-is.
 /// 2. **Segment-level** fallback when no words are present — coalesce
 ///    adjacent short segments until `minLineDurationMs` or a terminator
 ///    or `maxLineDurationMs`.
@@ -55,11 +58,14 @@ List<TranscriptLine> buildAsrTranscriptLines({
         .where((s) => s.words != null && s.words!.isNotEmpty)
         .firstOrNull;
     if (firstWithWords != null) {
-      return _groupFromWords(
-        segments: segments,
-        maxLineDurationMs: maxLineDurationMs,
-        maxLineChars: maxLineChars,
-        pauseThresholdMs: pauseThresholdMs,
+      return _extendShortLines(
+        lines: _groupFromWords(
+          segments: segments,
+          maxLineDurationMs: maxLineDurationMs,
+          maxLineChars: maxLineChars,
+          pauseThresholdMs: pauseThresholdMs,
+        ),
+        minDurationMs: minLineDurationMs,
       );
     }
     return _groupFromSegments(
@@ -74,6 +80,29 @@ List<TranscriptLine> buildAsrTranscriptLines({
     mediaDurationMs: mediaDurationMs,
     maxLineChars: maxLineChars,
   );
+}
+
+List<TranscriptLine> _extendShortLines({
+  required List<TranscriptLine> lines,
+  required int minDurationMs,
+}) {
+  if (minDurationMs <= 0) return lines;
+  for (var i = 0; i < lines.length - 1; i++) {
+    final line = lines[i];
+    final next = lines[i + 1];
+    if (line.durationMs <= 0) continue;
+    final available = next.startMs - (line.startMs + line.durationMs);
+    final wanted = minDurationMs - line.durationMs;
+    if (available <= 0 || wanted <= 0) continue;
+    final extension = wanted < available ? wanted : available;
+    lines[i] = TranscriptLine(
+      text: line.text,
+      startMs: line.startMs,
+      durationMs: line.durationMs + extension,
+      timeline: line.timeline,
+    );
+  }
+  return lines;
 }
 
 List<TranscriptLine> _groupFromWords({

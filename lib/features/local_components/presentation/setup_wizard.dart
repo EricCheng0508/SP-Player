@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:enjoy_player/core/notices/app_notice.dart';
+import 'package:enjoy_player/core/theme/widgets/enjoy_modal.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
@@ -38,7 +40,7 @@ Future<void> maybeShowSetupWizard(BuildContext context, WidgetRef ref) async {
     }
     _wizardShownThisSession = true;
     if (!context.mounted) return;
-    await showDialog<void>(
+    await showEnjoyDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const SetupWizardDialog(),
@@ -86,11 +88,11 @@ class _SetupWizardDialogState extends ConsumerState<SetupWizardDialog> {
       if (mounted) Navigator.of(context).pop();
     } on Object {
       if (mounted)
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context)!.errorGenericLoadFailed),
-          ),
-        );
+        if (mounted)
+          AppNotice.error(
+            context,
+            AppLocalizations.of(context)!.errorGenericLoadFailed,
+          );
     } finally {
       if (mounted) setState(() => _finishing = false);
     }

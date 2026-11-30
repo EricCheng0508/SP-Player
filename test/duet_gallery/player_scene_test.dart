@@ -278,7 +278,6 @@ final class _FixedBufferingNotifier extends PlayerIsBufferingNotifier {
   bool build() => value;
 }
 
-
 List<Override> _listenOverrides(
   AppDatabase db,
   FakePlayerEngine engine, {

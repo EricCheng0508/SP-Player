@@ -149,10 +149,8 @@ void main() {
     (tester) async {
       await pumpLayout(tester, width: 700, height: 400);
       final layout = find.byType(VideoPlayerLayout);
-      expect(
-        find.descendant(of: layout, matching: find.byType(AspectRatio)),
-        findsNothing,
-      );
+      final stage = tester.getRect(find.byType(PlayerSurfaceTarget).first);
+      expect(stage.width / stage.height, closeTo(16 / 9, 0.01));
       expect(
         find.descendant(of: layout, matching: find.byType(Row)),
         findsWidgets,
@@ -404,7 +402,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     final stage = tester.getRect(find.byType(PlayerSurfaceTarget).first);
-    expect(stage.bottom, 600 - barHeight);
+    expect(stage.bottom, lessThanOrEqualTo(600 - barHeight));
+    expect(stage.width / stage.height, closeTo(16 / 9, 0.01));
     expect(find.text('TR_STUB'), findsOneWidget);
   });
 

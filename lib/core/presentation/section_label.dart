@@ -20,11 +20,15 @@ class SectionLabel extends StatelessWidget {
       children: [
         Icon(icon, size: 16, color: cs.primary),
         SizedBox(width: t.space8),
-        Text(
-          text,
-          style: tt.labelLarge?.copyWith(
-            color: cs.onSurface,
-            fontWeight: FontWeight.w700,
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: tt.labelLarge?.copyWith(
+              color: cs.onSurface,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       ],

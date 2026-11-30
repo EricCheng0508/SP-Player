@@ -147,7 +147,6 @@ final class _FixedBufferingNotifier extends PlayerIsBufferingNotifier {
   bool build() => value;
 }
 
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -233,8 +232,12 @@ void main() {
         transcriptHasLinesForMediaProvider(
           session.mediaId,
         ).overrideWith((ref) => Stream.value(false)),
-        playerIsPlayingProvider.overrideWith(() => _FixedPlayingNotifier(false)),
-        playerIsBufferingProvider.overrideWith(() => _FixedBufferingNotifier(false)),
+        playerIsPlayingProvider.overrideWith(
+          () => _FixedPlayingNotifier(false),
+        ),
+        playerIsBufferingProvider.overrideWith(
+          () => _FixedBufferingNotifier(false),
+        ),
         allTranscriptsForMediaProvider(
           session.mediaId,
         ).overrideWith((ref) => Stream.value(const <TranscriptTrack>[])),

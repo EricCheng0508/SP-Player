@@ -920,6 +920,7 @@ final class _ChatBubble extends ConsumerWidget {
         ),
       ],
     ).then((value) {
+      if (!context.mounted) return;
       if (value == 'copyEn') _copy(context, item.text);
       if (value == 'copyZh' && item.translation != null) {
         _copy(context, item.translation!);
@@ -1150,7 +1151,7 @@ final class _StatusBar extends ConsumerWidget {
   }
 }
 
-/// Tiny live input-level bar driven by a ValueNotifier<double> (RMS 0..1).
+/// Tiny live input-level bar driven by a `ValueNotifier<double>` (RMS 0..1).
 final class _LevelMeter extends StatelessWidget {
   const _LevelMeter({required this.label, required this.level});
 

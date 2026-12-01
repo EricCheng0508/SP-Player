@@ -22,39 +22,29 @@ extension _TranscriptRepositorySubtitleImport on TranscriptRepository {
     for (final file in sidecars) {
       final name = p.basename(file.path);
       final language = languageHintFromSubtitleFileName(name);
-      const source = 'user';
-      final id = enjoyTranscriptId(
-        targetType: tt,
-        targetId: mediaId,
-        language: language,
-        source: source,
-      );
-      if (await _db.transcriptDao.getById(id) != null) continue;
-
-      await importSubtitle(
+      final added = await _importSubtitle(
         mediaId: mediaId,
+        targetType: tt,
         file: XFile(file.path, name: name),
         language: language,
         label: p.basenameWithoutExtension(name),
+        automatic: true,
       );
-      imported++;
+      if (added) imported++;
     }
     return imported;
   }
 
-  Future<void> _importSubtitle({
+  Future<bool> _importSubtitle({
     required String mediaId,
     required XFile file,
     required String language,
     String? label,
+    String? targetType,
+    bool automatic = false,
   }) async {
-    final tt = await dexieTargetTypeForId(_db, mediaId);
-    if (tt == null) return;
-    final text = await file.readAsString();
-    final lines = await const SubtitleParserFacade().parseWithHintGated(
-      text,
-      fileName: file.name,
-    );
+    final tt = targetType ?? await dexieTargetTypeForId(_db, mediaId);
+    if (tt == null) return false;
     const source = 'user';
     final id = enjoyTranscriptId(
       targetType: tt,
@@ -62,18 +52,34 @@ extension _TranscriptRepositorySubtitleImport on TranscriptRepository {
       language: language,
       source: source,
     );
-    final now = DateTime.now();
-    await _upsertTranscriptTrack(
-      id: id,
-      targetType: tt,
-      targetId: mediaId,
-      language: language,
-      source: source,
-      lines: lines,
-      label: label ?? p.basenameWithoutExtension(file.name),
-      createdAt: now,
+    final deletion = SettingsKeys.deletedSidecarSubtitleTracks.keyFor(id);
+    Future<bool> skipAutomaticImport() async =>
+        automatic &&
+        (await _db.transcriptDao.getById(id) != null ||
+            await _db.settingsDao.readSetting(deletion));
+
+    if (await skipAutomaticImport()) return false;
+    final text = await file.readAsString();
+    final lines = await const SubtitleParserFacade().parseWithHintGated(
+      text,
+      fileName: file.name,
     );
-    await _assignPrimaryTranscriptIfAbsent(_db, tt, mediaId, id);
+    return _db.transaction(() async {
+      if (await skipAutomaticImport()) return false;
+      await _upsertTranscriptTrack(
+        id: id,
+        targetType: tt,
+        targetId: mediaId,
+        language: language,
+        source: source,
+        lines: lines,
+        label: label ?? p.basenameWithoutExtension(file.name),
+        createdAt: DateTime.now(),
+      );
+      if (!automatic) await _db.settingsDao.deleteSetting(deletion);
+      await _assignPrimaryTranscriptIfAbsent(_db, tt, mediaId, id);
+      return true;
+    });
   }
 
   Future<int> _extractEmbeddedTracks({

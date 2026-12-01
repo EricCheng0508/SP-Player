@@ -370,6 +370,13 @@ abstract final class SettingsKeys {
     defaultValue: null,
   );
 
+  static const deletedSidecarSubtitleTracks = SettingKeyFamily<bool>(
+    prefix: 'transcript.deleted_sidecar.',
+    scope: SettingsScope.user,
+    codec: BoolSettingCodec(whenMissing: false),
+    defaultValue: false,
+  );
+
   /// Per-media empty-transcript tip resolution (`completed`|`skipped`) —
   /// `onboarding.empty_transcript.{mediaId}`. The only family whose rows may
   /// be bulk-deleted (onboarding reset).
@@ -454,6 +461,7 @@ abstract final class SettingsKeys {
     syncLastPullAtRecordingTargets,
     asrLongFormAttempts,
     onboardingEmptyTranscripts,
+    deletedSidecarSubtitleTracks,
   ];
 
   static final Set<String> _declaredKeyNames = {

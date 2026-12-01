@@ -97,7 +97,7 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
   /// every rebuild and leaves a user's manual resize alone.
   double? _windowMatchedAspect;
 
-  /// Resizes the window height once per video so the stage shows no letterbox.
+  /// Grows the window once if the stage is too short for the video.
   void _matchWindowToVideo({
     required double stageWidth,
     required double stageHeight,
@@ -120,37 +120,34 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     final idealStageHeight = stageWidth / aspect;
     final visibleStageHeight = stageHeight - transportHeight;
     final delta = visibleStageHeight - idealStageHeight;
-    if (delta.abs() < 48) {
+    if (delta > -48) {
       _windowMatchedAspect = aspect;
       return;
     }
+    _windowMatchedAspect = aspect;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
+      if (!mounted || ref.read(windowFullscreenProvider)) return;
       try {
         if (await windowManager.isMaximized()) {
-          _windowMatchedAspect = aspect;
           return;
         }
         final size = await windowManager.getSize();
-        if (!mounted) return;
+        if (!mounted || ref.read(windowFullscreenProvider)) return;
         final wanted = size.height - delta;
         if (!wanted.isFinite) {
-          _windowMatchedAspect = aspect;
           return;
         }
         final targetHeight = wanted
             .clamp(_kMinPlayerWindowHeight, _kMaxPlayerWindowHeight)
             .toDouble();
-        if ((targetHeight - size.height).abs() < 1) {
-          _windowMatchedAspect = aspect;
+        if (targetHeight <= size.height + 1) {
           logNamed('player.video').info(
-            'window fit held at ${targetHeight.toStringAsFixed(0)} '
-            '(wanted ${wanted.toStringAsFixed(0)}): size bound reached',
+            'window fit skipped: target ${targetHeight.toStringAsFixed(0)} '
+            '<= current ${size.height.toStringAsFixed(0)}',
           );
           return;
         }
         await windowManager.setSize(Size(size.width, targetHeight));
-        _windowMatchedAspect = aspect;
         logNamed('player.video').info(
           'window fit: aspect=${aspect.toStringAsFixed(3)} '
           'vw=${stageWidth.toStringAsFixed(0)} '
@@ -159,7 +156,6 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
           'h=${size.height.toStringAsFixed(0)}->${targetHeight.toStringAsFixed(0)}',
         );
       } on Object catch (error) {
-        _windowMatchedAspect = aspect;
         logNamed('player.video').warning('window fit failed', error);
       }
     });

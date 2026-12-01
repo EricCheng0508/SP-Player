@@ -75,6 +75,7 @@ void main() {
         'sync.last_pull_at.recording.': SettingsScope.user,
         'asr.long_form.attempt.': SettingsScope.user,
         'onboarding.empty_transcript.': SettingsScope.user,
+        'transcript.deleted_sidecar.': SettingsScope.user,
       };
       expect(
         SettingsKeys.declaredFamilies.map((f) => f.prefix).toSet(),

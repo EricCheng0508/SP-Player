@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'package:enjoy_player/data/api/api_client_provider.dart';
@@ -18,11 +16,7 @@ import 'package:enjoy_player/features/ai/data/byok/byok_tts_openai_capability.da
 import 'package:enjoy_player/features/ai/data/byok/byok_translation_capability.dart';
 import 'package:enjoy_player/features/ai/data/local/local_assessment_capability.dart';
 import 'package:enjoy_player/features/ai/data/local/local_tts_capability.dart';
-import 'package:enjoy_player/features/ai/data/local_qwen_asr_capability.dart';
-import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/ai/data/local_subgen_asr_capability.dart';
-import 'package:enjoy_player/features/local_components/data/component_store.dart';
-import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/features/ai/data/stub_ai_capabilities.dart';
 import 'package:enjoy_player/features/ai/domain/ai_provider.dart';
 import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';

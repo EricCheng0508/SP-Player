@@ -9,6 +9,7 @@ import 'package:enjoy_player/features/player/presentation/widgets/player_surface
 import 'package:enjoy_player/features/player/presentation/widgets/youtube_login_video_frame_button.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -110,6 +111,50 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  for (final (height, shouldGrow) in [(900.0, false), (550.0, true)]) {
+    testWidgets(
+      'Desktop video entry ${shouldGrow ? 'grows a short window once' : 'keeps a tall window'}',
+      (tester) async {
+        const channel = MethodChannel('window_manager');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final requestedHeights = <double>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'isMaximized':
+            case 'isFullScreen':
+              return false;
+            case 'getBounds':
+              return {'x': 0.0, 'y': 0.0, 'width': 1500.0, 'height': height};
+            case 'setBounds':
+              final args = call.arguments as Map;
+              expect(args['width'], 1500.0);
+              requestedHeights.add(args['height'] as double);
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await pumpLayout(
+          tester,
+          width: 1500,
+          height: height,
+          overrides: [
+            playerVideoAspectProvider.overrideWith(
+              (ref) => Stream.value(16 / 9),
+            ),
+            playerTransportHeightProvider.overrideWith((ref) => 100),
+          ],
+        );
+        await tester.pump();
+        if (shouldGrow) {
+          expect(requestedHeights.single, greaterThan(height));
+        } else {
+          expect(requestedHeights, isEmpty);
+        }
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    );
   }
 
   testWidgets('VideoPlayerLayout shows transcript beside video in landscape', (

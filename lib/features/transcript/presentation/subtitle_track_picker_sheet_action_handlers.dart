@@ -44,6 +44,7 @@ Future<void> confirmAndDeleteTranscriptTrack(
   TranscriptTrack track,
 ) async {
   final l10n = AppLocalizations.of(context)!;
+  final repository = ref.read(transcriptRepositoryProvider);
   final confirmed = await showEnjoyConfirmDialog(
     context: context,
     title: l10n.subtitlesDeleteTrack,
@@ -53,9 +54,7 @@ Future<void> confirmAndDeleteTranscriptTrack(
   );
   if (confirmed != true) return;
   try {
-    final deleted = await ref
-        .read(transcriptRepositoryProvider)
-        .deleteTranscript(track.id);
+    final deleted = await repository.deleteTranscript(track.id);
     if (!context.mounted) return;
     if (!deleted) {
       // The row is gone from the store already, or the picker held a stale id.

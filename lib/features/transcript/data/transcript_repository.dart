@@ -30,6 +30,7 @@ import '../../../data/db/app_database.dart';
 import '../../../data/db/transcript_row.dart';
 import '../../../data/db/media_registry.dart';
 import '../../../data/db/media_target_resolver.dart';
+import '../../../data/db/settings_keys.dart';
 import '../../../data/subtitle/embedded_subtitle_service.dart';
 import '../../../data/subtitle/subtitle_parser.dart';
 import '../../../data/subtitle/transcript_line.dart';
@@ -216,12 +217,14 @@ class TranscriptRepository {
     required XFile file,
     required String language,
     String? label,
-  }) => _importSubtitle(
-    mediaId: mediaId,
-    file: file,
-    language: language,
-    label: label,
-  );
+  }) async {
+    await _importSubtitle(
+      mediaId: mediaId,
+      file: file,
+      language: language,
+      label: label,
+    );
+  }
 
   /// Extracts embedded subtitle streams via ffmpeg; stored as `source: user`.
   ///

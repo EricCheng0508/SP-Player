@@ -118,7 +118,10 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
     );
   }
 
-  Future<bool> _deleteTranscript(String transcriptId) async {
+  Future<bool> _deleteTranscript(String transcriptId) async =>
+      _db.transaction(() => _deleteTranscriptInTransaction(transcriptId));
+
+  Future<bool> _deleteTranscriptInTransaction(String transcriptId) async {
     final row = await _db.transcriptDao.getById(transcriptId);
     if (row == null) return false;
 
@@ -131,6 +134,12 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
 
     _pendingAutoTranslateLines.remove(transcriptId);
     _linesCache.remove(transcriptId);
+    if (row.source == 'user' && row.trackIndex == null) {
+      await _db.settingsDao.writeSetting(
+        SettingsKeys.deletedSidecarSubtitleTracks.keyFor(transcriptId),
+        true,
+      );
+    }
     await _db.transcriptDao.deleteId(transcriptId);
 
     if (session == null) return true;

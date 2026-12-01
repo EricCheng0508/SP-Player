@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cross_file/cross_file.dart';
 import 'package:drift/native.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
@@ -555,57 +556,91 @@ void main() {
       expect(session?.transcriptId, 'tr-official');
     });
 
-    test('resolveOnOpen imports adjacent srt for local media', () async {
-      final tempDir = await Directory.systemTemp.createTemp(
-        'enjoy_repo_sidecar_',
-      );
-      try {
-        final mediaFile = File(p.join(tempDir.path, 'clip.mp3'));
-        await mediaFile.writeAsString('audio');
-        await File(
-          p.join(tempDir.path, 'clip.en.srt'),
-        ).writeAsString('1\n00:00:00,000 --> 00:00:01,000\nHello');
-
-        final now = DateTime.now();
-        final mediaStat = await mediaFile.stat();
-        await db.audioDao.insertRow(
-          AudioRow(
-            id: 'm-sidecar',
-            aid: 'f',
-            provider: 'user',
-            title: 't',
-            description: null,
-            thumbnailUrl: null,
-            durationSeconds: 0,
-            language: 'und',
-            translationKey: null,
-            sourceText: null,
-            voice: null,
-            source: null,
-            localUri: mediaFile.uri.toString(),
-            md5: null,
-            size: mediaStat.size,
-            localMtimeMs: mediaStat.modified.millisecondsSinceEpoch,
-            mediaUrl: null,
-            syncStatus: null,
-            serverUpdatedAt: null,
-            createdAt: now,
-            updatedAt: now,
-          ),
+    test(
+      'deleted sidecar stays removed after restart and can be reimported',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'enjoy_repo_sidecar_',
         );
+        final databaseFile = File(p.join(tempDir.path, 'library.sqlite'));
+        var localDb = AppDatabase(executor: NativeDatabase(databaseFile));
+        try {
+          final mediaFile = File(p.join(tempDir.path, 'clip.mp3'));
+          await mediaFile.writeAsString('audio');
+          final english = File(p.join(tempDir.path, 'clip.en.srt'));
+          await english.writeAsString(
+            '1\n00:00:00,000 --> 00:00:01,000\nHello',
+          );
+          await File(
+            p.join(tempDir.path, 'clip.zh.srt'),
+          ).writeAsString('1\n00:00:00,000 --> 00:00:01,000\nOther subtitle');
 
-        final repo = TranscriptRepository(db);
-        final result = await repo.resolveOnOpen('m-sidecar', fetchCloud: false);
-        expect(result.hasTracks, isTrue);
+          final now = DateTime.now();
+          final mediaStat = await mediaFile.stat();
+          await localDb.audioDao.insertRow(
+            AudioRow(
+              id: 'm-sidecar',
+              aid: 'f',
+              provider: 'user',
+              title: 't',
+              description: null,
+              thumbnailUrl: null,
+              durationSeconds: 0,
+              language: 'und',
+              translationKey: null,
+              sourceText: null,
+              voice: null,
+              source: null,
+              localUri: mediaFile.uri.toString(),
+              md5: null,
+              size: mediaStat.size,
+              localMtimeMs: mediaStat.modified.millisecondsSinceEpoch,
+              mediaUrl: null,
+              syncStatus: null,
+              serverUpdatedAt: null,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
 
-        final rows = await db.transcriptDao.listForTarget('Audio', 'm-sidecar');
-        expect(rows, hasLength(1));
-        expect(rows.single.language, 'en');
-      } finally {
-        if (tempDir.existsSync()) {
+          var repo = TranscriptRepository(localDb);
+          await repo.resolveOnOpen('m-sidecar', fetchCloud: false);
+          final tracks = await repo.transcriptRowsForMedia('m-sidecar');
+          expect(
+            tracks.map((row) => row.language),
+            unorderedEquals(['en', 'zh']),
+          );
+          final removed = tracks.singleWhere((row) => row.language == 'en');
+          expect(await repo.deleteTranscript(removed.id), isTrue);
+          expect(await english.exists(), isTrue);
+
+          await localDb.close();
+          localDb = AppDatabase(executor: NativeDatabase(databaseFile));
+          repo = TranscriptRepository(localDb);
+          await repo.resolveOnOpen('m-sidecar', fetchCloud: false);
+          expect(await repo.transcriptRowById(removed.id), isNull);
+          expect(
+            (await repo.transcriptRowsForMedia('m-sidecar')).single.language,
+            'zh',
+          );
+
+          await repo.importSubtitle(
+            mediaId: 'm-sidecar',
+            file: XFile(english.path),
+            language: 'en',
+          );
+          await repo.resolveOnOpen('m-sidecar', fetchCloud: false);
+          expect(
+            (await repo.transcriptRowsForMedia(
+              'm-sidecar',
+            )).map((row) => row.language),
+            unorderedEquals(['en', 'zh']),
+          );
+        } finally {
+          await localDb.close();
           await tempDir.delete(recursive: true);
         }
-      }
-    });
+      },
+    );
   });
 }

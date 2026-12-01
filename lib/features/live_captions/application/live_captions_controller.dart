@@ -28,7 +28,10 @@ final _log = logNamed('liveCaptions');
 abstract interface class LiveCaptionCapture {
   LiveCaptionSource get source;
   Future<void> start(String exePath);
-  Future<void> stop();
+
+  /// [releaseStreaming] false keeps the shared engine session alive for the
+  /// other capture sources still feeding it.
+  Future<void> stop({bool releaseStreaming = true});
 }
 
 typedef LiveCaptionCaptureFactory =
@@ -147,6 +150,7 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   final _deletingSessions = <String>{};
   final _tokens = <Object>{};
   final _runTokens = <LiveCaptionCapture, Object>{};
+  LiveStreamingAsr? _sharedStreaming;
 
   Future<void> _saveSession(LiveCaptionSession session) {
     final store = ref.read(liveCaptionsStoreProvider);
@@ -613,29 +617,37 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   }
 
   Future<void> _stopAll() async {
-    for (final run in List<LiveCaptionCapture>.from(_active)) {
+    final runs = List<LiveCaptionCapture>.from(_active);
+    for (var i = 0; i < runs.length; i++) {
+      final run = runs[i];
+      // Only the last capture to stop may flush and close the shared engine
+      // session; the others just detach their audio source.
+      final release = i == runs.length - 1;
       try {
-        await run.stop();
+        await run.stop(releaseStreaming: release);
       } finally {
         _active.remove(run);
         _tokens.remove(_runTokens.remove(run));
       }
     }
+    _sharedStreaming = null;
     systemLevel.value = 0;
     micLevel.value = 0;
     _syncActive();
   }
 
   Future<void> _stopSource(LiveCaptionSource source) async {
-    for (final run in List<LiveCaptionCapture>.from(_active)) {
-      if (run.source != source) continue;
+    final runs = _active.where((run) => run.source == source).toList();
+    final remaining = _active.length - runs.length;
+    for (final run in runs) {
       try {
-        await run.stop();
+        await run.stop(releaseStreaming: remaining == 0);
       } finally {
         _active.remove(run);
         _tokens.remove(_runTokens.remove(run));
       }
     }
+    if (remaining == 0) _sharedStreaming = null;
     (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
     _syncActive();
   }
@@ -672,48 +684,73 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         _tokens.contains(token) &&
         identical(state.session, session) &&
         !_deletingSessions.contains(session.id);
+    // The engine session outlives any single capture source, so the callbacks
+    // it owns must not be gated on the token of the source that created it —
+    // stopping one source while the other keeps listening must not mute them.
+    bool sessionAlive() =>
+        ref.mounted &&
+        identical(state.session, session) &&
+        !_deletingSessions.contains(session.id);
     // Streaming output (partials + endpointed finals) is pushed by the
     // engine isolate; opening the stream loads the model off the UI thread.
     LiveCaptionCapture? run;
+    LiveStreamingAsr? streaming;
+    var ownsStreaming = false;
     try {
-      final streaming = await ref.read(liveStreamingAsrFactoryProvider)(
-        onPartial: (text) {
-          if (!current()) return;
-          _setPartial(source, text);
-        },
-        onFinal: (text) {
-          if (!current()) return;
-          _setPartial(source, '');
-          if (text.isEmpty) return;
-          final line = LiveCaptionLine(
-            offsetSeconds:
-                DateTime.now().difference(session.startedAt).inMilliseconds /
-                1000.0,
-            source: source,
-            text: text,
+      // One engine session shared by every capture source. The sidecar serves
+      // a single `/v1/live` stream: a second `/live/start` answers 409, and the
+      // 409 recovery path stops the session the first source is already using.
+      // That marked the engine failed and left two pollers reading the same
+      // monotonic text, so each line repeated the whole paragraph.
+      LiveCaptionSource? attributedSource() =>
+          _active.isEmpty ? null : _active.first.source;
+      final existing = _sharedStreaming;
+      streaming =
+          existing ??
+          await ref.read(liveStreamingAsrFactoryProvider)(
+            onPartial: (text) {
+              if (!sessionAlive()) return;
+              final src = attributedSource();
+              if (src == null) return;
+              _setPartial(src, text);
+            },
+            onFinal: (text) {
+              if (!sessionAlive()) return;
+              final src = attributedSource();
+              if (src == null) return;
+              _setPartial(src, '');
+              if (text.isEmpty) return;
+              final line = LiveCaptionLine(
+                offsetSeconds:
+                    DateTime.now()
+                        .difference(session.startedAt)
+                        .inMilliseconds /
+                    1000.0,
+                source: src,
+                text: text,
+              );
+              _appendLine(line);
+              queueTranslation(line);
+            },
+            onFatal: (error) {
+              if (!sessionAlive()) return;
+              ref
+                  .read(liveEngineReadinessProvider.notifier)
+                  .markFailed(engine, error);
+              unawaited(
+                _serialize(() async {
+                  if (!sessionAlive()) return;
+                  await _stop();
+                  if (ref.mounted) {
+                    state = state.copyWith(
+                      phase: LiveCaptionsPhase.error,
+                      clearError: true,
+                    );
+                  }
+                }),
+              );
+            },
           );
-          _appendLine(line);
-          queueTranslation(line);
-        },
-        onFatal: (error) {
-          if (!current()) return;
-          ref
-              .read(liveEngineReadinessProvider.notifier)
-              .markFailed(engine, error);
-          unawaited(
-            _serialize(() async {
-              if (!current()) return;
-              await _stop();
-              if (ref.mounted) {
-                state = state.copyWith(
-                  phase: LiveCaptionsPhase.error,
-                  clearError: true,
-                );
-              }
-            }),
-          );
-        },
-      );
       if (streaming == null) {
         final error = StateError('Qwen live recognizer failed to start');
         ref
@@ -721,6 +758,8 @@ class LiveCaptionsController extends _$LiveCaptionsController {
             .markFailed(engine, error);
         throw error;
       }
+      _sharedStreaming = streaming;
+      ownsStreaming = existing == null;
       run = ref.read(liveCaptionCaptureFactoryProvider)(
         ref: ref,
         source: source,
@@ -753,7 +792,8 @@ class LiveCaptionsController extends _$LiveCaptionsController {
       );
       await run.start(exePath);
       if (!current()) {
-        await run.stop();
+        await run.stop(releaseStreaming: ownsStreaming);
+        if (ownsStreaming) _sharedStreaming = null;
         _tokens.remove(token);
         (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
         return;
@@ -766,10 +806,12 @@ class LiveCaptionsController extends _$LiveCaptionsController {
       _tokens.remove(token);
       (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
       if (run != null) {
-        await run.stop();
+        await run.stop(releaseStreaming: ownsStreaming);
       } else {
         _setPartial(source, '');
+        if (ownsStreaming) streaming?.close();
       }
+      if (ownsStreaming) _sharedStreaming = null;
       rethrow;
     }
   }
@@ -889,11 +931,14 @@ final class _CaptureRun implements LiveCaptionCapture {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop({bool releaseStreaming = true}) async {
     if (_stopping) return;
     _stopping = true;
     _process?.kill();
     _process = null;
+    // A source that is not the last one simply detaches: the shared session
+    // keeps running for the capture still feeding it.
+    if (!releaseStreaming) return;
     // Flush the decoder; the remaining text arrives via onFinal.
     try {
       await streaming.finish();

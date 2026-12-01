@@ -35,7 +35,7 @@ class _Capture implements LiveCaptionCapture {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop({bool releaseStreaming = true}) async {
     if (stopped) return;
     events.add('stopping');
     await stopGate?.future;

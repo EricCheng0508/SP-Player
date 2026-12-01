@@ -101,12 +101,12 @@ class _Capture implements LiveCaptionCapture {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop({bool releaseStreaming = true}) async {
     if (stopped) return;
     if (!stopEntered.isCompleted) stopEntered.complete();
     await stopGate?.future;
     stopped = true;
-    streaming.close();
+    if (releaseStreaming) streaming.close();
   }
 
   void emit(String text) => (streaming as _Streaming).emit(text);
@@ -741,5 +741,31 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.textContaining('开始监听系统声音或麦克风'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+  test('both capture sources share one engine session', () async {
+    await f.controller.setMicEnabled(true);
+    await f.start();
+    expect(f.streams, hasLength(1));
+    expect(f.captures, hasLength(2));
+    expect(
+      f.state.systemActive && f.state.micActive,
+      isTrue,
+      reason: 'both sources must be feeding the shared session',
+    );
+    expect(f.state.phase, LiveCaptionsPhase.listening);
+    expect(f.captures.every((capture) => !capture.stopped), isTrue);
+
+    // A second `/live/start` used to answer 409, and the recovery path stopped
+    // the session the first source was already using: the engine was marked
+    // failed and both pollers read the same text, repeating whole paragraphs.
+    await f.controller.setSystemEnabled(false);
+    await f.flush();
+    expect(f.state.systemActive, isFalse, reason: 'system stopped');
+    expect(f.state.micActive, isTrue, reason: 'mic still listening');
+    expect(f.streams.single.closed, isFalse, reason: 'session shared');
+
+    await f.controller.stop();
+    await f.flush();
+    expect(f.streams.single.closed, isTrue);
   });
 }

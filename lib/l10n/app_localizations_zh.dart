@@ -3279,10 +3279,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get asrErrorQwenIncomplete => '部分音频片段识别异常，已保留其余结果。字幕可能不完整，可重新生成。';
 
   @override
-  String get qwenRuntimeBundled => 'Qwen 运行时 · 随程序提供';
+  String get qwenRuntimeBundled => 'Qwen 运行时 · 仅实时字幕使用（不参与离线字幕）';
 
   @override
-  String get qwenModelGroup => 'Qwen 识别与词级对齐模型组';
+  String get qwenModelGroup => 'Qwen 识别与词级对齐模型（仅实时字幕）';
 
   @override
   String get qwenLoading => '模型加载中…';
@@ -6397,10 +6397,10 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get asrErrorQwenBusy => 'Qwen 正在处理其他任务，请等待其完成或取消该任务后，再生成字幕。';
 
   @override
-  String get qwenRuntimeBundled => 'Qwen 运行时 · 随程序提供';
+  String get qwenRuntimeBundled => 'Qwen 运行时 · 仅实时字幕使用（不参与离线字幕）';
 
   @override
-  String get qwenModelGroup => 'Qwen 识别与词级对齐模型组';
+  String get qwenModelGroup => 'Qwen 识别与词级对齐模型（仅实时字幕）';
 
   @override
   String get qwenLoading => '模型加载中…';

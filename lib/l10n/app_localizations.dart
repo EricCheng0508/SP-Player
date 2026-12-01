@@ -6210,13 +6210,13 @@ abstract class AppLocalizations {
   /// No description provided for @qwenRuntimeBundled.
   ///
   /// In en, this message translates to:
-  /// **'Qwen runtime · Included with the application'**
+  /// **'Qwen runtime · live captions only (not used for offline subtitles)'**
   String get qwenRuntimeBundled;
 
   /// No description provided for @qwenModelGroup.
   ///
   /// In en, this message translates to:
-  /// **'Qwen recognition + word alignment models'**
+  /// **'Qwen recognition + word alignment models (live captions only)'**
   String get qwenModelGroup;
 
   /// No description provided for @qwenLoading.

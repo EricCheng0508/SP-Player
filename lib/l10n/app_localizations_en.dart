@@ -3451,10 +3451,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qwenRuntimeBundled =>
-      'Qwen runtime · Included with the application';
+      'Qwen runtime · live captions only (not used for offline subtitles)';
 
   @override
-  String get qwenModelGroup => 'Qwen recognition + word alignment models';
+  String get qwenModelGroup =>
+      'Qwen recognition + word alignment models (live captions only)';
 
   @override
   String get qwenLoading => 'Loading models…';

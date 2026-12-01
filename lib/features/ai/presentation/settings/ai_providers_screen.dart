@@ -222,6 +222,7 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                     ComponentKind.asrRuntime,
                     ComponentKind.asrModel,
                   ],
+                  allowArchiveImport: true,
                 ),
                 const SizedBox(height: 12),
                 const LiveEngineSelector(),

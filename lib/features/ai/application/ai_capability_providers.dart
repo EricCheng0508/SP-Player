@@ -21,6 +21,8 @@ import 'package:enjoy_player/features/ai/data/local/local_tts_capability.dart';
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_capability.dart';
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/ai/data/local_subgen_asr_capability.dart';
+import 'package:enjoy_player/features/local_components/data/component_store.dart';
+import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/features/ai/data/stub_ai_capabilities.dart';
 import 'package:enjoy_player/features/ai/domain/ai_provider.dart';
 import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';
@@ -36,15 +38,31 @@ import 'package:enjoy_player/features/ai/domain/speech_byok_kind.dart';
 
 part 'ai_capability_providers.g.dart';
 
+bool whisperComponentsInstalled() {
+  try {
+    final store = ComponentStore(rootOverride: null);
+    return store.isInstalled(specOf(ComponentKind.asrRuntime)) &&
+        store.isInstalled(specOf(ComponentKind.asrModel));
+  } on Object {
+    return false;
+  }
+}
+
 AsrCapability resolveAsrCapability(Ref ref, AIServiceConfig config) {
   switch (config.provider) {
     case AIProvider.byok:
       final speechByok = config.speechByok;
       if (speechByok == null) {
-        // Windows 上字幕与打分统一走千问 sidecar(wgpu 原生)：识别、对齐、
-        // 评测共用同一套模型，不再回退到随包已移除的 faster-whisper 服务。
-        // 组件缺失时由 QwenAsrService 直接报"模型缺失"，引导用户下载，
-        // 而不是连一个不存在的本地端口干等。
+        // Whisper large-v3-turbo wins whenever its components are installed:
+        // it decodes the whole clip in one pass with its own token timings,
+        // where the Qwen path chunks the audio and then re-runs a forced
+        // aligner that fails on real recordings. Qwen stays as the fallback so
+        // an install without Whisper still transcribes instead of erroring.
+        if (Platform.isWindows && whisperComponentsInstalled()) {
+          return LocalSubgenAsrCapability(
+            httpClient: ref.read(httpClientProvider),
+          );
+        }
         if (Platform.isWindows) {
           return LocalQwenAsrCapability(
             resolveService: () => ref.read(qwenAsrServiceProvider.future),

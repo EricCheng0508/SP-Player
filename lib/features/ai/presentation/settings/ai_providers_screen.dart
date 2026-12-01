@@ -219,6 +219,8 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                     ComponentKind.qwenAsrRuntime,
                     ComponentKind.qwenAsrModel,
                     ComponentKind.qwenAlignerModel,
+                    ComponentKind.asrRuntime,
+                    ComponentKind.asrModel,
                   ],
                 ),
                 const SizedBox(height: 12),

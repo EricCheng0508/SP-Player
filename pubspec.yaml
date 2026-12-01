@@ -77,6 +77,7 @@ dependencies:
   screen_retriever: ^0.2.2
   ai_sdk_dart: ^1.2.0
   ai_sdk_openai: ^1.2.0
+  ai_sdk_openai_compatible: ^1.2.0
   ai_sdk_anthropic: ^1.2.0
   ai_sdk_google: ^1.2.0
   ai_sdk_provider: ^1.2.0

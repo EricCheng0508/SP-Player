@@ -42,7 +42,7 @@ packages:
     source: hosted
     version: "1.2.0"
   ai_sdk_openai_compatible:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: ai_sdk_openai_compatible
       sha256: b3c22fd81d0d2fb4eea73aba82051e0df4b1afb0597d39426876617da10335cd

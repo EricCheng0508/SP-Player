@@ -1,3 +1,9 @@
+// These tests drive the Unix shell wrappers in tool/ (they invoke `bash`),
+// so they can only run where bash exists. Declaring the platform keeps
+// `flutter test` honest on Windows instead of failing on a missing binary.
+@TestOn('linux')
+library;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

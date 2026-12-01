@@ -57,4 +57,21 @@ void main() {
       expect(parseBatchTranslationReply('1. 甲', 0), isNull);
     });
   });
+  group('cleanSingleLineReply', () {
+    test('strips the numbering a batch prompt asked for', () {
+      expect(cleanSingleLineReply('1. 我们只是把另一家诊所关掉了。'), '我们只是把另一家诊所关掉了。');
+    });
+
+    test('strips a label and typographic quotes', () {
+      expect(cleanSingleLineReply('Translation: “关门了。”'), '关门了。');
+    });
+
+    test('unwraps a fenced code block', () {
+      expect(cleanSingleLineReply('```\n好，老板。\n```'), '好，老板。');
+    });
+
+    test('keeps plain text untouched', () {
+      expect(cleanSingleLineReply('  好的，老板。  '), '好的，老板。');
+    });
+  });
 }

@@ -90,3 +90,57 @@ Future<List<String>?> translateLinesBatch({
   );
   return parseBatchTranslationReply(reply, lines.length);
 }
+
+/// Strips the decorations a model adds to a one-line answer.
+String cleanSingleLineReply(String reply) {
+  var text = reply.trim();
+  if (text.startsWith('```') && text.endsWith('```') && text.length > 6) {
+    text = text.substring(3, text.length - 3).trim();
+  }
+  text = text.replaceFirst(
+    RegExp(
+      r'^\s*(?:\d+\s*[.、)）．:：]|翻译[:：]|translation[:：])\s*',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  const quotes = {'"', "'", '“', '”', '「', '」', '『', '』'};
+  while (text.length >= 2 &&
+      quotes.contains(text.substring(0, 1)) &&
+      quotes.contains(text.substring(text.length - 1))) {
+    text = text.substring(1, text.length - 1).trim();
+  }
+  return text.trim();
+}
+
+/// Translates a single subtitle line without the numbered-batch contract.
+///
+/// The batch path asks for `1. <translation>` back and discards everything when
+/// the numbering does not match. Reusing it for the per-line fallback made that
+/// fallback fail exactly like the batch did: one line still has no numbering to
+/// echo, so a model that answers with plain text (or with a label the strict
+/// parser does not recognise) produced nothing at all. A single line needs no
+/// numbering, so this path asks for the bare translation and cleans the reply.
+Future<String?> translateLineAlone({
+  required LlmCapability llm,
+  required String line,
+  required String sourceLanguage,
+  required String targetLanguage,
+}) async {
+  final text = line.trim();
+  if (text.isEmpty) return null;
+  final reply = await llm.generateText(
+    systemPrompt:
+        'You are a professional subtitle translator. '
+        'Translate the subtitle line from ${workerLanguageBase(sourceLanguage)} '
+        'to ${workerLanguageBase(targetLanguage)}. '
+        'Keep it short and natural, the way it is spoken. '
+        'Reply with only the translated line — no numbering, no quotes, '
+        'no labels, no commentary.',
+    userPrompt: text,
+    temperature: 0.3,
+    maxTokens: 512,
+  );
+  final cleaned = cleanSingleLineReply(reply);
+  return cleaned.isEmpty ? null : cleaned;
+}

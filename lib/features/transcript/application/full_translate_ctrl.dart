@@ -306,16 +306,14 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       for (var i = 0; i < indexes.length; i++) {
         if (!ref.mounted) return null;
         final single = await raceCancel(
-          translateLinesBatch(
+          translateLineAlone(
             llm: engine,
-            lines: <String>[texts[i]],
+            line: texts[i],
             sourceLanguage: sourceLanguage,
             targetLanguage: native,
           ),
         );
-        final text = (single != null && single.isNotEmpty)
-            ? single.first.trim()
-            : '';
+        final text = (single ?? '').trim();
         if (text.isEmpty) {
           _log.warning('per-line translation failed: line=${indexes[i]}');
           return null;

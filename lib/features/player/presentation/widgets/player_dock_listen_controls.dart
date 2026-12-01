@@ -92,13 +92,13 @@ class DockListenControls extends StatelessWidget {
       ],
     );
     final right = Row(
-      mainAxisAlignment: MainAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
       children: [
+        const DockCaptionsCycleButton(),
+        const SizedBox(width: 4),
         DockSpeedButton(rate: playbackRate, onOpen: onSpeed),
         if (!phone) ...[
-          const SizedBox(width: 6),
-          const DockCaptionsCycleButton(),
-          const SizedBox(width: 2),
+          const SizedBox(width: 4),
           const TransportVolumeButton(),
           const SizedBox(width: 2),
           const DockPipButton(),

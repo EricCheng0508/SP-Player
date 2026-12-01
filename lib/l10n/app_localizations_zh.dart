@@ -468,6 +468,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerRailShow => '顯示字幕面板';
 
   @override
+  String get playerRailShowTranslation => '顯示譯文';
+
+  @override
+  String get playerRailHideTranslation => '隱藏譯文';
+
+  @override
   String get settingsTitle => '设置';
 
   @override
@@ -4053,6 +4059,12 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get playerRailShow => '显示字幕面板';
+
+  @override
+  String get playerRailShowTranslation => '显示译文';
+
+  @override
+  String get playerRailHideTranslation => '隐藏译文';
 
   @override
   String get settingsTitle => '设置';

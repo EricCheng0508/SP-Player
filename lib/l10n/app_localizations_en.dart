@@ -488,6 +488,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerRailShow => 'Show subtitles panel';
 
   @override
+  String get playerRailShowTranslation => 'Show translation';
+
+  @override
+  String get playerRailHideTranslation => 'Hide translation';
+
+  @override
   String get settingsTitle => 'Settings';
 
   @override

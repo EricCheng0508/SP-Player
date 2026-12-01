@@ -1,9 +1,10 @@
 /// The player's subtitle rail — the right-hand column of the play page.
 ///
 /// The play page is two independent columns: the left one owns the title bar,
-/// the video and the transport dock; this one owns its own header (subtitles,
-/// more, rail toggle, fullscreen), its caption-mode switch, the scrolling
-/// transcript and a footer with rate / CC / volume / picture-in-picture.
+/// the video and the transport dock; this one owns its own header (the
+/// "Subtitles" title plus track / collapse / fullscreen actions), the
+/// original-vs-bilingual switch, the scrolling transcript, and a footer with
+/// the language direction and the show/hide-translation toggle.
 ///
 /// Being a real column rather than a panel under the left column's chrome is
 /// what lets the transcript run from the very top of the window to the very
@@ -15,17 +16,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:enjoy_player/core/application/app_preferences_provider.dart';
 import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
+import 'package:enjoy_player/core/presentation/language_labels.dart';
+import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_segmented_control.dart';
 import 'package:enjoy_player/core/window/desktop_window.dart';
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
-import 'package:enjoy_player/features/player/application/player_preferences_provider.dart';
-import 'package:enjoy_player/features/player/presentation/widgets/player_dock_primitives.dart';
-import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_captions_pip.dart';
-import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_playback_rate_sheet.dart';
-import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_volume_button.dart';
+import 'package:enjoy_player/features/player/application/player_controller.dart';
+import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
 import 'package:enjoy_player/features/transcript/presentation/subtitle_track_picker_sheet.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_panel.dart';
@@ -34,6 +35,9 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 /// Height of the rail's own header — matches the left column's title bar so
 /// the two columns read as one horizontal band.
 const double kSubtitleRailHeaderHeight = 44;
+
+/// Height of the rail's footer.
+const double kSubtitleRailFooterHeight = 44;
 
 /// Share of the page the rail takes before the user drags it.
 const double kSubtitleRailDefaultShare = 0.28;
@@ -103,34 +107,7 @@ class _SubtitleRailState extends ConsumerState<SubtitleRail> {
             onSubtitles: () => unawaited(_openSubtitles()),
             onToggleRail: widget.onToggleRail,
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: 168,
-                child: EnjoySegmentedControl<bool>(
-                  segments: [
-                    EnjoySegment<bool>(
-                      value: false,
-                      label: l10n.subtitlesCaptionModeOriginal,
-                    ),
-                    EnjoySegment<bool>(
-                      value: true,
-                      label: l10n.subtitlesCaptionModeBoth,
-                    ),
-                  ],
-                  value: translated,
-                  compact: true,
-                  onChanged: (v) => unawaited(
-                    ref
-                        .read(transcriptPanelTranslationProvider.notifier)
-                        .setVisible(v),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          const SubtitleRailCaptionSwitch(),
           Expanded(child: TranscriptPanel(mediaId: widget.mediaId)),
           const _RailFooter(),
         ],
@@ -139,6 +116,7 @@ class _SubtitleRailState extends ConsumerState<SubtitleRail> {
   }
 }
 
+/// Header: `Subtitles` on the left, actions on the right.
 class _RailHeader extends ConsumerWidget {
   const _RailHeader({
     required this.pickerOpen,
@@ -154,33 +132,40 @@ class _RailHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final l10n = AppLocalizations.of(context)!;
+    final tt = Theme.of(context).textTheme;
     final fullscreen = ref.watch(windowFullscreenProvider);
 
     return Container(
       height: kSubtitleRailHeaderHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.only(left: 16, right: 8),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: t.line)),
       ),
       child: Row(
         children: [
+          Text(
+            l10n.subtitlesSectionSubtitles,
+            style: tt.labelLarge?.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: t.ink,
+            ),
+          ),
           const Spacer(),
-          _RailChip(
+          _RailIcon(
             key: const ValueKey('subtitle-rail-subtitles'),
-            icon: EnjoyIcons.subtitles,
-            label: l10n.subtitles,
+            icon: EnjoyIcons.tune,
+            tooltip: l10n.subtitlesPanelTitle,
             busy: pickerOpen,
             onTap: pickerOpen ? null : onSubtitles,
           ),
-          const SizedBox(width: 4),
           _RailIcon(
             key: const ValueKey('subtitle-rail-hide'),
             icon: EnjoyIcons.sidebar,
             tooltip: l10n.playerRailHide,
             onTap: onToggleRail,
           ),
-          if (isDesktop) ...[
-            const SizedBox(width: 4),
+          if (isDesktop)
             _RailIcon(
               key: const ValueKey('subtitle-rail-fullscreen'),
               icon: fullscreen
@@ -193,68 +178,7 @@ class _RailHeader extends ConsumerWidget {
                 ref.read(windowFullscreenProvider.notifier).toggle(),
               ),
             ),
-          ],
         ],
-      ),
-    );
-  }
-}
-
-class _RailChip extends StatelessWidget {
-  const _RailChip({
-    required this.icon,
-    required this.label,
-    required this.busy,
-    required this.onTap,
-    super.key,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool busy;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EnjoyThemeTokens.of(context);
-    return Tooltip(
-      message: label,
-      child: EnjoyPressable(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(t.radiusControl),
-        washColor: t.sunk,
-        child: Container(
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: ShapeDecoration(
-            shape: StadiumBorder(side: BorderSide(color: t.line)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (busy)
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: t.ink3,
-                  ),
-                )
-              else
-                Icon(icon, size: 16, color: t.ink2),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: t.ink,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -265,22 +189,37 @@ class _RailIcon extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.busy = false,
     super.key,
   });
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
     final t = EnjoyThemeTokens.of(context);
+    if (busy) {
+      return const SizedBox(
+        width: 34,
+        height: 34,
+        child: Center(
+          child: SizedBox(
+            width: 15,
+            height: 15,
+            child: CircularProgressIndicator(strokeWidth: 1.6),
+          ),
+        ),
+      );
+    }
     return IconButton(
       tooltip: tooltip,
       icon: Icon(icon, size: 18),
       color: t.ink2,
       style: IconButton.styleFrom(
-        fixedSize: const Size(32, 32),
+        fixedSize: const Size(34, 34),
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(t.radiusControl),
         ),
@@ -290,40 +229,108 @@ class _RailIcon extends StatelessWidget {
   }
 }
 
-/// Rail footer: playback rate, CC, volume and picture-in-picture — the
-/// controls that belong to the reading pane rather than to the video.
+/// Footer: `English → 简体中文` on the left, show/hide translation on the right.
 class _RailFooter extends ConsumerWidget {
   const _RailFooter();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
-    final rate = ref.watch(
-      playerPreferencesCtrlProvider.select((p) => p.playbackRate),
+    final l10n = AppLocalizations.of(context)!;
+    final tt = Theme.of(context).textTheme;
+    final chrome = ref.watch(playerControllerProvider.select(playbackChromeOf));
+    final translated = ref.watch(subtitleTranslationVisibleProvider);
+
+    final source = languageEndonymLabel(chrome?.language);
+    final native = languageEndonymLabel(
+      ref.read(appPreferencesCtrlProvider).valueOrNull?.effectiveNativeLanguage,
     );
+    final direction = source == null || native == null || source == native
+        ? (source ?? native ?? '')
+        : '$source → $native';
+
+    final label = translated
+        ? l10n.playerRailHideTranslation
+        : l10n.playerRailShowTranslation;
+
     return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: kSubtitleRailFooterHeight,
+      padding: const EdgeInsets.only(left: 16, right: 8),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: t.line)),
       ),
       child: Row(
         children: [
-          const Spacer(),
-          DockSpeedButton(
-            rate: rate,
-            onOpen: (anchor) => unawaited(
-              showPlaybackRatePicker(
-                context: context,
-                ref: ref,
-                anchor: anchor,
+          Expanded(
+            child: Text(
+              direction,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: tt.bodySmall?.copyWith(fontSize: 12.5, color: t.ink3),
+            ),
+          ),
+          Tooltip(
+            message: label,
+            child: EnjoyPressable(
+              key: const ValueKey('subtitle-rail-toggle-translation'),
+              onTap: () => unawaited(
+                ref
+                    .read(transcriptPanelTranslationProvider.notifier)
+                    .setVisible(!translated),
+              ),
+              borderRadius: BorderRadius.circular(t.radiusControl),
+              washColor: t.sunk,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(EnjoyIcons.translate, size: 15, color: t.ink2),
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: tt.labelMedium?.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: t.ink2,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          const DockCaptionsCycleButton(),
-          const TransportVolumeButton(),
-          const DockPipButton(),
         ],
+      ),
+    );
+  }
+}
+
+/// The rail's 原文 / 双语 switch: two equal halves across the full rail
+/// width, matching the play page design.
+class SubtitleRailCaptionSwitch extends ConsumerWidget {
+  const SubtitleRailCaptionSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final translated = ref.watch(subtitleTranslationVisibleProvider);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      child: EnjoySegmentedControl<bool>(
+        segments: [
+          EnjoySegment<bool>(
+            value: false,
+            label: l10n.subtitlesCaptionModeOriginal,
+          ),
+          EnjoySegment<bool>(value: true, label: l10n.subtitlesCaptionModeBoth),
+        ],
+        value: translated,
+        compact: true,
+        expand: true,
+        onChanged: (v) => unawaited(
+          ref.read(transcriptPanelTranslationProvider.notifier).setVisible(v),
+        ),
       ),
     );
   }

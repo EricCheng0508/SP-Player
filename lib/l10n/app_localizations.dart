@@ -951,6 +951,18 @@ abstract class AppLocalizations {
   /// **'Show subtitles panel'**
   String get playerRailShow;
 
+  /// Rail footer button that reveals the translation column in the transcript list.
+  ///
+  /// In en, this message translates to:
+  /// **'Show translation'**
+  String get playerRailShowTranslation;
+
+  /// Rail footer button that hides the translation column in the transcript list.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide translation'**
+  String get playerRailHideTranslation;
+
   /// No description provided for @settingsTitle.
   ///
   /// In en, this message translates to:

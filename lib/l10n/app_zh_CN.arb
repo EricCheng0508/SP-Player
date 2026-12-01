@@ -217,6 +217,14 @@
   "@playerRailShow": {
     "description": "Tooltip of the button that brings the right-hand subtitle column back."
   },
+  "playerRailShowTranslation": "显示译文",
+  "@playerRailShowTranslation": {
+    "description": "Rail footer button that reveals the translation column in the transcript list."
+  },
+  "playerRailHideTranslation": "隐藏译文",
+  "@playerRailHideTranslation": {
+    "description": "Rail footer button that hides the translation column in the transcript list."
+  },
   "settingsTitle": "设置",
   "importMedia": "导入媒体",
   "importingMedia": "正在导入媒体…",

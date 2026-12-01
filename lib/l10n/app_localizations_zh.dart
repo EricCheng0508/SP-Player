@@ -584,15 +584,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transcriptEmptyExtract => '提取';
 
   @override
-  String get transcriptEmptyAlign => '对齐已有字幕 / 台本';
-
-  @override
-  String get transcriptAlignNotInstalled => '对齐组件未安装，请到「设置 → 本地组件」安装';
-
-  @override
-  String get transcriptAlignPipelinePending => '已检测到对齐组件，词级对齐将随下一个组件包发布';
-
-  @override
   String get transcriptEmptyAddSubtitle => '添加字幕';
 
   @override
@@ -3571,15 +3562,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiServicesSynthesisNote => '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。';
 
   @override
-  String get aiComponentsOptionalGroupTitle => '可选增强组件';
-
-  @override
-  String get aiComponentsOptionalGroupSummary => '人声分离 · 台本对齐——可选组件，不装不影响识别';
-
-  @override
-  String get aiComponentsUnavailable => '暂不可安装';
-
-  @override
   String get aiComponentsAsrRuntimeNote => '离线字幕识别运行时（faster-whisper）';
 
   @override
@@ -4164,15 +4146,6 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get transcriptEmptyExtract => '提取';
-
-  @override
-  String get transcriptEmptyAlign => '对齐已有字幕 / 台本';
-
-  @override
-  String get transcriptAlignNotInstalled => '对齐组件未安装，请到「设置 → 本地组件」安装';
-
-  @override
-  String get transcriptAlignPipelinePending => '已检测到对齐组件，词级对齐将随下一个组件包发布';
 
   @override
   String get transcriptEmptyAddSubtitle => '添加字幕';
@@ -6798,15 +6771,6 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get aiServicesSynthesisNote => '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。';
-
-  @override
-  String get aiComponentsOptionalGroupTitle => '可选增强组件';
-
-  @override
-  String get aiComponentsOptionalGroupSummary => '人声分离 · 台本对齐——可选组件，不装不影响识别';
-
-  @override
-  String get aiComponentsUnavailable => '暂不可安装';
 
   @override
   String get aiComponentsAsrRuntimeNote => '离线字幕识别运行时（faster-whisper）';

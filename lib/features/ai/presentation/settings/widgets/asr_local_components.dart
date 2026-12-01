@@ -529,7 +529,7 @@ class _ComponentUnitRow extends ConsumerWidget {
                 )
               else if (!installable)
                 Text(
-                  l10n.aiComponentsUnavailable,
+                  l10n.localComponentNotPublished,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

@@ -1179,24 +1179,6 @@ abstract class AppLocalizations {
   /// **'Extract'**
   String get transcriptEmptyExtract;
 
-  /// Empty state: align an already-correct SRT/TXT to this media's timeline instead of re-recognizing (ADR-0106).
-  ///
-  /// In en, this message translates to:
-  /// **'Align existing subtitles / script'**
-  String get transcriptEmptyAlign;
-
-  /// Align entry blocked: CTC aligner components missing.
-  ///
-  /// In en, this message translates to:
-  /// **'Alignment components are not installed — install them in Settings → Local components'**
-  String get transcriptAlignNotInstalled;
-
-  /// Align entry placeholder while the CTC pipeline ships (P1).
-  ///
-  /// In en, this message translates to:
-  /// **'Alignment components detected — word-level alignment lands in the next component release'**
-  String get transcriptAlignPipelinePending;
-
   /// No description provided for @transcriptEmptyAddSubtitle.
   ///
   /// In en, this message translates to:
@@ -6752,24 +6734,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.'**
   String get aiServicesSynthesisNote;
-
-  /// No description provided for @aiComponentsOptionalGroupTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Optional add-ons'**
-  String get aiComponentsOptionalGroupTitle;
-
-  /// No description provided for @aiComponentsOptionalGroupSummary.
-  ///
-  /// In en, this message translates to:
-  /// **'Vocal separation · transcript alignment — optional; recognition works without them'**
-  String get aiComponentsOptionalGroupSummary;
-
-  /// No description provided for @aiComponentsUnavailable.
-  ///
-  /// In en, this message translates to:
-  /// **'Cannot be installed yet'**
-  String get aiComponentsUnavailable;
 
   /// No description provided for @aiComponentsAsrRuntimeNote.
   ///

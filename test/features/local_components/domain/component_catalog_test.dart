@@ -164,9 +164,5 @@ void main() {
       specOf(ComponentKind.asrModel).installDirName,
       'asr-models/large-v3-turbo',
     );
-    expect(
-      specOf(ComponentKind.ctcAlignerModel).installDirName,
-      'asr-models/omniasr-ctc-300m',
-    );
   });
 }

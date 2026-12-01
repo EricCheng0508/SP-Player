@@ -91,14 +91,14 @@ void main() {
       final rows = componentUnitRowBuildCount;
       final sections = componentSectionBuildCount;
       reportProgress(
-        ComponentKind.vocalSeparation,
+        ComponentKind.asrModel,
         ComponentDownloadPhase.downloading,
         receivedBytes: 4096,
         totalBytes: 8192,
       );
       await tester.pump();
       reportProgress(
-        ComponentKind.vocalSeparation,
+        ComponentKind.asrModel,
         ComponentDownloadPhase.downloading,
         receivedBytes: 8192,
         totalBytes: 8192,
@@ -134,29 +134,14 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
   });
 
-  testWidgets(
-    'unavailable optional packs state it and offer no install or import action',
-    (tester) async {
-      final l10n = await pumpSection(
-        tester,
-        const AsrLocalComponents(
-          kinds: [
-            ComponentKind.vocalSeparation,
-            ComponentKind.ctcAlignerRuntime,
-            ComponentKind.ctcAlignerModel,
-          ],
-          allowArchiveImport: true,
-        ),
-      );
-
-      expect(find.text(l10n.aiComponentsUnavailable), findsNWidgets(2));
-      expect(find.text(l10n.localComponentDownload), findsNothing);
-      expect(find.text(l10n.localComponentResume), findsNothing);
-      expect(find.text(l10n.retry), findsNothing);
-      expect(find.text(l10n.liveEngineImportZip), findsNothing);
-      expect(find.byType(FilledButton), findsNothing);
-    },
-  );
+  test('the catalog no longer ships unpublished optional packs', () {
+    // Vocal separation and transcript alignment never had a released engine
+    // pack, so they were removed rather than shown as "cannot be installed".
+    final kinds = kComponentSpecs.map((spec) => spec.kind).toSet();
+    expect(kinds.contains(ComponentKind.asrRuntime), isTrue);
+    expect(kinds.contains(ComponentKind.mtRuntime), isTrue);
+    expect(kComponentSpecs.where((spec) => !spec.available), isEmpty);
+  });
 
   testWidgets('speech rows state the engine each component actually serves', (
     tester,

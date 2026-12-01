@@ -28,15 +28,6 @@ enum ComponentKind {
 
   /// Qwen3-ForcedAligner-Ultra checkpoint and local head.
   qwenAlignerModel,
-
-  /// HTDemucs v4 vocal separation (optional pre-ASR BGM/noise removal).
-  vocalSeparation,
-
-  /// CTC forced aligner engine — transcript matching (ADR-0106 §4, P1).
-  ctcAlignerRuntime,
-
-  /// omniASR-CTC-300M-v2 weights for transcript matching (P1).
-  ctcAlignerModel,
 }
 
 /// One downloadable file of a [ComponentSpec].
@@ -323,74 +314,6 @@ const kComponentSpecs = <ComponentSpec>[
     uiGroupSizeHint: '约 5.75 GB',
     files: _qwenAlignerFiles,
     sizeHint: '约 1.85 GB',
-  ),
-  ComponentSpec(
-    kind: ComponentKind.vocalSeparation,
-    displayName: '人声分离 HTDemucs',
-    installDirName: 'vocal-separation',
-    host: kComponentsReleaseBaseV2,
-    extract: true,
-    archiveEntry: 'sp-demucs-server.exe',
-    optional: true,
-    available: false,
-    files: [
-      // TODO(components-v2): engine pack (demucs-wgpu + weights, ~84 MB).
-      ComponentFile(
-        remotePath: 'sp-demucs-windows-x64.zip',
-        relativePath: 'sp-demucs-windows-x64.zip',
-        minBytes: 60 * 1024 * 1024,
-      ),
-    ],
-    sizeHint: '约 0.1 GB',
-  ),
-  // --- Transcript matching (P1): CTC aligner engine + omniASR weights.
-  ComponentSpec(
-    kind: ComponentKind.ctcAlignerRuntime,
-    displayName: '台本对齐引擎',
-    installDirName: 'ctc-aligner',
-    host: kComponentsReleaseBaseV2,
-    extract: true,
-    archiveEntry: 'sp-ctc-aligner.exe',
-    optional: true,
-    available: false,
-    uiGroupId: 'ctcAligner',
-    uiGroupLabel: '台本对齐',
-    uiGroupSizeHint: '约 1.4 GB',
-    uiGroupNote: '已有校对稿的 SRT/TXT 直接对齐出词级时间轴，文字 100% 准确',
-    files: [
-      // TODO(components-v2): ctc-forced-aligner-wgpu engine pack.
-      ComponentFile(
-        remotePath: 'sp-ctc-aligner-windows-x64.zip',
-        relativePath: 'sp-ctc-aligner-windows-x64.zip',
-        minBytes: 15 * 1024 * 1024,
-      ),
-    ],
-    sizeHint: '约 0.1 GB',
-  ),
-  ComponentSpec(
-    kind: ComponentKind.ctcAlignerModel,
-    displayName: '台本对齐模型 omniASR-CTC-300M',
-    installDirName: 'asr-models/omniasr-ctc-300m',
-    host: kModelScope,
-    optional: true,
-    uiGroupId: 'ctcAligner',
-    uiGroupLabel: '台本对齐',
-    uiGroupSizeHint: '约 1.4 GB',
-    uiGroupNote: '已有校对稿的 SRT/TXT 直接对齐出词级时间轴，文字 100% 准确',
-    files: [
-      // TODO(components-v2): pin the exact ModelScope repo path at build time.
-      ComponentFile(
-        remotePath: 'OneAsr/omniASR-CTC-300M-v2-hf/resolve/main/model.onnx',
-        relativePath: 'model.onnx',
-        minBytes: 1200 * 1024 * 1024 ~/ 1,
-      ),
-      ComponentFile(
-        remotePath: 'OneAsr/omniASR-CTC-300M-v2-hf/resolve/main/tokenizer.json',
-        relativePath: 'tokenizer.json',
-        minBytes: 256 * 1024,
-      ),
-    ],
-    sizeHint: '约 1.3 GB',
   ),
   ComponentSpec(
     kind: ComponentKind.mtRuntime,

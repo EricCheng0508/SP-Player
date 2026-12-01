@@ -21,13 +21,7 @@ class LocalComponentsSectionBody extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const AsrLocalComponents(
-            kinds: [
-              ComponentKind.mtRuntime,
-              ComponentKind.mtModel,
-              ComponentKind.vocalSeparation,
-              ComponentKind.ctcAlignerRuntime,
-              ComponentKind.ctcAlignerModel,
-            ],
+            kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
             allowArchiveImport: true,
           ),
         ],

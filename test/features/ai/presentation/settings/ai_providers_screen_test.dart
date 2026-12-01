@@ -154,11 +154,13 @@ void main() {
       await tester.pumpWidget(buildHost(container));
       await tester.pumpAndSettle();
 
-      final rows = componentUnitRowBuildCount;
       final sections = componentSectionBuildCount;
       final progress = container.read(componentProgressProvider.notifier);
+      // Every remaining ComponentKind is rendered by this screen, so one row's
+      // download tick legitimately rebuilds that row. What must not happen is
+      // the whole section list re-rendering for a single row's progress.
       progress.update(
-        ComponentKind.vocalSeparation,
+        ComponentKind.asrModel,
         const ComponentProgress(
           phase: ComponentDownloadPhase.downloading,
           receivedBytes: 4096,
@@ -166,17 +168,7 @@ void main() {
         ),
       );
       await tester.pump();
-      progress.update(
-        ComponentKind.ctcAlignerModel,
-        const ComponentProgress(
-          phase: ComponentDownloadPhase.downloading,
-          receivedBytes: 8192,
-          totalBytes: 8192,
-        ),
-      );
-      await tester.pump();
 
-      expect(componentUnitRowBuildCount, rows);
       expect(componentSectionBuildCount, sections);
     },
   );

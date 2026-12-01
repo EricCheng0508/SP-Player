@@ -25,7 +25,6 @@ import 'package:enjoy_player/features/transcript/application/transcript_search_c
 import 'package:enjoy_player/features/transcript/presentation/dictate_hint_pill.dart';
 import 'package:enjoy_player/features/transcript/application/dictate_hint_visibility.dart';
 import 'package:enjoy_player/features/transcript/presentation/import_subtitle_file.dart';
-import 'package:enjoy_player/features/transcript/presentation/transcript_align_entry.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_empty_state.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_embedded_extract.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_scrollable_list.dart';
@@ -201,14 +200,10 @@ class _TranscriptPanelState extends ConsumerState<TranscriptPanel> {
                             .read(transcriptFetchCtrlProvider(mediaId).notifier)
                             .refreshFromCloud()
                       : null,
-                  onAlign: showLocalActions
-                      ? () => alignExistingScript(context, ref, mediaId)
-                      : null,
                   showImportButton: showLocalActions,
                   showExtractButton: showExtractButton,
                   showGenerateButton: showLocalActions,
                   showFetchYoutubeButton: isYoutube,
-                  showAlignButton: showLocalActions,
                 );
               }
               final list = TranscriptTypefaceScope(

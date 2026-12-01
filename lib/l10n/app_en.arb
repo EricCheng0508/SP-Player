@@ -272,18 +272,6 @@
   "noTranscriptHint": "Add a subtitle file, extract embedded captions, or create an AI transcript.",
   "noTranscriptHintRemote": "Cloud captions load automatically when available. Open the CC menu to refresh.",
   "transcriptEmptyExtract": "Extract",
-  "transcriptEmptyAlign": "Align existing subtitles / script",
-  "@transcriptEmptyAlign": {
-    "description": "Empty state: align an already-correct SRT/TXT to this media's timeline instead of re-recognizing (ADR-0106)."
-  },
-  "transcriptAlignNotInstalled": "Alignment components are not installed — install them in Settings → Local components",
-  "@transcriptAlignNotInstalled": {
-    "description": "Align entry blocked: CTC aligner components missing."
-  },
-  "transcriptAlignPipelinePending": "Alignment components detected — word-level alignment lands in the next component release",
-  "@transcriptAlignPipelinePending": {
-    "description": "Align entry placeholder while the CTC pipeline ships (P1)."
-  },
   "transcriptEmptyAddSubtitle": "Add subtitle",
   "transcriptEmptyGenerate": "AI transcript",
   "subtitlesImportLanguageTitle": "Subtitle language",
@@ -2504,9 +2492,6 @@
   "aiServicesTitle": "Speech services (recognition and synthesis)",
   "aiServicesSubtitle": "Offline subtitles are transcribed with Whisper large-v3-turbo; live captions use Qwen ASR; local scoring also needs the Qwen aligner model",
   "aiServicesSynthesisNote": "Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.",
-  "aiComponentsOptionalGroupTitle": "Optional add-ons",
-  "aiComponentsOptionalGroupSummary": "Vocal separation · transcript alignment — optional; recognition works without them",
-  "aiComponentsUnavailable": "Cannot be installed yet",
   "aiComponentsAsrRuntimeNote": "Offline subtitle recognition runtime (faster-whisper)",
   "aiComponentsAsrModelNote": "Offline subtitle recognition model · Whisper large-v3-turbo",
   "aiComponentsQwenAsrNote": "Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model",

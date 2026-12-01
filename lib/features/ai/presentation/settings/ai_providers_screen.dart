@@ -226,7 +226,6 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                 ),
                 const SizedBox(height: 12),
                 const LiveEngineSelector(),
-                const _OptionalComponentsGroup(),
                 const SizedBox(height: 6),
                 Text(
                   l10n.aiServicesSynthesisNote,
@@ -323,117 +322,6 @@ class _LocalOnlySection extends StatelessWidget {
         SizedBox(height: t.space12),
         child,
       ],
-    );
-  }
-}
-
-/// Collapsible "可选增强组件" group — optional engines (vocal separation,
-/// transcript matching) that don't affect recognition when absent. Collapsed
-/// by default so the required rows stay the visual focus.
-class _OptionalComponentsGroup extends StatefulWidget {
-  const _OptionalComponentsGroup();
-
-  @override
-  State<_OptionalComponentsGroup> createState() =>
-      _OptionalComponentsGroupState();
-}
-
-class _OptionalComponentsGroupState extends State<_OptionalComponentsGroup> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final t = EnjoyThemeTokens.of(context);
-    final tt = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
-
-    return Container(
-      margin: const EdgeInsets.only(top: 4),
-      decoration: ShapeDecoration(
-        color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(t.radiusTile),
-          side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          EnjoyPressable(
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  AnimatedRotation(
-                    turns: _expanded ? 0.25 : 0,
-                    duration: const Duration(milliseconds: 180),
-                    child: Icon(
-                      EnjoyIcons.chevronRight,
-                      size: 16,
-                      color: t.ink3,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.aiComponentsOptionalGroupTitle,
-                    style: tt.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: t.ink,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cs.primaryContainer.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '2',
-                      style: tt.labelSmall?.copyWith(
-                        fontSize: 11,
-                        color: cs.onPrimaryContainer,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.aiComponentsOptionalGroupSummary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: tt.bodySmall?.copyWith(color: t.ink3),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Divider(height: 1, color: t.line),
-                  const AsrLocalComponents(
-                    kinds: [
-                      ComponentKind.vocalSeparation,
-                      ComponentKind.ctcAlignerRuntime,
-                      ComponentKind.ctcAlignerModel,
-                    ],
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
     );
   }
 }

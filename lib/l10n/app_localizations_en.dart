@@ -609,17 +609,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get transcriptEmptyExtract => 'Extract';
 
   @override
-  String get transcriptEmptyAlign => 'Align existing subtitles / script';
-
-  @override
-  String get transcriptAlignNotInstalled =>
-      'Alignment components are not installed — install them in Settings → Local components';
-
-  @override
-  String get transcriptAlignPipelinePending =>
-      'Alignment components detected — word-level alignment lands in the next component release';
-
-  @override
   String get transcriptEmptyAddSubtitle => 'Add subtitle';
 
   @override
@@ -3764,16 +3753,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get aiServicesSynthesisNote =>
       'Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.';
-
-  @override
-  String get aiComponentsOptionalGroupTitle => 'Optional add-ons';
-
-  @override
-  String get aiComponentsOptionalGroupSummary =>
-      'Vocal separation · transcript alignment — optional; recognition works without them';
-
-  @override
-  String get aiComponentsUnavailable => 'Cannot be installed yet';
 
   @override
   String get aiComponentsAsrRuntimeNote =>

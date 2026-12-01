@@ -38,36 +38,17 @@ import 'package:enjoy_player/features/ai/domain/speech_byok_kind.dart';
 
 part 'ai_capability_providers.g.dart';
 
-bool whisperComponentsInstalled() {
-  try {
-    final store = ComponentStore(rootOverride: null);
-    return store.isInstalled(specOf(ComponentKind.asrRuntime)) &&
-        store.isInstalled(specOf(ComponentKind.asrModel));
-  } on Object {
-    return false;
-  }
-}
-
 AsrCapability resolveAsrCapability(Ref ref, AIServiceConfig config) {
   switch (config.provider) {
     case AIProvider.byok:
       final speechByok = config.speechByok;
       if (speechByok == null) {
-        // Whisper large-v3-turbo wins whenever its components are installed:
-        // it decodes the whole clip in one pass with its own token timings,
-        // where the Qwen path chunks the audio and then re-runs a forced
-        // aligner that fails on real recordings. Qwen stays as the fallback so
-        // an install without Whisper still transcribes instead of erroring.
-        if (Platform.isWindows && whisperComponentsInstalled()) {
-          return LocalSubgenAsrCapability(
-            httpClient: ref.read(httpClientProvider),
-          );
-        }
-        if (Platform.isWindows) {
-          return LocalQwenAsrCapability(
-            resolveService: () => ref.read(qwenAsrServiceProvider.future),
-          );
-        }
+        // Offline subtitles are Whisper large-v3-turbo only. The Qwen path was
+        // dropped after measuring the result: its 60 s chunks are treated as
+        // one sentence each, so every subtitle line became a 60 s paragraph
+        // (see asr_segmentation_quality_test). When the components are missing
+        // the capability answers with an actionable install message instead of
+        // silently degrading to a worse engine.
         return LocalSubgenAsrCapability(
           httpClient: ref.read(httpClientProvider),
         );

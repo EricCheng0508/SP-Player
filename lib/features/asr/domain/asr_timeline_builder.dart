@@ -52,7 +52,12 @@ List<TranscriptLine> buildAsrTranscriptLines({
   }
 
   final segments = result.segments;
-  result.validateRequiredWordTimings();
+  // Only the Qwen sidecar guarantees strictly monotonic word timings. Whisper
+  // words arrive with their own cross-attention timings and can be slightly
+  // out of order, which must not fail an otherwise good transcript.
+  if (result.requiresWordTimings) {
+    result.validateRequiredWordTimings();
+  }
   if (segments != null && segments.isNotEmpty) {
     final firstWithWords = segments
         .where((s) => s.words != null && s.words!.isNotEmpty)

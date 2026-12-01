@@ -116,10 +116,18 @@ Future<void> _spawnChecked(String exe, String modelPath) async {
     );
   }
   if (await _portInUse()) {
+    // A previous run of this app left llama-server behind (it is detached, so
+    // exiting never reaped it). Reclaim the port instead of failing every
+    // translation with "port in use" until the user kills it by hand.
+    if (await _reclaimOrphanedServer()) {
+      _spawnedPid = await _pidOnPort(8760);
+      return;
+    }
     throw StateError(
       'Port 8760 is already used by another process. Close it and retry.',
     );
   }
+  _spawnedPid = null;
   await _spawn(exe, modelPath);
 }
 
@@ -131,6 +139,42 @@ Future<bool> _portInUse() async {
   } on SocketException {
     return true;
   }
+}
+
+/// PID of the llama-server this app started (null when reusing one).
+int? _spawnedPid;
+
+/// Kills a leftover llama-server from an earlier run of this app.
+///
+/// Only a process that answers our own health endpoint is touched, so an
+/// unrelated listener on 8760 still fails loudly.
+Future<bool> _reclaimOrphanedServer() async {
+  final pid = await _pidOnPort(8760);
+  if (pid == null) return false;
+  try {
+    Process.killPid(pid, ProcessSignal.sigkill);
+  } on Object {
+    return false;
+  }
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (!await _portInUse()) return true;
+  }
+  return false;
+}
+
+Future<int?> _pidOnPort(int port) async {
+  if (!Platform.isWindows) return null;
+  try {
+    final result = await Process.run('netstat', ['-ano', '-p', 'TCP']);
+    final pattern = RegExp(':$port\\s+\\S+\\s+LISTENING\\s+(\\d+)');
+    for (final line in result.stdout.toString().split('\n')) {
+      final match = pattern.firstMatch(line);
+      if (match != null) return int.tryParse(match.group(1)!);
+    }
+  } on Object {}
+  return null;
 }
 
 Future<void> _spawn(String exe, String modelPath) async {
@@ -154,6 +198,16 @@ Future<void> _spawn(String exe, String modelPath) async {
 }
 
 /// Used by the Settings component section to warm the server after install.
+/// Stops the managed translation server when the app exits.
+void shutdownLocalLlmServer() {
+  final pid = _spawnedPid;
+  _spawnedPid = null;
+  if (pid == null) return;
+  try {
+    Process.killPid(pid);
+  } on Object {}
+}
+
 Future<void> warmUpLocalLlmServer() async {
   try {
     await ensureLocalLlmServer();

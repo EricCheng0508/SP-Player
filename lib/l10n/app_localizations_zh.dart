@@ -3480,6 +3480,117 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get localComponentNotPublished => '暂未发布';
+
+  @override
+  String get transcriptReturnToCurrent => '回到当前行';
+
+  @override
+  String get cloudProtocolLabel => 'API 协议';
+
+  @override
+  String get cloudProtocolCustom => '自定义';
+
+  @override
+  String get cloudProtocolOpenAi => 'OpenAI 兼容';
+
+  @override
+  String get cloudProtocolAnthropic => 'Anthropic 兼容';
+
+  @override
+  String get cloudProtocolGoogle => 'Google Gemini 兼容';
+
+  @override
+  String get cloudProtocolEndpointHint => '请选择端点支持的协议。预设填入默认值，端点和模型仍可自定义。';
+
+  @override
+  String get cloudProtocolQueryUnsupported => '此端点无法可靠地查询模型列表，请手动填写模型 ID。';
+
+  @override
+  String get cloudProtocolQueryEmpty => '端点未返回兼容的对话模型，请手动填写模型 ID。';
+
+  @override
+  String get cloudProtocolQueryTimeout => '模型查询超时，请检查端点或网络。';
+
+  @override
+  String cloudProtocolQueryHttp(int statusCode) {
+    return '模型查询失败（HTTP $statusCode），请检查端点、协议和密钥。';
+  }
+
+  @override
+  String get cloudProtocolQueryFailed => '无法查询模型，请检查端点、协议、密钥和网络。';
+
+  @override
+  String get liveTranslationOff => '翻译：已关闭';
+
+  @override
+  String get liveTranslationChecking => '翻译：正在读取配置…';
+
+  @override
+  String get liveTranslationNotConfigured => '翻译：未配置';
+
+  @override
+  String get liveTranslationConfigFailed => '翻译：配置读取失败';
+
+  @override
+  String get liveTranslationLocalReady => '翻译：本地配置就绪';
+
+  @override
+  String get liveTranslationRemoteReady => '翻译：远程配置就绪';
+
+  @override
+  String get liveTranslationRequesting => '翻译：正在请求…';
+
+  @override
+  String get liveTranslationFailed => '翻译失败';
+
+  @override
+  String get liveTranslationRetry => '重试翻译';
+
+  @override
+  String get liveTranslationToggle => '翻译';
+
+  @override
+  String get liveTranslationOriginalOnly => '关闭后仅显示原文';
+
+  @override
+  String liveTranslationLineCount(int count) {
+    return '$count 句字幕';
+  }
+
+  @override
+  String get liveLatencyEstimate => '字幕延迟估计为 1–3 秒；随设备和语音变化，并非实时测量。';
+
+  @override
+  String get aiServicesTitle => '语音服务（识别与合成）';
+
+  @override
+  String get aiServicesSubtitle =>
+      '离线字幕用 Whisper large-v3-turbo 识别；实时字幕用千问识别；本地打分还需要千问对齐模型';
+
+  @override
+  String get aiServicesSynthesisNote => '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。';
+
+  @override
+  String get aiComponentsOptionalGroupTitle => '可选增强组件';
+
+  @override
+  String get aiComponentsOptionalGroupSummary => '人声分离 · 台本对齐——可选组件，不装不影响识别';
+
+  @override
+  String get aiComponentsUnavailable => '暂不可安装';
+
+  @override
+  String get aiComponentsAsrRuntimeNote => '离线字幕识别运行时（faster-whisper）';
+
+  @override
+  String get aiComponentsAsrModelNote => '离线字幕识别模型 · Whisper large-v3-turbo';
+
+  @override
+  String get aiComponentsQwenAsrNote => '实时字幕识别（Qwen3-ASR）；本地打分还需要千问对齐模型';
+
+  @override
+  String get aiComponentsLocalTranslationNote =>
+      '离线翻译 · llama-server + TranslateGemma 4B';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -6598,4 +6709,115 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get localComponentNotPublished => '暂未发布';
+
+  @override
+  String get transcriptReturnToCurrent => '回到当前行';
+
+  @override
+  String get cloudProtocolLabel => 'API 协议';
+
+  @override
+  String get cloudProtocolCustom => '自定义';
+
+  @override
+  String get cloudProtocolOpenAi => 'OpenAI 兼容';
+
+  @override
+  String get cloudProtocolAnthropic => 'Anthropic 兼容';
+
+  @override
+  String get cloudProtocolGoogle => 'Google Gemini 兼容';
+
+  @override
+  String get cloudProtocolEndpointHint => '请选择端点支持的协议。预设填入默认值，端点和模型仍可自定义。';
+
+  @override
+  String get cloudProtocolQueryUnsupported => '此端点无法可靠地查询模型列表，请手动填写模型 ID。';
+
+  @override
+  String get cloudProtocolQueryEmpty => '端点未返回兼容的对话模型，请手动填写模型 ID。';
+
+  @override
+  String get cloudProtocolQueryTimeout => '模型查询超时，请检查端点或网络。';
+
+  @override
+  String cloudProtocolQueryHttp(int statusCode) {
+    return '模型查询失败（HTTP $statusCode），请检查端点、协议和密钥。';
+  }
+
+  @override
+  String get cloudProtocolQueryFailed => '无法查询模型，请检查端点、协议、密钥和网络。';
+
+  @override
+  String get liveTranslationOff => '翻译：已关闭';
+
+  @override
+  String get liveTranslationChecking => '翻译：正在读取配置…';
+
+  @override
+  String get liveTranslationNotConfigured => '翻译：未配置';
+
+  @override
+  String get liveTranslationConfigFailed => '翻译：配置读取失败';
+
+  @override
+  String get liveTranslationLocalReady => '翻译：本地配置就绪';
+
+  @override
+  String get liveTranslationRemoteReady => '翻译：远程配置就绪';
+
+  @override
+  String get liveTranslationRequesting => '翻译：正在请求…';
+
+  @override
+  String get liveTranslationFailed => '翻译失败';
+
+  @override
+  String get liveTranslationRetry => '重试翻译';
+
+  @override
+  String get liveTranslationToggle => '翻译';
+
+  @override
+  String get liveTranslationOriginalOnly => '关闭后仅显示原文';
+
+  @override
+  String liveTranslationLineCount(int count) {
+    return '$count 句字幕';
+  }
+
+  @override
+  String get liveLatencyEstimate => '字幕延迟估计为 1–3 秒；随设备和语音变化，并非实时测量。';
+
+  @override
+  String get aiServicesTitle => '语音服务（识别与合成）';
+
+  @override
+  String get aiServicesSubtitle =>
+      '离线字幕用 Whisper large-v3-turbo 识别；实时字幕用千问识别；本地打分还需要千问对齐模型';
+
+  @override
+  String get aiServicesSynthesisNote => '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。';
+
+  @override
+  String get aiComponentsOptionalGroupTitle => '可选增强组件';
+
+  @override
+  String get aiComponentsOptionalGroupSummary => '人声分离 · 台本对齐——可选组件，不装不影响识别';
+
+  @override
+  String get aiComponentsUnavailable => '暂不可安装';
+
+  @override
+  String get aiComponentsAsrRuntimeNote => '离线字幕识别运行时（faster-whisper）';
+
+  @override
+  String get aiComponentsAsrModelNote => '离线字幕识别模型 · Whisper large-v3-turbo';
+
+  @override
+  String get aiComponentsQwenAsrNote => '实时字幕识别（Qwen3-ASR）；本地打分还需要千问对齐模型';
+
+  @override
+  String get aiComponentsLocalTranslationNote =>
+      '离线翻译 · llama-server + TranslateGemma 4B';
 }

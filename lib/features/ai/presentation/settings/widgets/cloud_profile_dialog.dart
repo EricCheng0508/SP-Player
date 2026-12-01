@@ -10,7 +10,6 @@ import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_modal.dart';
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/data/api/api_client_provider.dart';
@@ -26,6 +25,7 @@ import 'package:enjoy_player/features/ai/presentation/settings/byok_validation_m
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:enjoy_player/features/ai/data/cloud_profiles_repository.dart';
 import 'package:enjoy_player/features/ai/domain/cloud_profile.dart';
+import 'package:enjoy_player/features/ai/domain/llm_api_spec.dart';
 
 /// Result of the picker: the chosen profile and an optionally entered key.
 class CloudProfileSelection {
@@ -78,9 +78,9 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
   CloudLlmProfile? _editingLlm;
   bool _formOpen = false;
 
-  // Form state
   CloudVendor _vendor = CloudVendor.openAiCompatible;
   String? _presetId = 'openai';
+  LlmApiSpec _apiSpec = LlmApiSpec.openAiCompatible;
   final _endpoint = TextEditingController();
   final _region = TextEditingController();
   final _key = TextEditingController();
@@ -89,7 +89,6 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
   final _llmModel = TextEditingController(text: 'gpt-4o-mini');
   final _name = TextEditingController();
 
-  // Fetched model list ("拉取模型" against the endpoint's /models).
   bool _fetchingModels = false;
   int _modelFetchGeneration = 0;
   List<String> _fetchedModels = const [];
@@ -140,14 +139,15 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
       _editingSpeech = null;
       _editingLlm = null;
       _vendor = CloudVendor.openAiCompatible;
-      _presetId = 'openai';
-      _endpoint.clear();
+      _presetId = llmPresets.first.id;
+      _apiSpec = llmPresets.first.apiSpec;
+      _endpoint.text = widget.speech ? '' : llmPresets.first.baseUrl;
       _region.clear();
       _key.clear();
       _name.clear();
       _asrModel.text = 'whisper-1';
       _ttsModel.text = 'tts-1';
-      _llmModel.text = 'gpt-4o-mini';
+      _llmModel.text = llmPresets.first.model;
       _resetModelFetch();
     });
   }
@@ -170,12 +170,20 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
   }
 
   void _openEditLlm(CloudLlmProfile p) {
+    final owner = ref
+        .read(cloudLlmConfigStateProvider)
+        .value
+        ?.keyOwnerFor(cloudLlmProfileBaseUrl(p));
     setState(() {
       _formOpen = true;
       _editingLlm = p;
       _editingSpeech = null;
       _vendor = p.vendor;
-      _presetId = null;
+      _presetId =
+          p.presetId ??
+          (p.apiSpec == null ? owner?.presetId : null) ??
+          'custom';
+      _apiSpec = p.apiSpec ?? owner?.apiSpec ?? LlmApiSpec.openAiCompatible;
       _endpoint.text = p.endpoint;
       _region.text = p.region;
       _name.text = p.name;
@@ -188,7 +196,8 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
   void _applyPreset(LlmPreset preset) {
     setState(() {
       _presetId = preset.id;
-      _endpoint.text = preset.endpoint;
+      _apiSpec = preset.apiSpec;
+      _endpoint.text = preset.id == 'azureOpenAi' ? '' : preset.baseUrl;
       _llmModel.text = preset.model;
       _vendor = preset.id == 'azureOpenAi'
           ? CloudVendor.azure
@@ -197,14 +206,17 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
     });
   }
 
-  /// Queries `{endpoint}/models` (OpenAI-compatible list API) and fills the
-  /// suggestion list. Uses the typed key; when empty, falls back to the
-  /// stored LLM key so editing an existing profile works without retyping.
   Future<void> _fetchModels() async {
     if (_fetchingModels || _saving || !_formOpen) return;
+    final l10n = AppLocalizations.of(context)!;
+    if (_vendor == CloudVendor.azure) {
+      setState(() => _fetchError = l10n.cloudProtocolQueryUnsupported);
+      return;
+    }
     final endpoint = canonicalCloudLlmEndpoint(_endpoint.text);
+    final apiSpec = _apiSpec;
     if (endpoint.isEmpty) {
-      setState(() => _fetchError = '请先填写端点地址');
+      setState(() => _fetchError = l10n.byokValidationBaseUrlRequired);
       return;
     }
     final generation = ++_modelFetchGeneration;
@@ -247,41 +259,36 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
           return;
         }
       }
-      final response = await ref
-          .read(httpClientProvider)
-          .get(
-            Uri.parse('$endpoint/models'),
-            headers: {
-              'Accept': 'application/json',
-              if (key.isNotEmpty) 'Authorization': 'Bearer $key',
-            },
-          )
-          .timeout(const Duration(seconds: 20));
+      final models = await fetchCloudLlmModels(
+        client: ref.read(httpClientProvider),
+        endpoint: endpoint,
+        apiSpec: apiSpec,
+        apiKey: key,
+        isCurrent: currentRequest,
+      );
       if (!currentRequest()) return;
-      if (response.statusCode != 200) throw 'HTTP ${response.statusCode}';
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      List<String> models = const [];
-      if (decoded is Map && decoded['data'] is List) {
-        models = [
-          for (final item in decoded['data'] as List)
-            if (item is Map && item['id'] != null) item['id'].toString(),
-        ];
-      } else if (decoded is List) {
-        models = [
-          for (final item in decoded)
-            if (item is String)
-              item
-            else if (item is Map && item['id'] != null)
-              item['id'].toString(),
-        ];
+      setState(() {
+        _fetchedModels = models;
+        if (models.isEmpty) _fetchError = l10n.cloudProtocolQueryEmpty;
+      });
+    } on UnsupportedError {
+      if (currentRequest()) {
+        setState(() => _fetchError = l10n.cloudProtocolQueryUnsupported);
       }
-      models = [...models.where((model) => model.isNotEmpty)]..sort();
-      if (models.isEmpty) throw '端点没有返回模型列表';
-      setState(() => _fetchedModels = models);
     } on TimeoutException {
-      if (currentRequest()) setState(() => _fetchError = '请求超时，检查端点或网络');
-    } on Object catch (error) {
-      if (currentRequest()) setState(() => _fetchError = '拉取失败：$error');
+      if (currentRequest()) {
+        setState(() => _fetchError = l10n.cloudProtocolQueryTimeout);
+      }
+    } on CloudLlmModelHttpException catch (error) {
+      if (currentRequest()) {
+        setState(
+          () => _fetchError = l10n.cloudProtocolQueryHttp(error.statusCode),
+        );
+      }
+    } on Object {
+      if (currentRequest()) {
+        setState(() => _fetchError = l10n.cloudProtocolQueryFailed);
+      }
     } finally {
       if (currentRequest()) setState(() => _fetchingModels = false);
     }
@@ -413,6 +420,8 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
         region: region,
         model: _llmModel.text.trim(),
         hasKey: base.hasKey || key.isNotEmpty,
+        apiSpec: _apiSpec,
+        presetId: _presetId ?? 'custom',
       );
       if (isAzure && region.isEmpty) {
         AppNotice.error(
@@ -508,6 +517,8 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
                         name: l10n.cloudLlmCurrentConfiguration,
                         endpoint: active.config!.baseUrl,
                         model: active.config!.model,
+                        apiSpec: active.config!.apiSpec,
+                        presetId: active.config!.presetId,
                       ),
                     ),
                   ),
@@ -544,7 +555,7 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
                       onTap: _saving || loading
                           ? null
                           : () => _selectExistingLlm(p),
-                      onEdit: () => _openEditLlm(p),
+                      onEdit: loading ? null : () => _openEditLlm(p),
                       onDelete: () => _deleteLlm(p),
                     ),
                 if (!loading &&
@@ -596,7 +607,7 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
     required bool hasKey,
     required bool selected,
     required VoidCallback? onTap,
-    required VoidCallback onEdit,
+    required VoidCallback? onEdit,
     VoidCallback? onDelete,
     String? status,
   }) {
@@ -680,6 +691,7 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final isAzure = _vendor == CloudVendor.azure;
+    final l10n = AppLocalizations.of(context)!;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -728,14 +740,66 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final preset in kLlmPresets)
+              for (final preset in llmPresets)
                 ChoiceChip(
                   label: Text(preset.label),
                   selected: _presetId == preset.id,
-                  onSelected: (_) => _applyPreset(preset),
+                  onSelected: _saving ? null : (_) => _applyPreset(preset),
                   visualDensity: VisualDensity.compact,
                 ),
+              ChoiceChip(
+                label: Text(l10n.cloudProtocolCustom),
+                selected: _presetId == 'custom',
+                onSelected: _saving
+                    ? null
+                    : (_) => setState(() {
+                        _presetId = 'custom';
+                        if (isAzure) {
+                          _endpoint.text = cloudLlmProfileBaseUrl(
+                            CloudLlmProfile(
+                              id: '',
+                              name: '',
+                              vendor: _vendor,
+                              region: _region.text,
+                            ),
+                          );
+                        }
+                        _vendor = CloudVendor.openAiCompatible;
+                        _resetModelFetch();
+                      }),
+                visualDensity: VisualDensity.compact,
+              ),
             ],
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<LlmApiSpec>(
+            key: ValueKey(_apiSpec),
+            initialValue: _apiSpec,
+            decoration: InputDecoration(labelText: l10n.cloudProtocolLabel),
+            items: [
+              DropdownMenuItem(
+                value: LlmApiSpec.openAiCompatible,
+                child: Text(l10n.cloudProtocolOpenAi),
+              ),
+              DropdownMenuItem(
+                value: LlmApiSpec.anthropicCompatible,
+                child: Text(l10n.cloudProtocolAnthropic),
+              ),
+              DropdownMenuItem(
+                value: LlmApiSpec.googleCompatible,
+                child: Text(l10n.cloudProtocolGoogle),
+              ),
+            ],
+            onChanged: _saving || isAzure
+                ? null
+                : (spec) {
+                    if (spec == null) return;
+                    setState(() {
+                      _apiSpec = spec;
+                      _presetId = 'custom';
+                      _resetModelFetch();
+                    });
+                  },
           ),
           const SizedBox(height: 12),
         ],
@@ -811,7 +875,7 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
                 )
               else
                 OutlinedButton(
-                  onPressed: isAzure ? null : _fetchModels,
+                  onPressed: _saving ? null : _fetchModels,
                   child: const Text('拉取模型'),
                 ),
             ],
@@ -862,7 +926,11 @@ class _CloudProfileDialogState extends ConsumerState<_CloudProfileDialog> {
         ),
         const SizedBox(height: 6),
         Text(
-          isAzure ? 'Azure 用区域 + 密钥定位服务。' : '任何 OpenAI 兼容端点均可。',
+          widget.speech
+              ? isAzure
+                    ? 'Azure 用区域 + 密钥定位服务。'
+                    : '任何 OpenAI 兼容端点均可。'
+              : l10n.cloudProtocolEndpointHint,
           style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
         ),
       ],

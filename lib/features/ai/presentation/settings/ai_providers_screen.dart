@@ -209,8 +209,8 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
           Divider(height: t.space24 + 16, color: t.line),
           _LocalOnlySection(
             icon: EnjoyIcons.waveform,
-            title: '语音服务（识别与合成）',
-            subtitle: '识别视频语音生成字幕；Craft 用它把文本合成练习音频',
+            title: l10n.aiServicesTitle,
+            subtitle: l10n.aiServicesSubtitle,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -229,7 +229,7 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                 const _OptionalComponentsGroup(),
                 const SizedBox(height: 6),
                 Text(
-                  '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。',
+                  l10n.aiServicesSynthesisNote,
                   style: tt.bodySmall?.copyWith(
                     color: cs.onSurfaceVariant,
                     height: 1.35,
@@ -343,6 +343,7 @@ class _OptionalComponentsGroupState extends State<_OptionalComponentsGroup> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final t = EnjoyThemeTokens.of(context);
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
@@ -377,7 +378,7 @@ class _OptionalComponentsGroupState extends State<_OptionalComponentsGroup> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '可选增强组件',
+                    l10n.aiComponentsOptionalGroupTitle,
                     style: tt.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                       color: t.ink,
@@ -404,7 +405,7 @@ class _OptionalComponentsGroupState extends State<_OptionalComponentsGroup> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '人声分离 · 台本对齐——不装不影响识别，需要时再下载',
+                      l10n.aiComponentsOptionalGroupSummary,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: tt.bodySmall?.copyWith(color: t.ink3),
@@ -437,7 +438,7 @@ class _OptionalComponentsGroupState extends State<_OptionalComponentsGroup> {
   }
 }
 
-/// Fixed-height section: header, engine toggle, and one pane at a time.
+/// Header, engine toggle, and one pane at a time.
 class _EngineSection extends StatelessWidget {
   const _EngineSection({
     required this.icon,
@@ -521,15 +522,7 @@ class _EngineSection extends StatelessWidget {
           compact: true,
         ),
         SizedBox(height: t.space12),
-        SizedBox(
-          height: 172,
-          child: SingleChildScrollView(
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: isLocal ? localBody : cloudBody,
-            ),
-          ),
-        ),
+        if (isLocal) localBody else cloudBody,
       ],
     );
   }

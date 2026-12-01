@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
-import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/typography.dart';
 import 'package:enjoy_player/data/subtitle/subtitle_text_content.dart';
 import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
@@ -34,8 +33,6 @@ class VideoCaptionOverlay extends ConsumerWidget {
     final translationOverride = ref.watch(subtitleTranslationOverrideProvider);
     final mode = resolvedSubtitleOverlayMode(storedMode, translationOverride);
     if (mode == CaptionOverlayMode.off) return const SizedBox.shrink();
-
-    // 盲听模式（transcript 模糊）联动：覆盖字幕一并隐藏，避免漏答案。
     if (ref.watch(transcriptBlurModeProvider)) return const SizedBox.shrink();
 
     final chrome = ref.watch(playerControllerProvider.select(playbackChromeOf));
@@ -72,64 +69,8 @@ class VideoCaptionOverlay extends ConsumerWidget {
 
     final hasContent = cue >= 0 && (originalText.isNotEmpty || hasTranslation);
 
-    // Classic hard-edged video subtitle stroke: stack 8 black copies of the
-    // text offset around the white original — crisper than soft Shadows,
-    // matching the look of burned-in player subs.
-    // Classic hard-edged video subtitle stroke: stack 8 black copies of the
-    // text offset around the white original — crisper than soft Shadows,
-    // matching the look of burned-in player subs.
-    Widget captionText(String text, double size, Color color) {
-      const stroke = 2.2;
-      const offsets = [
-        Offset(-stroke, -stroke),
-        Offset(stroke, -stroke),
-        Offset(-stroke, stroke),
-        Offset(stroke, stroke),
-        Offset(-stroke, 0),
-        Offset(stroke, 0),
-        Offset(0, -stroke),
-        Offset(0, stroke),
-      ];
-      final base = TextStyle(
-        inherit: false,
-        fontFamily: kSubtitleSansFamily,
-        fontSize: size,
-        height: 1.3,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.5,
-        color: color,
-        decoration: TextDecoration.none,
-      );
-      return Stack(
-        alignment: Alignment.center,
-        children: [
-          for (final _ in offsets)
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: base.copyWith(
-                color: Colors.black,
-                shadows: [
-                  Shadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    offset: const Offset(0, 1.5),
-                    blurRadius: 3,
-                  ),
-                ],
-              ),
-            ),
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: base,
-          ),
-        ],
-      );
-    }
+    Widget captionText(String text, double size, Color color) =>
+        VideoCaptionText(text: text, fontSize: size, color: color);
 
     final content = hasContent
         ? KeyedSubtree(
@@ -161,13 +102,66 @@ class VideoCaptionOverlay extends ConsumerWidget {
           )
         : const SizedBox.shrink(key: ValueKey('caption-hidden'));
 
-    // 淡入淡出走统一 motionFast token：同一句显示期间 child 不变（完全稳定）；
-    // 句子说完或换句时才触发过渡——淡出只会发生在语音结束之后。
-    return AnimatedSwitcher(
-      duration: EnjoyThemeTokens.of(context).motionFast,
-      switchInCurve: Curves.easeOut,
-      switchOutCurve: Curves.easeIn,
-      child: content,
+    return content;
+  }
+}
+
+class VideoCaptionText extends StatelessWidget {
+  const VideoCaptionText({
+    super.key,
+    required this.text,
+    required this.fontSize,
+    required this.color,
+  });
+
+  final String text;
+  final double fontSize;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = TextStyle(
+      inherit: false,
+      fontFamily: kSubtitleSansFamily,
+      fontSize: fontSize,
+      height: 1.3,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.5,
+      decoration: TextDecoration.none,
+    );
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        ExcludeSemantics(
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: base.copyWith(
+              foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 4.4
+                ..strokeJoin = StrokeJoin.round
+                ..color = Colors.black,
+              shadows: [
+                Shadow(
+                  color: Colors.black.withValues(alpha: 0.35),
+                  offset: const Offset(0, 1.5),
+                  blurRadius: 3,
+                ),
+              ],
+            ),
+          ),
+        ),
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: base.copyWith(color: color),
+        ),
+      ],
     );
   }
 }

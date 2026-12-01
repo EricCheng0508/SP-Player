@@ -318,6 +318,116 @@ void main() {
     },
   );
 
+  for (final spec in LlmApiSpec.values) {
+    test(
+      'explicit ${spec.name} wins over owner and survives local and reload',
+      () async {
+        await seed();
+        final profile = _profile.copyWith(
+          apiSpec: spec,
+          presetId: 'custom',
+          model: 'custom-model',
+        );
+        final actions = container.read(cloudLlmConfigActionsProvider);
+        expect((await actions.apply(profile)).isValid, isTrue);
+        expect(secrets.writes, 1);
+        final saved = (await repo.load()).llm.llmByok!;
+        expect(saved.apiSpec, spec);
+        expect(saved.presetId, 'custom');
+        expect(saved.model, 'custom-model');
+        await db.settingsDao.writeSetting(
+          SettingsKeys.aiCloudProfilesV1,
+          jsonEncode(CloudProfiles(llm: [profile]).toJson()),
+        );
+        container.invalidate(cloudProfilesProvider);
+        expect((await readState()).isCurrent(profile), isTrue);
+        expect((await actions.useLocal()).isValid, isTrue);
+        expect((await actions.apply(profile)).isValid, isTrue);
+        expect((await readState()).config?.apiSpec, spec);
+        expect(secrets.writes, 1);
+        container.invalidate(aiModalityConfigCtrlProvider);
+        final restored = await readState();
+        expect(restored.profile?.apiSpec, spec);
+        expect(restored.config?.presetId, 'custom');
+        expect(restored.configured, isTrue);
+        expect(secrets.keys[ModalityKind.llm], 'fake-cloud-key');
+      },
+    );
+  }
+
+  for (final preset in llmPresets.where(
+    (preset) => preset.apiSpec != LlmApiSpec.openAiCompatible,
+  )) {
+    test(
+      '${preset.id} preset activates its explicit protocol on a new endpoint',
+      () async {
+        await seed();
+        final profile = CloudLlmProfile(
+          id: preset.id,
+          name: preset.label,
+          endpoint: preset.baseUrl,
+          model: preset.model,
+          apiSpec: preset.apiSpec,
+          presetId: preset.id,
+        );
+        expect(
+          (await container
+                  .read(cloudLlmConfigActionsProvider)
+                  .apply(profile, apiKey: 'new-fixture-key'))
+              .isValid,
+          isTrue,
+        );
+        final active = container
+            .read(aiModalityConfigCtrlProvider)
+            .llm
+            .llmByok!;
+        expect(active.apiSpec, preset.apiSpec);
+        expect(active.presetId, preset.id);
+        expect(active.model, preset.model);
+        expect(active.baseUrl, preset.baseUrl);
+      },
+    );
+  }
+
+  test(
+    'legacy provider-looking profile with no owner still defaults to OpenAI',
+    () async {
+      const profile = CloudLlmProfile(
+        id: 'legacy-anthropic',
+        name: 'Anthropic',
+        endpoint: 'https://api.anthropic.com/v1',
+        model: 'claude-custom',
+      );
+      expect(
+        (await container
+                .read(cloudLlmConfigActionsProvider)
+                .apply(profile, apiKey: 'legacy-fixture-key'))
+            .isValid,
+        isTrue,
+      );
+      expect(
+        container.read(aiModalityConfigCtrlProvider).llm.llmByok?.apiSpec,
+        LlmApiSpec.openAiCompatible,
+      );
+    },
+  );
+
+  test(
+    'saved-active matching distinguishes protocols but not legacy profiles',
+    () {
+      final anthropic = _profile.copyWith(
+        apiSpec: LlmApiSpec.anthropicCompatible,
+      );
+      final google = _profile.copyWith(apiSpec: LlmApiSpec.googleCompatible);
+      final config = _config.llmByok!.copyWith(
+        apiSpec: LlmApiSpec.anthropicCompatible,
+      );
+      expect(cloudLlmProfileMatches(anthropic, config), isTrue);
+      expect(cloudLlmProfileMatches(google, config), isFalse);
+      expect(cloudLlmProfileMatches(_profile, config), isTrue);
+    },
+  );
+
   test('fresh local translation can start without a cloud key', () async {
     final result = await container
         .read(cloudLlmConfigActionsProvider)

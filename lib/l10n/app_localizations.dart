@@ -6584,6 +6584,216 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not released yet'**
   String get localComponentNotPublished;
+
+  /// No description provided for @transcriptReturnToCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to current line'**
+  String get transcriptReturnToCurrent;
+
+  /// No description provided for @cloudProtocolLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'API protocol'**
+  String get cloudProtocolLabel;
+
+  /// No description provided for @cloudProtocolCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get cloudProtocolCustom;
+
+  /// No description provided for @cloudProtocolOpenAi.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenAI compatible'**
+  String get cloudProtocolOpenAi;
+
+  /// No description provided for @cloudProtocolAnthropic.
+  ///
+  /// In en, this message translates to:
+  /// **'Anthropic compatible'**
+  String get cloudProtocolAnthropic;
+
+  /// No description provided for @cloudProtocolGoogle.
+  ///
+  /// In en, this message translates to:
+  /// **'Google Gemini compatible'**
+  String get cloudProtocolGoogle;
+
+  /// No description provided for @cloudProtocolEndpointHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the protocol supported by your endpoint. Presets fill defaults; your endpoint and model can be customized.'**
+  String get cloudProtocolEndpointHint;
+
+  /// No description provided for @cloudProtocolQueryUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'This endpoint does not support reliable model listing. Enter the model ID manually.'**
+  String get cloudProtocolQueryUnsupported;
+
+  /// No description provided for @cloudProtocolQueryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'The endpoint returned no compatible chat models. Enter the model ID manually.'**
+  String get cloudProtocolQueryEmpty;
+
+  /// No description provided for @cloudProtocolQueryTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The model query timed out. Check the endpoint or network.'**
+  String get cloudProtocolQueryTimeout;
+
+  /// No description provided for @cloudProtocolQueryHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'Model query failed (HTTP {statusCode}). Check the endpoint, protocol and key.'**
+  String cloudProtocolQueryHttp(int statusCode);
+
+  /// No description provided for @cloudProtocolQueryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not query models. Check the endpoint, protocol, key and network.'**
+  String get cloudProtocolQueryFailed;
+
+  /// No description provided for @liveTranslationOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: off'**
+  String get liveTranslationOff;
+
+  /// No description provided for @liveTranslationChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: checking configuration…'**
+  String get liveTranslationChecking;
+
+  /// No description provided for @liveTranslationNotConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: not configured'**
+  String get liveTranslationNotConfigured;
+
+  /// No description provided for @liveTranslationConfigFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: configuration could not be read'**
+  String get liveTranslationConfigFailed;
+
+  /// No description provided for @liveTranslationLocalReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: local configuration ready'**
+  String get liveTranslationLocalReady;
+
+  /// No description provided for @liveTranslationRemoteReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: remote configuration ready'**
+  String get liveTranslationRemoteReady;
+
+  /// No description provided for @liveTranslationRequesting.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation: requesting…'**
+  String get liveTranslationRequesting;
+
+  /// No description provided for @liveTranslationFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation failed'**
+  String get liveTranslationFailed;
+
+  /// No description provided for @liveTranslationRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry translation'**
+  String get liveTranslationRetry;
+
+  /// No description provided for @liveTranslationToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Translate'**
+  String get liveTranslationToggle;
+
+  /// No description provided for @liveTranslationOriginalOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Off: original text only'**
+  String get liveTranslationOriginalOnly;
+
+  /// No description provided for @liveTranslationLineCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} caption lines'**
+  String liveTranslationLineCount(int count);
+
+  /// No description provided for @liveLatencyEstimate.
+  ///
+  /// In en, this message translates to:
+  /// **'Estimated caption delay: 1–3 s; varies by device and speech, not measured live.'**
+  String get liveLatencyEstimate;
+
+  /// No description provided for @aiServicesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech services (recognition and synthesis)'**
+  String get aiServicesTitle;
+
+  /// No description provided for @aiServicesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline subtitles are transcribed with Whisper large-v3-turbo; live captions use Qwen ASR; local scoring also needs the Qwen aligner model'**
+  String get aiServicesSubtitle;
+
+  /// No description provided for @aiServicesSynthesisNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.'**
+  String get aiServicesSynthesisNote;
+
+  /// No description provided for @aiComponentsOptionalGroupTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional add-ons'**
+  String get aiComponentsOptionalGroupTitle;
+
+  /// No description provided for @aiComponentsOptionalGroupSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Vocal separation · transcript alignment — optional; recognition works without them'**
+  String get aiComponentsOptionalGroupSummary;
+
+  /// No description provided for @aiComponentsUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot be installed yet'**
+  String get aiComponentsUnavailable;
+
+  /// No description provided for @aiComponentsAsrRuntimeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline subtitle recognition runtime (faster-whisper)'**
+  String get aiComponentsAsrRuntimeNote;
+
+  /// No description provided for @aiComponentsAsrModelNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline subtitle recognition model · Whisper large-v3-turbo'**
+  String get aiComponentsAsrModelNote;
+
+  /// No description provided for @aiComponentsQwenAsrNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model'**
+  String get aiComponentsQwenAsrNote;
+
+  /// No description provided for @aiComponentsLocalTranslationNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline translation · llama-server + TranslateGemma 4B'**
+  String get aiComponentsLocalTranslationNote;
 }
 
 class _AppLocalizationsDelegate

@@ -3665,4 +3665,129 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get localComponentNotPublished => 'Not released yet';
+
+  @override
+  String get transcriptReturnToCurrent => 'Back to current line';
+
+  @override
+  String get cloudProtocolLabel => 'API protocol';
+
+  @override
+  String get cloudProtocolCustom => 'Custom';
+
+  @override
+  String get cloudProtocolOpenAi => 'OpenAI compatible';
+
+  @override
+  String get cloudProtocolAnthropic => 'Anthropic compatible';
+
+  @override
+  String get cloudProtocolGoogle => 'Google Gemini compatible';
+
+  @override
+  String get cloudProtocolEndpointHint =>
+      'Choose the protocol supported by your endpoint. Presets fill defaults; your endpoint and model can be customized.';
+
+  @override
+  String get cloudProtocolQueryUnsupported =>
+      'This endpoint does not support reliable model listing. Enter the model ID manually.';
+
+  @override
+  String get cloudProtocolQueryEmpty =>
+      'The endpoint returned no compatible chat models. Enter the model ID manually.';
+
+  @override
+  String get cloudProtocolQueryTimeout =>
+      'The model query timed out. Check the endpoint or network.';
+
+  @override
+  String cloudProtocolQueryHttp(int statusCode) {
+    return 'Model query failed (HTTP $statusCode). Check the endpoint, protocol and key.';
+  }
+
+  @override
+  String get cloudProtocolQueryFailed =>
+      'Could not query models. Check the endpoint, protocol, key and network.';
+
+  @override
+  String get liveTranslationOff => 'Translation: off';
+
+  @override
+  String get liveTranslationChecking => 'Translation: checking configuration…';
+
+  @override
+  String get liveTranslationNotConfigured => 'Translation: not configured';
+
+  @override
+  String get liveTranslationConfigFailed =>
+      'Translation: configuration could not be read';
+
+  @override
+  String get liveTranslationLocalReady =>
+      'Translation: local configuration ready';
+
+  @override
+  String get liveTranslationRemoteReady =>
+      'Translation: remote configuration ready';
+
+  @override
+  String get liveTranslationRequesting => 'Translation: requesting…';
+
+  @override
+  String get liveTranslationFailed => 'Translation failed';
+
+  @override
+  String get liveTranslationRetry => 'Retry translation';
+
+  @override
+  String get liveTranslationToggle => 'Translate';
+
+  @override
+  String get liveTranslationOriginalOnly => 'Off: original text only';
+
+  @override
+  String liveTranslationLineCount(int count) {
+    return '$count caption lines';
+  }
+
+  @override
+  String get liveLatencyEstimate =>
+      'Estimated caption delay: 1–3 s; varies by device and speech, not measured live.';
+
+  @override
+  String get aiServicesTitle => 'Speech services (recognition and synthesis)';
+
+  @override
+  String get aiServicesSubtitle =>
+      'Offline subtitles are transcribed with Whisper large-v3-turbo; live captions use Qwen ASR; local scoring also needs the Qwen aligner model';
+
+  @override
+  String get aiServicesSynthesisNote =>
+      'Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.';
+
+  @override
+  String get aiComponentsOptionalGroupTitle => 'Optional add-ons';
+
+  @override
+  String get aiComponentsOptionalGroupSummary =>
+      'Vocal separation · transcript alignment — optional; recognition works without them';
+
+  @override
+  String get aiComponentsUnavailable => 'Cannot be installed yet';
+
+  @override
+  String get aiComponentsAsrRuntimeNote =>
+      'Offline subtitle recognition runtime (faster-whisper)';
+
+  @override
+  String get aiComponentsAsrModelNote =>
+      'Offline subtitle recognition model · Whisper large-v3-turbo';
+
+  @override
+  String get aiComponentsQwenAsrNote =>
+      'Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model';
+
+  @override
+  String get aiComponentsLocalTranslationNote =>
+      'Offline translation · llama-server + TranslateGemma 4B';
 }

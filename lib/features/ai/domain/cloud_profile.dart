@@ -11,6 +11,8 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+import 'package:enjoy_player/features/ai/domain/llm_api_spec.dart';
+
 enum CloudVendor { openAiCompatible, azure }
 
 @immutable
@@ -102,6 +104,8 @@ class CloudLlmProfile {
     this.region = '',
     this.model = 'gpt-4o-mini',
     this.hasKey = false,
+    this.apiSpec,
+    this.presetId,
   });
 
   final String id;
@@ -111,6 +115,8 @@ class CloudLlmProfile {
   final String region;
   final String model;
   final bool hasKey;
+  final LlmApiSpec? apiSpec;
+  final String? presetId;
 
   CloudLlmProfile copyWith({
     String? name,
@@ -119,6 +125,8 @@ class CloudLlmProfile {
     String? region,
     String? model,
     bool? hasKey,
+    LlmApiSpec? apiSpec,
+    String? presetId,
   }) => CloudLlmProfile(
     id: id,
     name: name ?? this.name,
@@ -127,6 +135,8 @@ class CloudLlmProfile {
     region: region ?? this.region,
     model: model ?? this.model,
     hasKey: hasKey ?? this.hasKey,
+    apiSpec: apiSpec ?? this.apiSpec,
+    presetId: presetId ?? this.presetId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -137,6 +147,8 @@ class CloudLlmProfile {
     'region': region,
     'model': model,
     'hasKey': hasKey,
+    if (apiSpec != null) 'apiSpec': apiSpec!.toJsonKey(),
+    if (presetId != null) 'presetId': presetId,
   };
 
   static CloudLlmProfile? fromJson(Map<String, dynamic> json) {
@@ -153,6 +165,10 @@ class CloudLlmProfile {
       region: json['region'] as String? ?? '',
       model: json['model'] as String? ?? 'gpt-4o-mini',
       hasKey: json['hasKey'] as bool? ?? false,
+      apiSpec: LlmApiSpecJson.fromJsonKey(
+        json['apiSpec'] is String ? json['apiSpec'] as String : null,
+      ),
+      presetId: json['presetId'] is String ? json['presetId'] as String : null,
     );
   }
 
@@ -165,42 +181,65 @@ class CloudLlmProfile {
   }
 }
 
-/// Built-in LLM presets (protocol + endpoint + default model).
 @immutable
-class LlmPreset {
-  const LlmPreset(this.id, this.label, this.endpoint, this.model);
+final class LlmPreset {
+  const LlmPreset({
+    required this.id,
+    required this.label,
+    required this.apiSpec,
+    required this.baseUrl,
+    required this.model,
+  });
+
   final String id;
   final String label;
-  final String endpoint;
+  final LlmApiSpec apiSpec;
+  final String baseUrl;
   final String model;
 }
 
-const List<LlmPreset> kLlmPresets = [
-  LlmPreset('openai', 'OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
+const llmPresets = <LlmPreset>[
   LlmPreset(
-    'deepseek',
-    'DeepSeek',
-    'https://api.deepseek.com/v1',
-    'deepseek-chat',
+    id: 'openai',
+    label: 'OpenAI',
+    apiSpec: LlmApiSpec.openAiCompatible,
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
   ),
   LlmPreset(
-    'groq',
-    'Groq',
-    'https://api.groq.com/openai/v1',
-    'llama-3.3-70b-versatile',
-  ),
-  LlmPreset('azureOpenAi', 'Azure OpenAI', '', ''),
-  LlmPreset(
-    'anthropic',
-    'Anthropic',
-    'https://api.anthropic.com/v1',
-    'claude-3-5-sonnet',
+    id: 'deepseek',
+    label: 'DeepSeek',
+    apiSpec: LlmApiSpec.openAiCompatible,
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
   ),
   LlmPreset(
-    'google',
-    'Google',
-    'https://generativelanguage.googleapis.com/v1beta',
-    'gemini-2.0-flash',
+    id: 'groq',
+    label: 'Groq',
+    apiSpec: LlmApiSpec.openAiCompatible,
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
   ),
-  LlmPreset('custom', '自定义', '', ''),
+  LlmPreset(
+    id: 'azureOpenAi',
+    label: 'Azure OpenAI',
+    apiSpec: LlmApiSpec.openAiCompatible,
+    baseUrl:
+        'https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT',
+    model: 'gpt-4o-mini',
+  ),
+  LlmPreset(
+    id: 'anthropic',
+    label: 'Anthropic',
+    apiSpec: LlmApiSpec.anthropicCompatible,
+    baseUrl: 'https://api.anthropic.com/v1',
+    model: 'claude-sonnet-4-20250514',
+  ),
+  LlmPreset(
+    id: 'google',
+    label: 'Google Gemini',
+    apiSpec: LlmApiSpec.googleCompatible,
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-2.0-flash',
+  ),
 ];

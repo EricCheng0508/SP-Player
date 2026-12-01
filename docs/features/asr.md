@@ -6,66 +6,37 @@ local-only migration, the historical Enjoy Worker / credits / long-form billing
 flow is retired. BYOK capability contracts remain separate from local model
 installation; they are not an automatic fallback for Windows local generation.
 
-## Windows local generation: fixed Qwen pipeline
+## Windows local generation: Whisper large-v3-turbo
 
-Windows local subtitle generation uses **Qwen3-ASR-0.6B +
-Qwen3-ForcedAligner-Ultra**, with no Whisper fallback. The player launches the
-bundled native `sp-qwen-asr-server.exe` without a visible window, verifies its
-authenticated loopback health/engine identity and both model directories, and
-reclaims it on shutdown. A foreign server on the expected port, old Whisper
-installation or listening-but-loading service does not satisfy readiness.
+Offline subtitle generation and voice dictation use `LocalSubgenAsrCapability`,
+the managed faster-whisper `large-v3-turbo` service at `127.0.0.1:8000/v1`.
+A missing runtime/model produces an actionable installation/retry error, not a
+Qwen fallback. Existing subtitles remain until a successful replacement.
 
-The sidecar is installed next to `sp_player.exe`, **outside `components/`**.
-It uses the already bundled sibling `ffmpeg.exe` for media decoding; no extra
-FFmpeg distribution is introduced. Ordinary users need no Rust or Python for
-Qwen; Rust is a development/CI prerequisite only. Build and packaging details:
-[`native/qwen_asr_runtime/README.md`](../../native/qwen_asr_runtime/README.md).
+Under the configured component root, the required offline packs are the
+`asr-server` runtime (`sp-asr-server.exe`) and
+`asr-models/large-v3-turbo` checkpoint. The component catalog lists their exact
+files and download sources; displayed sizes are about 2.1 GB runtime and
+1.7 GB model. An explicit legacy speech BYOK configuration remains separate
+from these local defaults. The current settings page does not restore the
+retired Azure speech selection.
 
-The real pipeline recognizes audio, aligns recognized text with Ultra's local
-head, and passes genuine word timestamps through the existing timeline builder.
-It does not fabricate evenly spaced words from segment duration. Phase progress
-is structured data, not parsed stdout. Previous generated tracks remain until a
-successful replacement; failures leave the media available for retry.
+## Qwen components: live captions and local assessment
 
-Chunking targets 60 s per chunk (30 s floor, 90 s cap) and prefers cutting in
-silence: longest silence runs first, then shorter runs, falling back to the
-quietest energy point only when no silence exists. A chunk that hits the
-decoder token limit is retried in halves recursively; a chunk whose ASR still
-fails is skipped and reported in the transcript `warnings` list, and a chunk
-whose alignment fails degrades to evenly distributed pseudo-word timings
-instead of failing the whole task. A worker panic exits the sidecar process so
-the next readiness probe respawns a clean instance (exit code 3, event
-`worker_panicked` in the runtime log).
+Qwen3-ASR **1.7B** uses `asr-models/qwen3-asr-1.7b` and the bundled
+`sp-qwen-asr-server.exe`; ordinary users do not install Rust or Python.
+Live captions require ASR only. Local reading assessment additionally uses
+`asr-models/qwen3-forced-aligner-ultra` and its local head to obtain word timing.
+The ASR and aligner model sizes are about 3.90 GB and 1.85 GB respectively.
+Qwen's runtime is bundled, not a downloadable runtime ZIP.
 
-The timeline builder groups word spans into lines by terminator, pause and
-length caps, then enforces `minLineDurationMs` (default 800): any line shorter
-than that extends its end into the gap before the next line — capped at the
-next line's start, never shortening or moving any other line, and the last
-line is left untouched. This removes sub-second flash cues without inventing
-boundaries.
-
-## Model installation and readiness
-
-Under the configured component root:
-
-| Component | Directory | Required files |
-|---|---|---|
-| Qwen3-ASR-0.6B | `asr-models/qwen3-asr-0.6b` | `config.json`, `model.safetensors`, `tokenizer.json` |
-| Qwen3-ForcedAligner-Ultra | `asr-models/qwen3-forced-aligner-ultra` | `config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`, `local_head/config.json`, `local_head/model.safetensors`, `local_head/normalizer.json` |
-
-Both models are required: **10 files, 3,424,981,595 bytes combined**. Downloads
-use pinned source revisions, exact file sizes and SHA-256 validation. An
-incomplete/corrupt model or missing Ultra local head blocks generation rather
-than selecting a different engine. Model weights are not included in the app
-installer or portable archive; their `components/` directory is excluded.
-
-The first-run download wizard remains independent of the retired Home
-Import/Craft coach marks. Its Qwen runtime entry reflects the **bundled native
-executable**, not a downloadable runtime ZIP. Qwen readiness includes the ASR
-and aligner model assets. There is no Qwen runtime ZIP download/import step;
-ordinary model downloads retain progress, retry and verification. Other
-optional components keep their own supported archive/import actions. Existing
-Whisper files are not deleted simply because local generation uses Qwen.
+Local assessment compares recognized words to the reference and aggregates
+text agreement, omissions, insertions and pauses. Its stored Azure-shaped
+result is a compatibility format, not a cloud call or validated phoneme-level
+pronunciation measurement. Qwen is no longer the default offline subtitle
+engine. Existing Qwen/Whisper assets and historical results are preserved.
+The dated verification records below describe their original versions and do
+not establish quality/latency for the current model or a replacement model.
 
 ## Local translation installation
 
@@ -83,8 +54,9 @@ Existing component directories and other models are kept.
 
 ## Qwen live captions
 
-Live captions and offline subtitle generation share one **Qwen3-ASR 1.7B**
-checkpoint and the bundled `sp-qwen-asr-server.exe`. There is no second
+Live captions use the **Qwen3-ASR 1.7B** checkpoint and the bundled
+`sp-qwen-asr-server.exe`, also used by local reading assessment. Offline
+subtitle generation uses a separate Whisper service. There is no second
 streaming model, no Whisper choice and no fallback in this route. Historical
 Nemotron/Whisper selections resolve to Qwen; old caption sessions are preserved.
 
@@ -143,7 +115,7 @@ The shared application HTTP client is not closed by dialog dismissal.
 Unavailable FFmpeg, missing/corrupt models, engine identity mismatch, failed
 load, busy/concurrent job, timeout, cancellation, no speech and recognition /
 alignment errors are explicit failures. No failure path silently substitutes
-Whisper or remote ASR. Raw errors are logged; presentation uses localized
+a different local engine or remote ASR. Raw errors are logged; presentation uses localized
 notices and permits retry. Cancellation and window/process shutdown must not
 leave unmanaged helpers running.
 

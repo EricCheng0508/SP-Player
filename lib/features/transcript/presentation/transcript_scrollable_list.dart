@@ -2,7 +2,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/features/shadow_reading/application/shadow_reading_hotkey_bus.dart';
@@ -11,7 +10,9 @@ import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/transcript/transcript_density.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
-import 'package:enjoy_player/features/player/application/player_state_providers.dart';
+import 'package:enjoy_player/features/player/application/player_seek_revision.dart';
+import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
+import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/features/transcript/application/auto_translate_display_providers.dart';
 import 'package:enjoy_player/features/transcript/application/echo_region_bounds.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
@@ -69,9 +70,6 @@ class _TranscriptScrollableListState
   @override
   void initState() {
     super.initState();
-    // Freshly mounted list (the transcript panel is torn down during video
-    // fullscreen and rebuilt on exit): jump straight to the active cue
-    // instead of waiting for the next cue change.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final active = ref
@@ -181,14 +179,12 @@ class _TranscriptScrollableListState
             (next < echoNow.startLineIndex || next > echoNow.endLineIndex)) {
           return;
         }
-        if (prev == null || (next - prev).abs() > 1) {
-          _autoScroll.resumeAutoFollow();
-        }
-        _autoScroll.scheduleScrollIntoView(force: true);
+        _autoScroll.scheduleScrollIntoView();
       },
     );
-    ref.listen(playerIsPlayingProvider, (_, _) {
-      _autoScroll.scheduleScrollIntoView(force: true);
+    ref.listen(playerSeekRevisionProvider, (previous, next) {
+      if (previous == next) return;
+      _autoScroll.resyncToActiveCue();
     });
     ref.listen(
       echoModeProvider.select(
@@ -197,12 +193,6 @@ class _TranscriptScrollableListState
       (prev, next) {
         if (prev == next) return;
         _autoScroll.resumeAutoFollow();
-        // Entering/leaving echo (loop) or dictation is an explicit mode
-        // switch, so the region must snap to the top of the viewport even
-        // while playback is paused. Without `ignorePlaying` the follow gate
-        // silently drops the request and the region keeps the previous
-        // offset, which is why dictation opened mid-list instead of at the
-        // top until the user switched lines.
         _autoScroll.scheduleScrollIntoView(force: true, ignorePlaying: true);
       },
     );
@@ -212,25 +202,46 @@ class _TranscriptScrollableListState
       label:
           AppLocalizations.of(context)?.transcriptAccessibilityTranscriptList ??
           'Transcript',
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _autoScroll.handleScrollNotification,
-        child: ListView.builder(
-          scrollCacheExtent: ScrollCacheExtent.pixels(
-            blurPractice
-                ? kTranscriptBlurPracticeCacheExtentPx
-                : kTranscriptScrollCacheExtentPx,
+      child: Stack(
+        children: [
+          NotificationListener<ScrollNotification>(
+            onNotification: _autoScroll.handleScrollNotification,
+            child: ListView.builder(
+              scrollCacheExtent: ScrollCacheExtent.pixels(
+                blurPractice
+                    ? kTranscriptBlurPracticeCacheExtentPx
+                    : kTranscriptScrollCacheExtentPx,
+              ),
+              controller: _autoScroll.scrollController,
+              padding: EdgeInsets.fromLTRB(
+                density.listHorizontalPadding,
+                density.listVerticalPadding,
+                density.listHorizontalPadding,
+                density.listVerticalPadding +
+                    MediaQuery.paddingOf(context).bottom,
+              ),
+              itemCount: items.length,
+              itemBuilder: (context, index) =>
+                  buildTranscriptListItem(context, scope, items[index]),
+            ),
           ),
-          controller: _autoScroll.scrollController,
-          padding: EdgeInsets.fromLTRB(
-            density.listHorizontalPadding,
-            density.listVerticalPadding,
-            density.listHorizontalPadding,
-            density.listVerticalPadding + MediaQuery.paddingOf(context).bottom,
+          ValueListenableBuilder<bool>(
+            valueListenable: _autoScroll.followSuspended,
+            builder: (context, suspended, _) => suspended && hasActiveCue
+                ? Positioned(
+                    right: 16,
+                    bottom: 12,
+                    child: EnjoyButton.secondary(
+                      icon: EnjoyIcons.arrowDown,
+                      onPressed: _autoScroll.resyncToActiveCue,
+                      child: Text(
+                        AppLocalizations.of(context)!.transcriptReturnToCurrent,
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
-          itemCount: items.length,
-          itemBuilder: (context, index) =>
-              buildTranscriptListItem(context, scope, items[index]),
-        ),
+        ],
       ),
     );
   }

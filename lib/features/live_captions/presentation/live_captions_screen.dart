@@ -290,7 +290,7 @@ class _LiveCaptionsScreenState extends ConsumerState<LiveCaptionsScreen> {
                     : null,
               ),
             ),
-            _StatusBar(state: state),
+            LiveCaptionsStatusBar(state: state),
           ],
         ),
       ),
@@ -416,49 +416,57 @@ final class _ControlsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(liveCaptionsControllerProvider);
     final controller = ref.read(liveCaptionsControllerProvider.notifier);
     final ready = ref.watch(liveEngineCanStartProvider);
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Row(
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           _SourceChip(
-            label: '🔊 监听扬声器',
+            label: '🔊 ${l10n.liveSourceSystem}',
             checked: state.systemEnabled,
             onTap: state.busy || (!state.systemEnabled && !ready)
                 ? null
                 : () => controller.setSystemEnabled(!state.systemEnabled),
           ),
-          const SizedBox(width: 8),
           _SourceChip(
-            label: '🎤 监听麦克风',
+            label: '🎤 ${l10n.liveSourceMic}',
             checked: state.micEnabled,
             onTap: state.busy || (!state.micEnabled && !ready)
                 ? null
                 : () => controller.setMicEnabled(!state.micEnabled),
           ),
-          const SizedBox(width: 12),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Switch(
-                value: state.translate,
-                onChanged: (v) => controller.setTranslate(v),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Switch(
+                    value: state.translate,
+                    onChanged: controller.setTranslate,
+                  ),
+                  Text(
+                    l10n.liveTranslationToggle,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Text('翻译', style: Theme.of(context).textTheme.bodyMedium),
-              const SizedBox(width: 6),
               Text(
-                '关闭后仅显示原文',
+                l10n.liveTranslationOriginalOnly,
                 style: Theme.of(
                   context,
                 ).textTheme.bodySmall?.copyWith(color: t.ink3),
               ),
             ],
           ),
-          const SizedBox(width: 12),
           const _LanguagePinControl(),
         ],
       ),
@@ -800,7 +808,7 @@ class _BubbleItem extends _StreamItem {
       ? null
       : [for (final l in lines) l.translation!].join(' ');
 
-  bool get failed => lines.every((l) => l.failedTranslation);
+  bool get failed => lines.any((l) => l.failedTranslation);
 
   bool get starred => lines.any((l) => l.starred);
 
@@ -876,7 +884,7 @@ final class _EmptyState extends StatelessWidget {
           ],
           const SizedBox(height: 8),
           Text(
-            '字幕会比说话晚 1~3 秒出现（本地识别的自然延迟）',
+            AppLocalizations.of(context)!.liveLatencyEstimate,
             style: Theme.of(
               context,
             ).textTheme.bodySmall?.copyWith(color: t.ink3),
@@ -1048,6 +1056,8 @@ final class _ChatBubble extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final me = item.source == LiveCaptionSource.mic;
+    final l10n = AppLocalizations.of(context)!;
+    final readiness = ref.watch(liveTranslationReadinessProvider);
     final pending = item.translation == null && !item.failed;
     final failedLine = item.failedLine;
 
@@ -1066,21 +1076,27 @@ final class _ChatBubble extends ConsumerWidget {
       zhWidget = const SizedBox.shrink();
     } else if (pending) {
       zhWidget = Text(
-        '翻译中…',
+        readiness.isLoading
+            ? l10n.liveTranslationChecking
+            : readiness.hasError
+            ? l10n.liveTranslationConfigFailed
+            : readiness.asData?.value == LiveTranslationReadiness.notConfigured
+            ? l10n.liveTranslationNotConfigured
+            : l10n.liveTranslationRequesting,
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
           color: t.ink3,
           fontStyle: FontStyle.italic,
         ),
       );
     } else if (item.failed) {
-      zhWidget = Row(
-        mainAxisSize: MainAxisSize.min,
+      zhWidget = Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            '翻译失败',
+            l10n.liveTranslationFailed,
             style: Theme.of(
               context,
-            ).textTheme.bodySmall?.copyWith(color: Colors.red.shade700),
+            ).textTheme.bodySmall?.copyWith(color: t.danger),
           ),
           if (onRetryLine != null && failedLine != null)
             TextButton(
@@ -1090,7 +1106,10 @@ final class _ChatBubble extends ConsumerWidget {
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: const Text('重试', style: TextStyle(fontSize: 12)),
+              child: Text(
+                l10n.liveTranslationRetry,
+                style: const TextStyle(fontSize: 12),
+              ),
             ),
         ],
       );
@@ -1128,9 +1147,7 @@ final class _ChatBubble extends ConsumerWidget {
             bottomLeft: const Radius.circular(14),
             bottomRight: const Radius.circular(14),
           ),
-          border: Border.all(
-            color: me ? Colors.green.shade300.withValues(alpha: 0.5) : t.line,
-          ),
+          border: Border.all(color: me ? t.you.withValues(alpha: 0.5) : t.line),
         ),
         child: Column(
           crossAxisAlignment: me
@@ -1146,7 +1163,7 @@ final class _ChatBubble extends ConsumerWidget {
                     child: Icon(
                       EnjoyIcons.premium,
                       size: 14,
-                      color: Colors.amber.shade700,
+                      color: t.brandInk,
                     ),
                   ),
                 Flexible(child: enText),
@@ -1182,15 +1199,9 @@ final class _ChatBubble extends ConsumerWidget {
               height: 30,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: me
-                    ? Colors.green.shade50
-                    : cs(context).primaryContainer.withValues(alpha: 0.6),
+                color: me ? t.youSoft : t.originalSoft,
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: me
-                      ? Colors.green.shade300
-                      : cs(context).outlineVariant,
-                ),
+                border: Border.all(color: me ? t.you : t.line),
               ),
               child: Text(
                 me ? '🎤' : '🔊',
@@ -1204,16 +1215,14 @@ final class _ChatBubble extends ConsumerWidget {
       ),
     );
   }
-
-  static ColorScheme cs(BuildContext context) => Theme.of(context).colorScheme;
 }
 
 // ---------------------------------------------------------------------------
 // Bottom status bar
 // ---------------------------------------------------------------------------
 
-final class _StatusBar extends ConsumerWidget {
-  const _StatusBar({required this.state});
+final class LiveCaptionsStatusBar extends ConsumerWidget {
+  const LiveCaptionsStatusBar({super.key, required this.state});
 
   final LiveCaptionsState state;
 
@@ -1221,10 +1230,44 @@ final class _StatusBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final l10n = AppLocalizations.of(context)!;
+    final readiness = ref.watch(liveTranslationReadinessProvider);
     final engine =
         state.engine ?? ref.watch(liveCaptionEngineProvider).asData?.value;
-    final listening = state.phase == LiveCaptionsPhase.listening;
+    final lines =
+        state.session?.lines.where((line) => line.event == null) ??
+        const <LiveCaptionLine>[];
+    final failed = lines.any((line) => line.failedTranslation);
+    final pending = lines.any(
+      (line) => line.translation == null && !line.failedTranslation,
+    );
+    final String translation;
+    if (!state.translate) {
+      translation = l10n.liveTranslationOff;
+    } else if (readiness.isLoading) {
+      translation = l10n.liveTranslationChecking;
+    } else if (readiness.hasError) {
+      translation = l10n.liveTranslationConfigFailed;
+    } else if (readiness.asData?.value ==
+        LiveTranslationReadiness.notConfigured) {
+      translation = l10n.liveTranslationNotConfigured;
+    } else if (failed) {
+      translation = l10n.liveTranslationFailed;
+    } else if (pending) {
+      translation = l10n.liveTranslationRequesting;
+    } else if (readiness.asData?.value == LiveTranslationReadiness.localReady) {
+      translation = l10n.liveTranslationLocalReady;
+    } else {
+      translation = l10n.liveTranslationRemoteReady;
+    }
+    final translationFailed =
+        state.translate &&
+        !readiness.isLoading &&
+        (readiness.hasError ||
+            (readiness.asData?.value !=
+                    LiveTranslationReadiness.notConfigured &&
+                failed));
     return Container(
+      key: const ValueKey('live-status-bar'),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: t.line)),
@@ -1233,32 +1276,46 @@ final class _StatusBar extends ConsumerWidget {
         style: Theme.of(
           context,
         ).textTheme.bodySmall!.copyWith(color: t.ink3, fontSize: 11.5),
-        child: Row(
+        child: Wrap(
+          spacing: 14,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
               engine == null
                   ? l10n.liveEngineChecking
                   : liveEngineLabel(l10n, engine),
             ),
-            const SizedBox(width: 14),
-            Text('翻译：${state.translate ? '已配置 LLM' : '已关闭'}'),
-            const SizedBox(width: 14),
-            const Text('延迟约 1~3 秒'),
-            const Spacer(),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                translation,
+                key: const ValueKey('live-translation-status'),
+                softWrap: true,
+                style: TextStyle(color: translationFailed ? t.danger : t.ink2),
+              ),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Text(
+                l10n.liveLatencyEstimate,
+                key: const ValueKey('live-latency-estimate'),
+                softWrap: true,
+              ),
+            ),
             _LevelMeter(
-              label: '扬声器',
+              label: l10n.liveSourceSystem,
               level: ref
                   .read(liveCaptionsControllerProvider.notifier)
                   .systemLevel,
             ),
-            const SizedBox(width: 10),
             _LevelMeter(
-              label: '麦克风',
+              label: l10n.liveSourceMic,
               level: ref.read(liveCaptionsControllerProvider.notifier).micLevel,
             ),
-            const SizedBox(width: 12),
-            if (listening && state.session != null)
-              Text('${state.session!.lines.length} 句'),
+            if (state.phase == LiveCaptionsPhase.listening &&
+                state.session != null)
+              Text(l10n.liveTranslationLineCount(lines.length)),
           ],
         ),
       ),
@@ -1279,7 +1336,9 @@ final class _LevelMeter extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label),
+        Flexible(
+          child: Text(label, softWrap: false, overflow: TextOverflow.ellipsis),
+        ),
         const SizedBox(width: 5),
         AnimatedBuilder(
           animation: level,
@@ -1298,7 +1357,7 @@ final class _LevelMeter extends StatelessWidget {
                 child: Container(
                   decoration: BoxDecoration(
                     color: v > 0.05
-                        ? Colors.green.shade600
+                        ? t.original
                         : t.ink3.withValues(alpha: 0.4),
                     borderRadius: BorderRadius.circular(3),
                   ),

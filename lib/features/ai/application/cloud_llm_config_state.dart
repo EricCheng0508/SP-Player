@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:enjoy_player/core/validation/byok_http.dart';
 import 'package:enjoy_player/data/api/byok_secret_store.dart';
@@ -50,7 +54,106 @@ LlmByokConfig? cloudLlmKeyOwnerFor(
 
 bool cloudLlmProfileMatches(CloudLlmProfile profile, LlmByokConfig? config) =>
     cloudLlmEndpointMatches(cloudLlmProfileBaseUrl(profile), config) &&
-    profile.model.trim() == config!.model.trim();
+    profile.model.trim() == config!.model.trim() &&
+    (profile.apiSpec == null || profile.apiSpec == config.apiSpec);
+
+Future<List<String>> fetchCloudLlmModels({
+  required http.Client client,
+  required String endpoint,
+  required LlmApiSpec apiSpec,
+  required String apiKey,
+  bool Function()? isCurrent,
+}) async {
+  final base = canonicalCloudLlmEndpoint(endpoint);
+  if (!isByokBaseUrlAllowed(base)) throw const FormatException();
+  final root = Uri.parse(base);
+  if (apiSpec == LlmApiSpec.openAiCompatible &&
+      root.pathSegments.contains('deployments')) {
+    throw UnsupportedError('models');
+  }
+  final basePath = root.path.replaceFirst(RegExp(r'/+$'), '');
+  final modelsUri = root.replace(path: '$basePath/models');
+  final key = apiKey.trim();
+  final headers = <String, String>{
+    'Accept': 'application/json',
+    ...switch (apiSpec) {
+      LlmApiSpec.openAiCompatible => {
+        if (key.isNotEmpty) 'Authorization': 'Bearer $key',
+      },
+      LlmApiSpec.anthropicCompatible => {
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+      },
+      LlmApiSpec.googleCompatible => {'x-goog-api-key': key},
+    },
+  };
+  final ids = <String>{};
+  final cursors = <String>{};
+  String? cursor;
+  final elapsed = Stopwatch()..start();
+  for (var page = 0; page < 20; page++) {
+    if (isCurrent != null && !isCurrent()) return const [];
+    final uri = cursor == null
+        ? modelsUri
+        : modelsUri.replace(
+            queryParameters: {
+              ...modelsUri.queryParameters,
+              (apiSpec == LlmApiSpec.googleCompatible
+                      ? 'pageToken'
+                      : 'after_id'):
+                  cursor,
+            },
+          );
+    final remaining = const Duration(seconds: 20) - elapsed.elapsed;
+    if (remaining <= Duration.zero) throw TimeoutException('models');
+    final response = await client.get(uri, headers: headers).timeout(remaining);
+    if (isCurrent != null && !isCurrent()) return const [];
+    if ([404, 405, 501].contains(response.statusCode)) {
+      throw UnsupportedError('models');
+    }
+    if (response.statusCode != 200) {
+      throw CloudLlmModelHttpException(response.statusCode);
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final rows = decoded is Map
+        ? decoded[apiSpec == LlmApiSpec.googleCompatible ? 'models' : 'data']
+        : decoded;
+    if (rows is! List) throw const FormatException();
+    for (final row in rows) {
+      if (apiSpec == LlmApiSpec.googleCompatible) {
+        if (row is! Map) continue;
+        final methods = row['supportedGenerationMethods'];
+        if (methods is! List || !methods.contains('generateContent')) continue;
+        final name = row['name'];
+        if (name is String && name.isNotEmpty) {
+          ids.add(name.startsWith('models/') ? name.substring(7) : name);
+        }
+      } else {
+        final id = row is String ? row : (row is Map ? row['id'] : null);
+        if (id is String && id.isNotEmpty) ids.add(id);
+      }
+    }
+    cursor = null;
+    if (decoded is Map) {
+      final next = switch (apiSpec) {
+        LlmApiSpec.googleCompatible => decoded['nextPageToken'],
+        LlmApiSpec.anthropicCompatible =>
+          decoded['has_more'] == true ? decoded['last_id'] : null,
+        LlmApiSpec.openAiCompatible => null,
+      };
+      if (next is String && next.isNotEmpty) cursor = next;
+    }
+    if (cursor == null) break;
+    if (!cursors.add(cursor)) throw const FormatException();
+  }
+  return ids.toList()..sort();
+}
+
+class CloudLlmModelHttpException implements Exception {
+  const CloudLlmModelHttpException(this.statusCode);
+
+  final int statusCode;
+}
 
 class CloudLlmConfigState {
   const CloudLlmConfigState({
@@ -172,10 +275,13 @@ class CloudLlmConfigActions {
     final config = AIServiceConfig(
       provider: AIProvider.byok,
       llmByok: LlmByokConfig(
-        apiSpec: owner?.apiSpec ?? LlmApiSpec.openAiCompatible,
+        apiSpec:
+            profile.apiSpec ?? owner?.apiSpec ?? LlmApiSpec.openAiCompatible,
         baseUrl: endpoint,
         model: profile.model.trim(),
-        presetId: owner?.presetId,
+        presetId:
+            profile.presetId ??
+            (profile.apiSpec == null ? owner?.presetId : null),
       ),
     );
     final validation = const ByokConfigValidator().validate(
@@ -190,7 +296,9 @@ class CloudLlmConfigActions {
       config: config,
       apiKey: apiKey,
     );
-    if (result.isValid) _ref.invalidate(cloudLlmConfigStateProvider);
+    if (result.isValid && _ref.mounted) {
+      _ref.invalidate(cloudLlmConfigStateProvider);
+    }
     return result;
   }
 
@@ -212,7 +320,9 @@ class CloudLlmConfigActions {
       ),
       apiKey: hasStoredKey ? null : 'local',
     );
-    if (result.isValid) _ref.invalidate(cloudLlmConfigStateProvider);
+    if (result.isValid && _ref.mounted) {
+      _ref.invalidate(cloudLlmConfigStateProvider);
+    }
     return result;
   }
 }

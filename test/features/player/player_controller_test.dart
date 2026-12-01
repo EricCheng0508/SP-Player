@@ -13,6 +13,7 @@ import 'package:enjoy_player/features/player/application/engines/youtube/youtube
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/application/player_engine_constants.dart';
 import 'package:enjoy_player/features/player/application/player_engine_rev.dart';
+import 'package:enjoy_player/features/player/application/player_seek_revision.dart';
 import 'package:enjoy_player/features/player/application/player_engine_test_double_provider.dart';
 import 'package:enjoy_player/features/player/application/player_preferences_provider.dart';
 import 'package:enjoy_player/features/player/domain/media_relocate_exception.dart';
@@ -962,8 +963,10 @@ void main() {
         final n = container.read(playerControllerProvider.notifier);
         await n.openMedia(id);
 
+        final seekRevision = container.read(playerSeekRevisionProvider);
         fake.emitCompleted();
         await n.seekToSeconds(5.0);
+        expect(container.read(playerSeekRevisionProvider), seekRevision + 1);
         await Future<void>.delayed(const Duration(milliseconds: 50));
 
         expect(fake.seekCalls, contains(const Duration(seconds: 5)));

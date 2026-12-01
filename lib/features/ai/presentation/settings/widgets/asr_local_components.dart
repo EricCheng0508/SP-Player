@@ -12,6 +12,20 @@ import 'package:enjoy_player/features/local_components/data/component_store.dart
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
+int componentUnitRowBuildCount = 0;
+int componentSectionBuildCount = 0;
+
+final _kindInstalledProvider = Provider.family<bool, ComponentKind>(
+  (ref, kind) =>
+      ref.watch(componentInstalledProvider.select((map) => map[kind] == true)),
+);
+
+final _kindProgressProvider =
+    Provider.family<ComponentProgress?, ComponentKind>(
+      (ref, kind) =>
+          ref.watch(componentProgressProvider.select((map) => map[kind])),
+    );
+
 class AsrLocalComponents extends ConsumerStatefulWidget {
   const AsrLocalComponents({
     super.key,
@@ -70,6 +84,11 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
     }
     return units;
   }
+
+  Set<ComponentKind> get _displayedKinds => {
+    for (final unit in _units)
+      for (final spec in unit.specs) spec.kind,
+  };
 
   void _refresh() {
     if (!mounted) return;
@@ -235,12 +254,11 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
 
   @override
   Widget build(BuildContext context) {
+    componentSectionBuildCount++;
     final l10n = AppLocalizations.of(context)!;
     final root = ref.watch(componentRootSettingProvider);
     if (root.isLoading) return Text(l10n.loading);
     if (root.hasError) return Text(l10n.errorGenericLoadFailed);
-    final installed = ref.watch(componentInstalledProvider);
-    final progress = ref.watch(componentProgressProvider);
     ref.listen(componentProgressProvider, (previous, next) {
       if (next.entries.any(
         (entry) =>
@@ -279,25 +297,68 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
-        for (final unit in _units) _buildUnit(unit, installed, progress, l10n),
-        if (_qwen) _buildQwenReadiness(installed, progress, l10n),
+        for (final unit in _units)
+          _ComponentUnitRow(
+            key: ValueKey(unit.id),
+            unit: unit,
+            allowArchiveImport: widget.allowArchiveImport,
+            busyInstalling: _operations.contains(unit.id),
+            checking: _checking,
+            onInstall: () => _installUnit(unit),
+            onImportArchive: () => _installUnit(unit, archive: true),
+            onCancel: () => _cancelUnit(unit),
+            onDelete: () => _deleteUnit(unit),
+          ),
+        if (_qwen)
+          _QwenReadiness(
+            checking: _checking,
+            operationsActive: _operations.isNotEmpty,
+            displayedKinds: _displayedKinds,
+            onVerify: () => _checkQwen(),
+            onRetry: () => _checkQwen(restart: true),
+          ),
       ],
     );
   }
+}
 
-  Widget _buildQwenReadiness(
-    Map<ComponentKind, bool> installed,
-    Map<ComponentKind, ComponentProgress> progress,
-    AppLocalizations l10n,
-  ) {
+class _QwenReadiness extends ConsumerWidget {
+  const _QwenReadiness({
+    required this.checking,
+    required this.operationsActive,
+    required this.displayedKinds,
+    required this.onVerify,
+    required this.onRetry,
+  });
+
+  final bool checking;
+  final bool operationsActive;
+  final Set<ComponentKind> displayedKinds;
+  final VoidCallback onVerify;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
     final readiness = ref.watch(qwenAsrReadinessProvider);
-    final value = readiness.isLoading ? null : readiness.asData?.value;
     final modelsInstalled =
-        installed[ComponentKind.qwenAsrModel] == true &&
-        installed[ComponentKind.qwenAlignerModel] == true;
+        ref.watch(_kindInstalledProvider(ComponentKind.qwenAsrModel)) &&
+        ref.watch(_kindInstalledProvider(ComponentKind.qwenAlignerModel));
+    final transferring = ref.watch(
+      componentProgressProvider.select(
+        (map) => map.entries.any(
+          (entry) =>
+              displayedKinds.contains(entry.key) &&
+              (entry.value.phase == ComponentDownloadPhase.downloading ||
+                  entry.value.phase == ComponentDownloadPhase.extracting),
+        ),
+      ),
+    );
+    final value = readiness.isLoading ? null : readiness.asData?.value;
     final ready = modelsInstalled && value?.isReady == true;
     final loading =
-        _checking || readiness.isLoading || value?.errorKey == null && !ready;
+        checking || readiness.isLoading || value?.errorKey == null && !ready;
     final status = loading
         ? l10n.qwenLoading
         : ready
@@ -310,21 +371,15 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
             '${devices?['aligner_device'] ?? '—'}',
           )
         : null;
-    final busy =
-        _checking ||
-        _operations.isNotEmpty ||
-        _units.any((unit) => unit.activeProgress(progress) != null);
+    final busy = checking || operationsActive || transferring;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          l10n.qwenLoadStatus(status),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
+        Text(l10n.qwenLoadStatus(status), style: theme.textTheme.bodySmall),
         if (!loading && value?.errorKey != null)
           Text(
             asrMessageForKey(l10n, value!.errorKey),
-            style: Theme.of(context).textTheme.bodySmall,
+            style: theme.textTheme.bodySmall,
           ),
         if (hardware != null)
           Tooltip(
@@ -333,14 +388,14 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
               hardware,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: theme.textTheme.bodySmall,
             ),
           ),
         if (!modelsInstalled)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
-              onPressed: busy ? null : () => _checkQwen(),
+              onPressed: busy ? null : onVerify,
               child: Text(l10n.qwenVerifyFiles),
             ),
           )
@@ -348,26 +403,58 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
-              onPressed: busy ? null : () => _checkQwen(restart: true),
+              onPressed: busy ? null : onRetry,
               child: Text(l10n.qwenRetryLoading),
             ),
           ),
       ],
     );
   }
+}
 
-  Widget _buildUnit(
-    _ComponentUnit unit,
-    Map<ComponentKind, bool> installed,
-    Map<ComponentKind, ComponentProgress> map,
-    AppLocalizations l10n,
-  ) {
+class _ComponentUnitRow extends ConsumerWidget {
+  const _ComponentUnitRow({
+    super.key,
+    required this.unit,
+    required this.allowArchiveImport,
+    required this.busyInstalling,
+    required this.checking,
+    required this.onInstall,
+    required this.onImportArchive,
+    required this.onCancel,
+    required this.onDelete,
+  });
+
+  final _ComponentUnit unit;
+  final bool allowArchiveImport;
+  final bool busyInstalling;
+  final bool checking;
+  final VoidCallback onInstall;
+  final VoidCallback onImportArchive;
+  final VoidCallback onCancel;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    componentUnitRowBuildCount++;
+    final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final installed = <ComponentKind, bool>{
+      for (final spec in unit.specs)
+        spec.kind: ref.watch(_kindInstalledProvider(spec.kind)),
+    };
+    final progressByKind = <ComponentKind, ComponentProgress?>{
+      for (final spec in unit.specs)
+        spec.kind: ref.watch(_kindProgressProvider(spec.kind)),
+    };
     final complete = unit.specs.every((spec) => installed[spec.kind] == true);
     final partial = unit.specs.any((spec) => installed[spec.kind] == true);
-    final active = unit.activeProgress(map);
-    final failed = complete ? null : unit.failedProgress(map);
-    final busy = active != null || _operations.contains(unit.id);
+    final installable = unit.specs
+        .where((spec) => installed[spec.kind] != true)
+        .every((spec) => spec.available);
+    final active = unit.activeProgress(progressByKind);
+    final failed = complete ? null : unit.failedProgress(progressByKind);
+    final busy = active != null || busyInstalling;
     final progress = active?.$2 ?? failed?.$2;
     final detail = progress == null
         ? null
@@ -383,8 +470,10 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
         : partial
         ? l10n.localComponentPartial
         : l10n.localComponentMissing;
+    final note = unit.note(l10n);
     final archive =
-        widget.allowArchiveImport &&
+        allowArchiveImport &&
+        installable &&
         unit.specs.any(
           (spec) =>
               spec.extract &&
@@ -411,6 +500,14 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(unit.label(l10n), style: theme.textTheme.bodyMedium),
+                    if (note != null)
+                      Text(
+                        note,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
                     Text(
                       '$status · ${unit.sizeHint(l10n)}',
                       style: theme.textTheme.bodySmall,
@@ -421,25 +518,25 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
               const SizedBox(width: 8),
               if (busy)
                 TextButton(
-                  onPressed: active == null ? null : () => _cancelUnit(unit),
+                  onPressed: active == null ? null : onCancel,
                   child: Text(l10n.localComponentCancel),
                 )
               else if (complete)
                 IconButton(
                   tooltip: l10n.localComponentDelete,
                   icon: const Icon(EnjoyIcons.delete),
-                  onPressed: () => _deleteUnit(unit),
+                  onPressed: onDelete,
                 )
-              else if (!unit.specs.any((spec) => spec.available))
+              else if (!installable)
                 Text(
-                  l10n.localComponentNotPublished,
+                  l10n.aiComponentsUnavailable,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 )
               else
                 FilledButton.tonal(
-                  onPressed: _checking ? null : () => _installUnit(unit),
+                  onPressed: checking ? null : onInstall,
                   child: Text(
                     failed != null
                         ? l10n.retry
@@ -477,7 +574,7 @@ class _AsrLocalComponentsState extends ConsumerState<AsrLocalComponents> {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
-                onPressed: () => _installUnit(unit, archive: true),
+                onPressed: onImportArchive,
                 child: Text(l10n.liveEngineImportZip),
               ),
             ),
@@ -499,9 +596,16 @@ class _ComponentUnit {
   String sizeHint(AppLocalizations l10n) => id == 'localTranslation'
       ? l10n.localTranslationGroupSize
       : specs.first.uiGroupSizeHint ?? specs.first.sizeHint;
+  String? note(AppLocalizations l10n) => switch (id) {
+    'asrRuntime' => l10n.aiComponentsAsrRuntimeNote,
+    'asrModel' => l10n.aiComponentsAsrModelNote,
+    'qwenAsr' => l10n.aiComponentsQwenAsrNote,
+    'localTranslation' => l10n.aiComponentsLocalTranslationNote,
+    _ => null,
+  };
 
   (ComponentSpec, ComponentProgress)? activeProgress(
-    Map<ComponentKind, ComponentProgress> map,
+    Map<ComponentKind, ComponentProgress?> map,
   ) {
     for (final spec in specs) {
       final value = map[spec.kind];
@@ -514,7 +618,7 @@ class _ComponentUnit {
   }
 
   (ComponentSpec, ComponentProgress)? failedProgress(
-    Map<ComponentKind, ComponentProgress> map,
+    Map<ComponentKind, ComponentProgress?> map,
   ) {
     for (final spec in specs) {
       final value = map[spec.kind];

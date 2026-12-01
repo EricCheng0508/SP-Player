@@ -150,30 +150,174 @@ String _quote(String arg) {
   return buffer.toString();
 }
 
+/// Tracks spawned helpers so they cannot outlive the app.
+///
+/// Helpers are deliberately detached (see [spawnHidden]), so a normal parent
+/// exit does NOT reap them. On Windows every child is assigned to one job
+/// object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, which makes the OS
+/// terminate the whole tree once this process disappears — including a crash
+/// or a force-kill, where no Dart callback runs. [terminateManagedChildren]
+/// closes the job early on a clean shutdown.
+final class _ChildJob {
+  Pointer<Void>? _job;
+  bool _unavailable = false;
+
+  static const int _killOnJobClose = 0x2000;
+  static const int _extendedLimitInformation = 9;
+  static const int _extendedLimitSize = 144;
+  static const int _limitFlagsOffset = 16;
+
+  Pointer<Void>? _ensure() {
+    if (_job != null || _unavailable) return _job;
+    try {
+      final job = _createJobObject!(nullptr, nullptr);
+      if (job == nullptr) {
+        _unavailable = true;
+        return null;
+      }
+      final info = calloc<Uint8>(_extendedLimitSize);
+      try {
+        info.cast<Uint32>().elementAt(_limitFlagsOffset ~/ 4).value =
+            _killOnJobClose;
+        final applied = _setInformationJobObject!(
+          job,
+          _extendedLimitInformation,
+          info.cast(),
+          _extendedLimitSize,
+        );
+        if (applied == 0) {
+          _closeHandle!(job);
+          _unavailable = true;
+          return null;
+        }
+      } finally {
+        calloc.free(info);
+      }
+      _job = job;
+      return job;
+    } on Object {
+      _unavailable = true;
+      return null;
+    }
+  }
+
+  void adopt(Pointer<Void> processHandle) {
+    final job = _ensure();
+    if (job == null) return;
+    try {
+      _assignProcessToJobObject!(job, processHandle);
+    } on Object {}
+  }
+
+  void terminateAll() {
+    final job = _job;
+    _job = null;
+    if (job == null) return;
+    try {
+      _terminateJobObject!(job, 1);
+    } on Object {
+    } finally {
+      _closeHandle!(job);
+    }
+  }
+}
+
+final _childJob = _ChildJob();
+final _trackedPids = <int>{};
+
+typedef _CreateJobObjectWNative =
+    Pointer<Void> Function(Pointer<Utf16>, Pointer<Utf16>);
+typedef _CreateJobObjectWDart =
+    Pointer<Void> Function(Pointer<Utf16>, Pointer<Utf16>);
+typedef _SetInformationJobObjectNative =
+    Int32 Function(Pointer<Void>, Int32, Pointer<Void>, Uint32);
+typedef _SetInformationJobObjectDart =
+    int Function(Pointer<Void>, int, Pointer<Void>, int);
+typedef _AssignProcessToJobObjectNative =
+    Int32 Function(Pointer<Void>, Pointer<Void>);
+typedef _AssignProcessToJobObjectDart =
+    int Function(Pointer<Void>, Pointer<Void>);
+typedef _TerminateJobObjectNative = Int32 Function(Pointer<Void>, Uint32);
+typedef _TerminateJobObjectDart = int Function(Pointer<Void>, int);
+
+_CreateJobObjectWDart? _createJobObject;
+_SetInformationJobObjectDart? _setInformationJobObject;
+_AssignProcessToJobObjectDart? _assignProcessToJobObject;
+_TerminateJobObjectDart? _terminateJobObject;
+
+void _ensureJobBindings() {
+  if (_createJobObject != null) return;
+  final kernel32 = DynamicLibrary.open('kernel32.dll');
+  _createJobObject = kernel32
+      .lookupFunction<_CreateJobObjectWNative, _CreateJobObjectWDart>(
+        'CreateJobObjectW',
+      );
+  _setInformationJobObject = kernel32
+      .lookupFunction<
+        _SetInformationJobObjectNative,
+        _SetInformationJobObjectDart
+      >('SetInformationJobObject');
+  _assignProcessToJobObject = kernel32
+      .lookupFunction<
+        _AssignProcessToJobObjectNative,
+        _AssignProcessToJobObjectDart
+      >('AssignProcessToJobObject');
+  _terminateJobObject = kernel32
+      .lookupFunction<_TerminateJobObjectNative, _TerminateJobObjectDart>(
+        'TerminateJobObject',
+      );
+}
+
+/// Terminates every helper started through [spawnHidden].
+///
+/// Safe to call more than once. On Windows this closes the job object, which
+/// kills the tracked process tree as a unit (no PID-reuse risk); elsewhere the
+/// recorded PIDs are signalled directly.
+void terminateManagedChildren() {
+  if (Platform.isWindows) {
+    _ensureJobBindings();
+    _childJob.terminateAll();
+  }
+  for (final pid in _trackedPids.toList()) {
+    try {
+      Process.killPid(pid);
+    } on Object {}
+  }
+  _trackedPids.clear();
+}
+
 /// Starts [executable] fully detached and with no console window.
 ///
 /// The child outlives this process: no stdio is inherited, no window is shown.
 /// Returns true when Windows accepted the spawn — a helper that dies moments
 /// later (port already bound, missing model) still reports true here, exactly
 /// like `Process.start` would. Callers that care must probe the port.
+///
+/// The child is also adopted by the app's job object, so it is terminated by
+/// the OS when this process exits instead of lingering as an orphan.
 Future<bool> spawnHidden(
   String executable,
   List<String> args, {
   String? workingDirectory,
 }) async {
   if (!Platform.isWindows) {
-    // Everywhere else a detached child is already windowless.
-    await Process.start(
-      executable,
-      args,
-      workingDirectory: workingDirectory,
-      mode: ProcessStartMode.detached,
-    );
-    return true;
+    try {
+      final process = await Process.start(
+        executable,
+        args,
+        workingDirectory: workingDirectory,
+        mode: ProcessStartMode.detached,
+      );
+      _trackedPids.add(process.pid);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   try {
     _ensureBindings();
+    _ensureJobBindings();
     final commandLine = [_quote(executable), ...args.map(_quote)].join(' ');
 
     final cmdPtr = commandLine.toNativeUtf16();
@@ -188,22 +332,20 @@ Future<bool> spawnHidden(
       startupInfo.ref.cb = sizeOf<_StartupInfoW>();
 
       final created = _createProcess!(
-        // Null application name, like dart:io: Windows then parses the quoted
-        // executable out of the command line and searches PATH for bare names.
-        // Passing the name separately would skip that search entirely.
         nullptr,
         cmdPtr,
         nullptr,
         nullptr,
-        0, // do not inherit handles
+        0,
         _createNoWindow | _createUnicodeEnvironment,
-        nullptr, // inherit environment
+        nullptr,
         cwdPtr ?? nullptr,
         startupInfo,
         processInfo,
       );
       if (created == 0) return false;
 
+      _childJob.adopt(processInfo.ref.hProcess);
       _closeHandle!(processInfo.ref.hProcess);
       _closeHandle!(processInfo.ref.hThread);
       return true;

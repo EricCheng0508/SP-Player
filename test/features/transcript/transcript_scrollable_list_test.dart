@@ -5,6 +5,8 @@ import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
+import 'package:enjoy_player/features/player/application/player_seek_revision.dart';
+import 'package:enjoy_player/features/transcript/presentation/transcript_auto_scroll_controller.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_line_recording_counts_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
@@ -34,6 +36,8 @@ class _TestHighlightIndexNotifier extends Notifier<int> {
 final class _FixedPlaying extends PlayerIsPlayingNotifier {
   @override
   bool build() => true;
+
+  void setPlaying(bool value) => state = value;
 }
 
 /// Drives [transcriptPlaybackHighlightProvider] in widget tests.
@@ -203,6 +207,161 @@ void main() {
 
   tearDown(() async {
     await _scrollTestDb.close();
+  });
+
+  test('comfort band uses actual bounds and tolerates tall current rows', () {
+    expect(
+      transcriptTargetInComfortBand(
+        viewportOffset: 100,
+        viewportExtent: 400,
+        targetStart: 230,
+        targetEnd: 310,
+      ),
+      isTrue,
+    );
+    expect(
+      transcriptTargetInComfortBand(
+        viewportOffset: 100,
+        viewportExtent: 400,
+        targetStart: 110,
+        targetEnd: 180,
+      ),
+      isFalse,
+    );
+    expect(
+      transcriptTargetInComfortBand(
+        viewportOffset: 100,
+        viewportExtent: 400,
+        targetStart: 200,
+        targetEnd: 420,
+      ),
+      isTrue,
+    );
+    expect(
+      transcriptTargetInComfortBand(
+        viewportOffset: 0,
+        viewportExtent: 0,
+        targetStart: 0,
+        targetEnd: 20,
+      ),
+      isFalse,
+    );
+  });
+
+  testWidgets('manual browsing remains suspended across cue jumps and pause', (
+    tester,
+  ) async {
+    final lines = _sampleLines(100);
+    await tester.pumpWidget(
+      _harness(
+        overrides: _scrollTestOverridesWithMutableHighlight(lines: lines),
+        child: SizedBox(
+          height: 400,
+          width: 360,
+          child: TranscriptScrollableList(mediaId: _mediaId, lines: lines),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final element = tester.element(find.byType(TranscriptScrollableList));
+    final container = ProviderScope.containerOf(element);
+    final list = find.descendant(
+      of: find.byType(TranscriptScrollableList),
+      matching: find.byType(ListView),
+    );
+    await tester.drag(list, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    final controller = tester.widget<ListView>(list).controller!;
+    final before = controller.offset;
+    expect(find.text('Back to current line'), findsOneWidget);
+    container.read(_testHighlightIndexProvider.notifier).state = 10;
+    await tester.pumpAndSettle();
+    expect(controller.offset, closeTo(before, 0.1));
+    final playing =
+        container.read(playerIsPlayingProvider.notifier) as _FixedPlaying;
+    playing.setPlaying(false);
+    await tester.pumpAndSettle();
+    playing.setPlaying(true);
+    await tester.pumpAndSettle();
+    expect(controller.offset, closeTo(before, 0.1));
+    expect(find.text('Back to current line'), findsOneWidget);
+    await tester.tap(find.text('Back to current line'));
+    await tester.pumpAndSettle();
+    expect(find.text('Back to current line'), findsNothing);
+    expect(controller.offset, isNot(closeTo(before, 0.1)));
+    await _disposeHarness(tester);
+  });
+
+  testWidgets('explicit seek restores follow while paused', (tester) async {
+    final lines = _sampleLines(100);
+    await tester.pumpWidget(
+      _harness(
+        overrides: _scrollTestOverridesWithMutableHighlight(lines: lines),
+        child: SizedBox(
+          height: 400,
+          width: 360,
+          child: TranscriptScrollableList(mediaId: _mediaId, lines: lines),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(TranscriptScrollableList)),
+    );
+    final list = find.descendant(
+      of: find.byType(TranscriptScrollableList),
+      matching: find.byType(ListView),
+    );
+    await tester.drag(list, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    (container.read(playerIsPlayingProvider.notifier) as _FixedPlaying)
+        .setPlaying(false);
+    container.read(_testHighlightIndexProvider.notifier).state = 2;
+    await tester.pumpAndSettle();
+    expect(find.text('Back to current line'), findsOneWidget);
+    container.read(playerSeekRevisionProvider.notifier).didSeek();
+    await tester.pumpAndSettle();
+    expect(find.text('Back to current line'), findsNothing);
+    expect(
+      tester
+          .getRect(list)
+          .overlaps(tester.getRect(find.text('Transcript line 2'))),
+      isTrue,
+    );
+    await _disposeHarness(tester);
+  });
+
+  testWidgets('normal next cue does not recenter within the comfort band', (
+    tester,
+  ) async {
+    final lines = _sampleLines(100);
+    await tester.pumpWidget(
+      _harness(
+        overrides: _scrollTestOverridesWithMutableHighlight(lines: lines),
+        child: SizedBox(
+          height: 600,
+          width: 600,
+          child: TranscriptScrollableList(mediaId: _mediaId, lines: lines),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(TranscriptScrollableList)),
+    );
+    final list = find.descendant(
+      of: find.byType(TranscriptScrollableList),
+      matching: find.byType(ListView),
+    );
+    container.read(_testHighlightIndexProvider.notifier).state = 20;
+    container.read(playerSeekRevisionProvider.notifier).didSeek();
+    await tester.pumpAndSettle();
+    final controller = tester.widget<ListView>(list).controller!;
+    final before = controller.offset;
+    container.read(_testHighlightIndexProvider.notifier).state = 21;
+    await tester.pumpAndSettle();
+    expect(controller.offset, closeTo(before, 0.1));
+    await _disposeHarness(tester);
   });
 
   testWidgets('rapid echo line changes do not throw framework assertions', (

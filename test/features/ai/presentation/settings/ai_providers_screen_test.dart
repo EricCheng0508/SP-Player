@@ -14,7 +14,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
+import 'package:enjoy_player/features/ai/presentation/settings/widgets/asr_local_components.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
+import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 
 class _FakeSecretStore implements ByokSecretStoreBase {
@@ -102,9 +104,9 @@ void main() {
       tester.element(find.byType(AiEnginesBody)),
     )!;
     expect(find.text(l10n.aiTranslationTitle), findsOneWidget);
-    expect(find.text('语音服务（识别与合成）'), findsOneWidget);
+    expect(find.text(l10n.aiServicesTitle), findsOneWidget);
     final mtOffset = tester.getTopLeft(find.text(l10n.aiTranslationTitle)).dy;
-    final speechOffset = tester.getTopLeft(find.text('语音服务（识别与合成）')).dy;
+    final speechOffset = tester.getTopLeft(find.text(l10n.aiServicesTitle)).dy;
     expect(mtOffset, lessThan(speechOffset));
   });
 
@@ -116,4 +118,66 @@ void main() {
 
     expect(find.byIcon(EnjoyIcons.lock), findsOneWidget);
   });
+
+  testWidgets('the local translation pane lays out its full content', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1600));
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    await tester.pumpWidget(buildHost(container));
+    await tester.pumpAndSettle();
+
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(AiEnginesBody)),
+    )!;
+    expect(
+      find.descendant(
+        of: find.byType(AiEnginesBody),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      findsNothing,
+    );
+    expect(find.text(l10n.aiLocalTranslationDescription), findsOneWidget);
+    expect(find.text(l10n.localTranslationGroup), findsOneWidget);
+    expect(find.text(l10n.aiComponentsLocalTranslationNote), findsOneWidget);
+    expect(find.text(l10n.localComponentDownload), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a component download no section shows rebuilds no settings row',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 2400));
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(buildHost(container));
+      await tester.pumpAndSettle();
+
+      final rows = componentUnitRowBuildCount;
+      final sections = componentSectionBuildCount;
+      final progress = container.read(componentProgressProvider.notifier);
+      progress.update(
+        ComponentKind.vocalSeparation,
+        const ComponentProgress(
+          phase: ComponentDownloadPhase.downloading,
+          receivedBytes: 4096,
+          totalBytes: 8192,
+        ),
+      );
+      await tester.pump();
+      progress.update(
+        ComponentKind.ctcAlignerModel,
+        const ComponentProgress(
+          phase: ComponentDownloadPhase.downloading,
+          receivedBytes: 8192,
+          totalBytes: 8192,
+        ),
+      );
+      await tester.pump();
+
+      expect(componentUnitRowBuildCount, rows);
+      expect(componentSectionBuildCount, sections);
+    },
+  );
 }

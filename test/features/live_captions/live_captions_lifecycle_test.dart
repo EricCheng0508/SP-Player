@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
+import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/features/live_captions/application/live_captions_controller.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
@@ -121,6 +122,10 @@ class _Fixture {
   _Fixture() {
     container = ProviderContainer(
       overrides: [
+        cloudLlmConfigStateProvider.overrideWith(
+          (_) async =>
+              const CloudLlmConfigState(config: null, configured: false),
+        ),
         deviceGlobalAppDatabaseProvider.overrideWith(
           (_) => throw StateError('unexpected device DB'),
         ),
@@ -207,7 +212,11 @@ class _Fixture {
     expect(done(), isTrue);
   }
 
-  Future<void> pump(WidgetTester tester, {bool sessionView = true}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    bool sessionView = true,
+    bool reducedMotion = false,
+  }) async {
     await tester.runAsync(
       () => container.read(liveEngineReadinessProvider.future),
     );
@@ -224,6 +233,12 @@ class _Fixture {
           theme: ThemeData(
             colorScheme: scheme,
             extensions: [EnjoyThemeTokens.build(scheme)],
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(disableAnimations: reducedMotion),
+            child: child!,
           ),
           home: const Scaffold(body: LiveCaptionsScreen()),
         ),
@@ -742,6 +757,36 @@ void main() {
     expect(find.textContaining('开始监听系统声音或麦克风'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('mixed bubble failure remains retryable with reduced motion', (
+    tester,
+  ) async {
+    await tester.runAsync(f.start);
+    f.controller.setTranslate(true);
+    f.state.session!.lines.addAll([
+      LiveCaptionLine(
+        offsetSeconds: 0,
+        source: LiveCaptionSource.system,
+        text: 'first failed caption',
+        failedTranslation: true,
+      ),
+      LiveCaptionLine(
+        offsetSeconds: 1,
+        source: LiveCaptionSource.system,
+        text: 'second successful caption',
+        translation: '第二句',
+      ),
+    ]);
+    f.controller.touch();
+    await f.pump(tester, reducedMotion: true);
+    expect(find.text('Translation failed'), findsWidgets);
+    expect(find.text('Retry translation'), findsOneWidget);
+    final sizes = tester.widgetList<AnimatedSize>(find.byType(AnimatedSize));
+    expect(sizes, isNotEmpty);
+    expect(sizes.every((size) => size.duration == Duration.zero), isTrue);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+  });
+
   test('both capture sources share one engine session', () async {
     await f.controller.setMicEnabled(true);
     await f.start();

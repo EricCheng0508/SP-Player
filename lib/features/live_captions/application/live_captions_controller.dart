@@ -13,6 +13,9 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/features/ai/application/ai_services.dart';
+import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
+import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
+import 'package:enjoy_player/features/live_captions/domain/batch_translation_parser.dart';
 import 'package:enjoy_player/features/ai/domain/chat_message.dart';
 import 'package:enjoy_player/features/live_captions/application/live_engine_provider.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
@@ -24,6 +27,36 @@ import 'package:enjoy_player/features/live_captions/domain/live_caption_models.d
 part 'live_captions_controller.g.dart';
 
 final _log = logNamed('liveCaptions');
+
+enum LiveTranslationReadiness { notConfigured, localReady, remoteReady }
+
+final liveTranslationReadinessProvider =
+    FutureProvider<LiveTranslationReadiness>((ref) async {
+      final cloud = await ref.watch(cloudLlmConfigStateProvider.future);
+      if (cloud.isLocal) {
+        if (cloud.config?.model.trim().isEmpty ?? true) {
+          return LiveTranslationReadiness.notConfigured;
+        }
+        await ref.watch(componentRootSettingProvider.future);
+        final installed = ref.watch(componentInstalledProvider);
+        return installed[ComponentKind.mtRuntime] == true &&
+                installed[ComponentKind.mtModel] == true
+            ? LiveTranslationReadiness.localReady
+            : LiveTranslationReadiness.notConfigured;
+      }
+      if (!cloud.configured) return LiveTranslationReadiness.notConfigured;
+      final host = Uri.tryParse(
+        canonicalCloudLlmEndpoint(cloud.config!.baseUrl),
+      )?.host.toLowerCase();
+      final local =
+          host == 'localhost' ||
+          host == '::1' ||
+          host == '[::1]' ||
+          (host != null && RegExp(r'^127(?:\.\d{1,3}){3}$').hasMatch(host));
+      return local
+          ? LiveTranslationReadiness.localReady
+          : LiveTranslationReadiness.remoteReady;
+    });
 
 abstract interface class LiveCaptionCapture {
   LiveCaptionSource get source;
@@ -185,8 +218,6 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   Future<void> selectEngine(LiveCaptionEngine engine) async {}
 
-  // Translation batching: consecutive lines share one LLM round-trip, which
-  // cuts per-line latency several times versus one request per caption.
   final _translationQueue = <LiveCaptionLine>[];
   Timer? _translationTimer;
   bool _translationDraining = false;
@@ -251,6 +282,7 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         );
         return;
       }
+      _translationQueue.clear();
       state = state.copyWith(
         phase: LiveCaptionsPhase.idle,
         session: _newSessionObject(),
@@ -297,17 +329,35 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     });
   }
 
-  /// Enqueues a line for translation (batched). Chinese text passes through
-  /// immediately; everything else waits ~0.5 s to group with neighbours.
+  bool _translationCurrent(LiveCaptionSession session) =>
+      !_disposed &&
+      ref.mounted &&
+      state.translate &&
+      identical(state.session, session) &&
+      !_deletingSessions.contains(session.id);
+
   void queueTranslation(LiveCaptionLine line) {
-    if (!state.translate) return;
+    final session = state.session;
+    if (session == null ||
+        !_translationCurrent(session) ||
+        !session.lines.contains(line) ||
+        line.event != null ||
+        line.translation != null ||
+        _translationQueue.contains(line))
+      return;
     if (cjkRatio(line.text) > 0.5) {
       line.translation = line.text;
+      line.failedTranslation = false;
       state = state.copyWith();
+      unawaited(_saveSession(session));
       return;
     }
     _translationQueue.add(line);
-    _translationTimer ??= Timer(const Duration(milliseconds: 500), () {
+    _scheduleTranslations(const Duration(milliseconds: 500));
+  }
+
+  void _scheduleTranslations(Duration delay) {
+    _translationTimer ??= Timer(delay, () {
       _translationTimer = null;
       unawaited(_drainTranslations());
     });
@@ -316,46 +366,44 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   Future<void> _drainTranslations() async {
     if (_translationDraining) return;
     _translationDraining = true;
-    final session = state.session;
-    bool current() =>
-        !_disposed &&
-        ref.mounted &&
-        identical(state.session, session) &&
-        !_deletingSessions.contains(session?.id);
     try {
-      while (_translationQueue.isNotEmpty && current()) {
+      while (_translationQueue.isNotEmpty && !_disposed && ref.mounted) {
+        final session = state.session;
+        if (session == null || !_translationCurrent(session)) return;
+        _translationQueue.removeWhere(
+          (line) => !session.lines.contains(line) || line.translation != null,
+        );
+        if (_translationQueue.isEmpty) return;
         final batch = _translationQueue.take(5).toList();
         _translationQueue.removeRange(0, batch.length);
-        var done = false;
-        if (batch.length > 1) {
-          done = await _translateBatch(batch);
-        }
+        final done = batch.length > 1 && await _translateBatch(batch, session);
+        if (!_translationCurrent(session)) continue;
         if (!done) {
-          // Single line, or the batch response did not line up — fall back
-          // to one request per line for this batch.
           for (final line in batch) {
-            if (!current()) return;
+            if (!_translationCurrent(session)) break;
             if (line.translation != null) continue;
-            await _translateSingle(line);
+            await _translateSingle(line, session);
           }
         }
-        if (!current()) return;
+        if (!_translationCurrent(session)) continue;
         state = state.copyWith();
+        unawaited(_saveSession(session));
       }
     } finally {
       _translationDraining = false;
-    }
-    if (_translationQueue.isNotEmpty && current()) {
-      _translationTimer ??= Timer(const Duration(milliseconds: 200), () {
-        _translationTimer = null;
-        unawaited(_drainTranslations());
-      });
+      if (!_disposed &&
+          ref.mounted &&
+          state.translate &&
+          _translationQueue.isNotEmpty) {
+        _scheduleTranslations(const Duration(milliseconds: 200));
+      }
     }
   }
 
-  /// Translates [batch] in one request, numbered line by line. Returns false
-  /// when the reply cannot be mapped back (caller falls back to per-line).
-  Future<bool> _translateBatch(List<LiveCaptionLine> batch) async {
+  Future<bool> _translateBatch(
+    List<LiveCaptionLine> batch,
+    LiveCaptionSession session,
+  ) async {
     final numbered = [
       for (var i = 0; i < batch.length; i++) '${i + 1}. ${batch[i].text}',
     ].join('\n');
@@ -366,24 +414,22 @@ class LiveCaptionsController extends _$LiveCaptionsController {
           const ChatMessage(
             role: ChatMessage.roleSystem,
             content:
-                '你是实时字幕翻译器。用户给出若干行编号文本，逐行翻译成简体中文，'
-                '输出同样的编号、每行一条译文，不要解释、不要引号。保留专有名词原文。',
+                '你是实时字幕翻译器。用户给出若干行编号文本，逐行翻译成简体中文。'
+                '每行严格输出“原编号. 译文”，每个原编号只出现一次，可调整行顺序。'
+                '不要增加或遗漏编号，不要空译文、额外行、解释、引号或代码块。保留专有名词原文。',
           ),
           ChatMessage(role: ChatMessage.roleUser, content: numbered),
         ],
         temperature: 0.2,
         maxTokens: 1000,
       );
-      final parsed = result
-          .trim()
-          .split('\n')
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .map((l) => l.replaceFirst(RegExp(r'^\d+\s*[.、:：)\]]\s*'), ''))
-          .toList();
-      if (parsed.length < batch.length) return false;
+      if (!_translationCurrent(session)) return false;
+      final parsed = parseBatchTranslation(result, [
+        for (var i = 0; i < batch.length; i++) i + 1,
+      ]);
+      if (parsed == null) return false;
       for (var i = 0; i < batch.length; i++) {
-        batch[i].translation = parsed[i];
+        batch[i].translation = parsed[i + 1]!;
         batch[i].failedTranslation = false;
       }
       return true;
@@ -393,7 +439,10 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     }
   }
 
-  Future<void> _translateSingle(LiveCaptionLine line) async {
+  Future<void> _translateSingle(
+    LiveCaptionLine line,
+    LiveCaptionSession session,
+  ) async {
     try {
       final chat = ref.read(chatServiceProvider);
       final result = await chat.complete(
@@ -409,11 +458,14 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         temperature: 0.2,
         maxTokens: 500,
       );
-      line.translation = result.trim();
+      if (!_translationCurrent(session)) return;
+      final translation = result.trim();
+      if (translation.isEmpty) throw const FormatException('Empty translation');
+      line.translation = translation;
       line.failedTranslation = false;
     } on Object catch (e) {
       _log.warning('translate line failed: $e');
-      line.failedTranslation = true;
+      if (_translationCurrent(session)) line.failedTranslation = true;
     }
   }
 
@@ -499,7 +551,14 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     state = state.copyWith();
   }
 
-  void setTranslate(bool value) => state = state.copyWith(translate: value);
+  void setTranslate(bool value) {
+    if (!value) {
+      _translationQueue.clear();
+      _translationTimer?.cancel();
+      _translationTimer = null;
+    }
+    state = state.copyWith(translate: value);
+  }
 
   /// Starts listening on the current session with the checked sources.
   Future<void> start() => _serialize(_start);
@@ -862,6 +921,11 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   /// Manual re-translation of one failed line (from the caption card).
   Future<void> retryTranslation(LiveCaptionLine line) async {
+    final session = state.session;
+    if (session == null ||
+        !_translationCurrent(session) ||
+        !session.lines.contains(line))
+      return;
     line.failedTranslation = false;
     line.translation = null;
     state = state.copyWith();

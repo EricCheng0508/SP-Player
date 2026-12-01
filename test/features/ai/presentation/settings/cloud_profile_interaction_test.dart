@@ -59,6 +59,8 @@ Future<void> openForm(
     configured: false,
   ),
   ByokSecretStoreBase? secrets,
+  CloudProfiles profiles = const CloudProfiles(),
+  bool editExisting = false,
 }) async {
   tester.view.physicalSize = const Size(1100, 1400);
   tester.view.devicePixelRatio = 1;
@@ -68,7 +70,7 @@ Future<void> openForm(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        cloudProfilesProvider.overrideWith((_) async => const CloudProfiles()),
+        cloudProfilesProvider.overrideWith((_) async => profiles),
         cloudLlmConfigStateProvider.overrideWith((_) async => cloud),
         httpClientProvider.overrideWithValue(client),
         byokSecretStoreProvider.overrideWithValue(secrets ?? _Secrets()),
@@ -98,7 +100,7 @@ Future<void> openForm(
   );
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('新建配置'));
+  await tester.tap(find.text(editExisting ? '编辑' : '新建配置'));
   await tester.pumpAndSettle();
   Finder field(String label) => find.byWidgetPredicate(
     (widget) => widget is TextField && widget.decoration?.labelText == label,
@@ -342,6 +344,175 @@ void main() {
     pending.complete(http.Response('{"data":[{"id":"review-model"}]}', 200));
     await tester.pumpAndSettle();
     expect(requests, 1);
+  });
+
+  for (final presetId in ['anthropic', 'google']) {
+    testWidgets('$presetId preset uses its native model-list protocol', (
+      tester,
+    ) async {
+      final preset = llmPresets.singleWhere((preset) => preset.id == presetId);
+      http.Request? captured;
+      await openForm(
+        tester,
+        MockClient((request) async {
+          captured = request;
+          return http.Response(
+            presetId == 'google'
+                ? '{"models":[{"name":"models/preset-model","supportedGenerationMethods":["generateContent"]}]}'
+                : '{"data":[{"id":"preset-model"}]}',
+            200,
+          );
+        }),
+        'https://unused.invalid/v1',
+      );
+      await tester.tap(find.widgetWithText(ChoiceChip, preset.label));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DropdownButtonFormField<LlmApiSpec>>(
+              find.byType(DropdownButtonFormField<LlmApiSpec>),
+            )
+            .initialValue,
+        preset.apiSpec,
+      );
+      expect(
+        tester.widget<TextField>(modelField('翻译模型')).controller?.text,
+        preset.model,
+      );
+      await tester.tap(find.text('拉取模型'));
+      await tester.pumpAndSettle();
+      expect(captured?.url.toString(), '${preset.baseUrl}/models');
+      expect(
+        captured?.headers[presetId == 'google'
+            ? 'x-goog-api-key'
+            : 'x-api-key'],
+        'review-fixture-key',
+      );
+      expect(captured?.headers['Authorization'], isNull);
+      expect(find.text('preset-model'), findsOneWidget);
+    });
+  }
+
+  testWidgets('custom protocol selection preserves proxy and model values', (
+    tester,
+  ) async {
+    http.Request? captured;
+    await openForm(
+      tester,
+      MockClient((request) async {
+        captured = request;
+        return http.Response('{"data":[{"id":"custom-result"}]}', 200);
+      }),
+      'https://proxy.invalid/custom/v1',
+    );
+    await tester.enterText(modelField('翻译模型'), 'unchanged-custom-model');
+    final l10n = AppLocalizations.of(tester.element(find.byType(AlertDialog)))!;
+    await tester.tap(find.widgetWithText(ChoiceChip, l10n.cloudProtocolCustom));
+    await tester.tap(find.byType(DropdownButtonFormField<LlmApiSpec>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.cloudProtocolAnthropic).last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(modelField('端点地址')).controller?.text,
+      'https://proxy.invalid/custom/v1',
+    );
+    expect(
+      tester.widget<TextField>(modelField('翻译模型')).controller?.text,
+      'unchanged-custom-model',
+    );
+    await tester.tap(find.text('拉取模型'));
+    await tester.pumpAndSettle();
+    expect(captured?.url.path, '/custom/v1/models');
+    expect(captured?.headers['x-api-key'], 'review-fixture-key');
+    expect(captured?.headers['Authorization'], isNull);
+  });
+
+  testWidgets(
+    'editing legacy profile uses owner protocol without provider guessing',
+    (tester) async {
+      const profile = CloudLlmProfile(
+        id: 'legacy',
+        name: 'Google',
+        endpoint: 'https://proxy.invalid/custom/v1',
+        model: 'custom-model',
+      );
+      http.Request? captured;
+      await openForm(
+        tester,
+        MockClient((request) async {
+          captured = request;
+          return http.Response('{"data":[{"id":"custom-model"}]}', 200);
+        }),
+        profile.endpoint,
+        profiles: const CloudProfiles(llm: [profile]),
+        editExisting: true,
+        cloud: const CloudLlmConfigState(
+          configured: true,
+          profile: profile,
+          config: LlmByokConfig(
+            apiSpec: LlmApiSpec.anthropicCompatible,
+            baseUrl: 'https://proxy.invalid/custom/v1',
+            model: 'custom-model',
+          ),
+        ),
+      );
+      expect(
+        tester
+            .widget<DropdownButtonFormField<LlmApiSpec>>(
+              find.byType(DropdownButtonFormField<LlmApiSpec>),
+            )
+            .initialValue,
+        LlmApiSpec.anthropicCompatible,
+      );
+      await tester.tap(find.text('拉取模型'));
+      await tester.pumpAndSettle();
+      expect(captured?.headers['x-api-key'], 'review-fixture-key');
+    },
+  );
+
+  testWidgets(
+    'unsupported model query is localized and does not leak response',
+    (tester) async {
+      await openForm(
+        tester,
+        MockClient(
+          (_) async => http.Response('fixture-sensitive-response', 404),
+        ),
+        'https://proxy.invalid/v1',
+      );
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(AlertDialog)),
+      )!;
+      await tester.tap(find.text('拉取模型'));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.cloudProtocolQueryUnsupported), findsOneWidget);
+      expect(find.textContaining('fixture-sensitive-response'), findsNothing);
+    },
+  );
+
+  testWidgets('protocol changes discard pending results at the same endpoint', (
+    tester,
+  ) async {
+    final pending = Completer<http.Response>();
+    await openForm(
+      tester,
+      MockClient((_) => pending.future),
+      'https://proxy.invalid/v1',
+    );
+    final l10n = AppLocalizations.of(tester.element(find.byType(AlertDialog)))!;
+    await tester.tap(find.text('拉取模型'));
+    await tester.pump();
+    await tester.tap(find.byType(DropdownButtonFormField<LlmApiSpec>));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text(l10n.cloudProtocolAnthropic).last);
+    await tester.pump();
+    pending.complete(
+      http.Response('{"data":[{"id":"old-protocol-model"}]}', 200),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('old-protocol-model'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
   testWidgets('editing endpoint clears already fetched suggestions', (

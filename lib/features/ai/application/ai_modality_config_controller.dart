@@ -66,7 +66,8 @@ class AiModalityConfigCtrl extends _$AiModalityConfigCtrl {
       apiKey: apiKey,
     );
     if (result.isValid) {
-      state = await repo.load();
+      final loaded = await repo.load();
+      if (ref.mounted) state = loaded;
     }
     return result;
   }
@@ -75,6 +76,7 @@ class AiModalityConfigCtrl extends _$AiModalityConfigCtrl {
     await hydrated;
     final repo = ref.read(aiModalityConfigRepositoryProvider);
     await repo.removeByok(modality);
-    state = await repo.load();
+    final loaded = await repo.load();
+    if (ref.mounted) state = loaded;
   }
 }

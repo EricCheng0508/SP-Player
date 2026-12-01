@@ -26,6 +26,7 @@ import 'package:enjoy_player/features/player/application/player_engine_test_doub
 import 'package:enjoy_player/features/player/application/player_open_coordinator.dart';
 import 'package:enjoy_player/features/player/application/player_position_tracker.dart';
 import 'package:enjoy_player/features/player/application/player_preferences_provider.dart';
+import 'package:enjoy_player/features/player/application/player_seek_revision.dart';
 import 'package:enjoy_player/features/player/application/single_flight_gate.dart';
 import 'package:enjoy_player/features/player/domain/echo_window.dart';
 import 'package:enjoy_player/features/player/domain/open_media_options.dart';
@@ -326,6 +327,9 @@ class PlayerController extends _$PlayerController implements PlayerOpenScope {
       );
     } else {
       await activeEngine.seek(durationFromSeconds(seconds));
+    }
+    if (!_disposed && ref.mounted) {
+      ref.read(playerSeekRevisionProvider.notifier).didSeek();
     }
     _completionLoop.arm();
   }

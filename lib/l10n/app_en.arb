@@ -2354,7 +2354,7 @@
   "asrErrorQwenModelMissing": "The Qwen recognition model is missing or damaged. Download the model group or verify existing files in AI settings.",
   "asrErrorQwenAlignerMissing": "The Qwen alignment model is missing or damaged. Download the model group or verify existing files in AI settings.",
   "asrErrorQwenLoadFailed": "Qwen could not load both models. Close other GPU-intensive applications and retry loading in AI settings; verify the model files if it still fails.",
-  "asrErrorQwenPortBusy": "Qwen\u0027s local port is occupied by another service. Close the conflicting service, then retry loading in AI settings.",
+  "asrErrorQwenPortBusy": "Qwen's local port is occupied by another service. Close the conflicting service, then retry loading in AI settings.",
   "asrErrorQwenConnection": "The connection to Qwen was interrupted. Retry loading in AI settings, then generate the subtitles again.",
   "asrErrorQwenAlignment": "Qwen word alignment failed. Verify the alignment model in AI settings and retry subtitle generation.",
   "asrErrorQwenChanged": "The Qwen component directory changed during this task. Wait for the new models to load, then generate the subtitles again.",
@@ -2365,9 +2365,24 @@
   "qwenModelGroup": "Qwen recognition + word alignment models (live captions only)",
   "qwenLoading": "Loading models…",
   "qwenLoadStatus": "Qwen model loading: {status}",
-  "@qwenLoadStatus": {"placeholders":{"status":{"type":"String"}}},
+  "@qwenLoadStatus": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
   "qwenHardware": "Recognition: {asrDevice} · Alignment: {alignerDevice}",
-  "@qwenHardware": {"placeholders":{"asrDevice":{"type":"String"},"alignerDevice":{"type":"String"}}},
+  "@qwenHardware": {
+    "placeholders": {
+      "asrDevice": {
+        "type": "String"
+      },
+      "alignerDevice": {
+        "type": "String"
+      }
+    }
+  },
   "qwenVerifyFiles": "Verify existing model files",
   "qwenRetryLoading": "Retry model loading",
   "localComponentVerified": "Verified and installed",
@@ -2379,14 +2394,32 @@
   "localComponentCancelled": "Cancelled. Downloaded parts are kept; retry to resume.",
   "localComponentDelete": "Delete",
   "localComponentDeleteTitle": "Delete {name}?",
-  "@localComponentDeleteTitle": {"placeholders":{"name":{"type":"String"}}},
+  "@localComponentDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "localComponentDeleteDescription": "The corresponding offline feature will require another download. Other components and saved cloud keys are kept.",
   "localComponentInstallFailed": "Check your network and free disk space, then retry. Downloaded parts will be resumed.",
   "localComponentFailure": "Installation failed: {detail}",
-  "@localComponentFailure": {"placeholders":{"detail":{"type":"String"}}},
+  "@localComponentFailure": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
   "localComponentsEngineSettings": "Manage Qwen models and the selected live caption engine in AI settings. Existing Whisper files are kept.",
   "liveEngineSelected": "Selected engine: {engine}",
-  "@liveEngineSelected": {"placeholders":{"engine":{"type":"String"}}},
+  "@liveEngineSelected": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      }
+    }
+  },
   "qwenSetupTitle": "Initial setup",
   "qwenSetupDescription": "Choose translation preferences, then install and load the Qwen models.",
   "qwenSetupTranslation": "Translation method (optional)",
@@ -2428,5 +2461,54 @@
   "liveStop": "Stop",
   "liveStopping": "Stopping…",
   "aiCloudSavedInactive": "Saved · not in use",
-  "localComponentNotPublished": "Not released yet"
+  "localComponentNotPublished": "Not released yet",
+  "transcriptReturnToCurrent": "Back to current line",
+  "cloudProtocolLabel": "API protocol",
+  "cloudProtocolCustom": "Custom",
+  "cloudProtocolOpenAi": "OpenAI compatible",
+  "cloudProtocolAnthropic": "Anthropic compatible",
+  "cloudProtocolGoogle": "Google Gemini compatible",
+  "cloudProtocolEndpointHint": "Choose the protocol supported by your endpoint. Presets fill defaults; your endpoint and model can be customized.",
+  "cloudProtocolQueryUnsupported": "This endpoint does not support reliable model listing. Enter the model ID manually.",
+  "cloudProtocolQueryEmpty": "The endpoint returned no compatible chat models. Enter the model ID manually.",
+  "cloudProtocolQueryTimeout": "The model query timed out. Check the endpoint or network.",
+  "cloudProtocolQueryHttp": "Model query failed (HTTP {statusCode}). Check the endpoint, protocol and key.",
+  "@cloudProtocolQueryHttp": {
+    "placeholders": {
+      "statusCode": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudProtocolQueryFailed": "Could not query models. Check the endpoint, protocol, key and network.",
+  "liveTranslationOff": "Translation: off",
+  "liveTranslationChecking": "Translation: checking configuration…",
+  "liveTranslationNotConfigured": "Translation: not configured",
+  "liveTranslationConfigFailed": "Translation: configuration could not be read",
+  "liveTranslationLocalReady": "Translation: local configuration ready",
+  "liveTranslationRemoteReady": "Translation: remote configuration ready",
+  "liveTranslationRequesting": "Translation: requesting…",
+  "liveTranslationFailed": "Translation failed",
+  "liveTranslationRetry": "Retry translation",
+  "liveTranslationToggle": "Translate",
+  "liveTranslationOriginalOnly": "Off: original text only",
+  "liveTranslationLineCount": "{count} caption lines",
+  "@liveTranslationLineCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "liveLatencyEstimate": "Estimated caption delay: 1–3 s; varies by device and speech, not measured live.",
+  "aiServicesTitle": "Speech services (recognition and synthesis)",
+  "aiServicesSubtitle": "Offline subtitles are transcribed with Whisper large-v3-turbo; live captions use Qwen ASR; local scoring also needs the Qwen aligner model",
+  "aiServicesSynthesisNote": "Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.",
+  "aiComponentsOptionalGroupTitle": "Optional add-ons",
+  "aiComponentsOptionalGroupSummary": "Vocal separation · transcript alignment — optional; recognition works without them",
+  "aiComponentsUnavailable": "Cannot be installed yet",
+  "aiComponentsAsrRuntimeNote": "Offline subtitle recognition runtime (faster-whisper)",
+  "aiComponentsAsrModelNote": "Offline subtitle recognition model · Whisper large-v3-turbo",
+  "aiComponentsQwenAsrNote": "Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model",
+  "aiComponentsLocalTranslationNote": "Offline translation · llama-server + TranslateGemma 4B"
 }

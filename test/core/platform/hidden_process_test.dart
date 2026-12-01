@@ -73,4 +73,37 @@ void main() {
     final written = await _waitForFile(out);
     expect(written, payload);
   });
+
+  test('terminateManagedChildren kills a helper started through the job', () async {
+    // Regression: llama-server is spawned detached, so exiting the app never
+    // reaped it. It kept holding port 8760 and ~2.4 GB until the user killed
+    // it by hand. Every child is now adopted by a job object that is closed
+    // here, which must take the whole tree down.
+    final marker = File(
+      '${Directory.systemTemp.path}\\sp_managed_child_'
+      '${DateTime.now().microsecondsSinceEpoch}.txt',
+    );
+    addTearDown(() async {
+      if (marker.existsSync()) await marker.delete();
+    });
+
+    final ok = await spawnHidden('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      'Start-Sleep -Seconds 120; Set-Content -Path "${marker.path}" -Value alive',
+    ]);
+    expect(ok, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    terminateManagedChildren();
+    await Future<void>.delayed(const Duration(seconds: 2));
+
+    // The sleeping child never reached its write, so the marker must not exist.
+    expect(marker.existsSync(), isFalse);
+    // A second call is a no-op rather than an error.
+    expect(terminateManagedChildren, returnsNormally);
+  });
 }

@@ -1,8 +1,3 @@
-/// Auto-follow scroll engine for the scrollable transcript list: keeps the
-/// active cue — or the echo region while echo mode is on — inside the
-/// viewport, and stays out of the way while the user scrolls manually.
-library;
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -16,18 +11,27 @@ import 'package:enjoy_player/features/player/application/player_state_providers.
 import 'package:enjoy_player/features/transcript/application/echo_region_bounds.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
 
-/// Viewport alignment used by [Scrollable.ensureVisible] and the bootstrap
-/// jump estimate so the active cue sits roughly 42 % from the top of the list.
 const double kTranscriptScrollAlignment = 0.42;
-
-/// Fraction of the viewport height subtracted from the jump estimate to avoid
-/// overshoot when the active cue is bootstrapped via raw line index (single-line
-/// tile height) rather than the actual widget height.
 const double kTranscriptScrollEstimateFactor = 0.85;
+const double kTranscriptComfortStart = 0.30;
+const double kTranscriptComfortEnd = 0.70;
 
-/// Owns the [ScrollController] and the follow logic for one
-/// [TranscriptScrollableList] element lifetime. Host access is injected as
-/// accessors so every read resolves the host's current value.
+bool transcriptTargetInComfortBand({
+  required double viewportOffset,
+  required double viewportExtent,
+  required double targetStart,
+  required double targetEnd,
+}) {
+  if (viewportExtent <= 0 || targetEnd < targetStart) return false;
+  final start = viewportOffset + viewportExtent * kTranscriptComfortStart;
+  final end = viewportOffset + viewportExtent * kTranscriptComfortEnd;
+  if (targetEnd - targetStart > end - start) {
+    final center = (targetStart + targetEnd) / 2;
+    return center >= start && center <= end;
+  }
+  return targetStart >= start && targetEnd <= end;
+}
+
 final class TranscriptAutoScrollController {
   TranscriptAutoScrollController({
     required this.isMounted,
@@ -44,30 +48,18 @@ final class TranscriptAutoScrollController {
   final int Function() lineCount;
 
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<bool> followSuspended = ValueNotifier(false);
   int _lastScrolledIndex = -1;
   int _lastEchoScrollStart = -999;
   int _lastEchoScrollEnd = -999;
-
-  /// Bumped on each scroll request and in [dispose] to drop stale callbacks.
   int _scrollGeneration = 0;
-
-  /// Scroll-target keys are rotated when the target line/echo bounds change so
-  /// the same [GlobalKey] is never reparented across [ListView] slots.
   GlobalKey? _echoRegionScrollKey;
   (int start, int end)? _echoRegionScrollKeyBounds;
   GlobalKey? _activeLineScrollKey;
   int _activeLineScrollKeyIndex = -1;
 
-  /// When true, the user is manually scrolling and auto-follow should not
-  /// force-scroll the viewport back to the active cue.
-  bool _suppressAutoScroll = false;
-
   ScrollController get scrollController => _scrollController;
 
-  /// Whether the scroll position has laid-out dimensions. Slots build during
-  /// sliver layout, so a rebuild that recreates the scrollable (e.g. toggling
-  /// blur mode) exposes a position whose extents are still null — reading
-  /// [ScrollPosition.maxScrollExtent] there throws on its null check.
   bool get _positionReady {
     if (!_scrollController.hasClients) return false;
     final pos = _scrollController.position;
@@ -76,37 +68,30 @@ final class TranscriptAutoScrollController {
 
   void dispose() {
     _scrollGeneration++;
+    followSuspended.dispose();
     _scrollController.dispose();
   }
 
-  /// Drops follow dedup state and scroll-target keys when the host list is
-  /// repurposed for a different media item.
   void resetForMediaChange() {
+    resumeAutoFollow();
+    _scrollGeneration++;
+    _echoRegionScrollKey = null;
+    _echoRegionScrollKeyBounds = null;
+    _activeLineScrollKey = null;
+    _activeLineScrollKeyIndex = -1;
+  }
+
+  void resumeAutoFollow() {
+    followSuspended.value = false;
     _lastScrolledIndex = -1;
     _lastEchoScrollStart = -999;
     _lastEchoScrollEnd = -999;
-    _scrollGeneration++;
-    _resetScrollTargetKeys();
   }
 
-  /// Re-enables auto-follow after the user manually scrolled away.
-  void resumeAutoFollow() {
-    _suppressAutoScroll = false;
-  }
-
-  /// Re-syncs the viewport to the active cue after the host list re-enters
-  /// the tree (e.g. the transcript panel is torn down during video fullscreen
-  /// and rebuilt on exit). Without this the fresh list sits at its restored
-  /// offset and only re-joins the cue on the NEXT cue change. Deliberately
-  /// bypasses the playing gate: the cue at the paused position is still the
-  /// current line and must be scrolled into view (paused + exit fullscreen).
   void resyncToActiveCue({int remainingAttempts = 8}) {
     if (!_positionReady) {
-      // The scrollable's dimensions may not exist until a frame after the
-      // first layout; retry instead of silently dropping the sync.
       if (remainingAttempts <= 0) return;
-      _scrollGeneration++;
-      final generation = _scrollGeneration;
+      final generation = ++_scrollGeneration;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!isMounted() || generation != _scrollGeneration) return;
         resyncToActiveCue(remainingAttempts: remainingAttempts - 1);
@@ -134,32 +119,14 @@ final class TranscriptAutoScrollController {
     return _activeLineScrollKey!;
   }
 
-  /// Estimated cue index at the current scroll offset (manual scroll focus).
-  int scrollFocusLineIndex() {
-    final lineCount = this.lineCount();
-    if (lineCount <= 0) return 0;
-    if (!_positionReady) return 0;
-    final pos = _scrollController.position;
-    if (pos.maxScrollExtent <= 0) return 0;
-    final ratio = (pos.pixels / pos.maxScrollExtent).clamp(0.0, 1.0);
-    return (ratio * (lineCount - 1)).round();
-  }
-
   bool handleScrollNotification(ScrollNotification notification) {
-    if (notification is UserScrollNotification) {
-      if (notification.direction == ScrollDirection.idle) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!isMounted()) return;
-          final activeIdx = ref()
-              .read(transcriptPlaybackHighlightProvider(mediaId()))
-              .cueIndex;
-          if (!_isActiveCueVisible(activeIdx)) {
-            _suppressAutoScroll = false;
-          }
-        });
-      } else {
-        _suppressAutoScroll = true;
-      }
+    if (notification.depth != 0) return false;
+    if (notification is UserScrollNotification &&
+            notification.direction != ScrollDirection.idle ||
+        notification is ScrollStartNotification &&
+            notification.dragDetails != null) {
+      _scrollGeneration++;
+      followSuspended.value = true;
     }
     return false;
   }
@@ -168,21 +135,14 @@ final class TranscriptAutoScrollController {
     bool force = false,
     bool ignorePlaying = false,
   }) {
-    // Follow the playhead only while playing: while paused the user may be
-    // browsing, and cue changes don't happen anyway. Explicit resyncs
-    // (panel rebuild after fullscreen) pass [ignorePlaying] to override.
-    if (!ignorePlaying) {
-      final playing = ref().read(playerIsPlayingProvider);
-      if (!playing) return;
-    }
-
+    if (followSuspended.value) return;
+    if (!ignorePlaying && !ref().read(playerIsPlayingProvider)) return;
     final echo =
         activeEchoForTranscript(ref().read(echoModeProvider), lineCount()) ??
         EchoState.inactive;
-    final activeForUi = ref()
+    final active = ref()
         .read(transcriptPlaybackHighlightProvider(mediaId()))
         .cueIndex;
-
     if (echo.active) {
       if (!force &&
           echo.startLineIndex == _lastEchoScrollStart &&
@@ -192,113 +152,101 @@ final class TranscriptAutoScrollController {
       _lastEchoScrollStart = echo.startLineIndex;
       _lastEchoScrollEnd = echo.endLineIndex;
     } else {
-      if (activeForUi < 0) return;
-      if (!force && activeForUi == _lastScrolledIndex) return;
-      _lastScrolledIndex = activeForUi;
+      if (active < 0) return;
+      if (!force && active == _lastScrolledIndex) return;
+      _lastScrolledIndex = active;
     }
-
-    if (force && _suppressAutoScroll) return;
-
-    _scrollGeneration++;
-    final generation = _scrollGeneration;
-
+    final generation = ++_scrollGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!isMounted() || generation != _scrollGeneration) return;
-      _performTranscriptScroll(generation: generation);
+      _performTranscriptScroll(generation: generation, force: force);
     });
   }
 
-  /// Whether the active cue line is roughly within the visible viewport.
-  bool _isActiveCueVisible(int activeLineIndex) {
-    if (!_positionReady) return true;
-    final pos = _scrollController.position;
-    if (_activeLineScrollKeyIndex == activeLineIndex) {
-      final ro = _activeLineScrollKey?.currentContext?.findRenderObject();
-      if (ro != null && ro.attached) {
-        final viewport = RenderAbstractViewport.maybeOf(ro);
-        if (viewport != null) {
-          final topOffset = viewport.getOffsetToReveal(ro, 0.0).offset;
-          final bottomOffset = viewport.getOffsetToReveal(ro, 1.0).offset;
-          return topOffset < pos.pixels + pos.viewportDimension &&
-              bottomOffset + pos.viewportDimension > pos.pixels;
-        }
-      }
-    }
-    final focus = scrollFocusLineIndex();
-    return (activeLineIndex - focus).abs() <= 2;
+  bool _inComfortBand(BuildContext target) {
+    if (!_positionReady) return false;
+    final ro = target.findRenderObject();
+    if (ro == null || !ro.attached) return false;
+    final viewport = RenderAbstractViewport.maybeOf(ro);
+    if (viewport == null) return false;
+    final position = _scrollController.position;
+    return transcriptTargetInComfortBand(
+      viewportOffset: position.pixels,
+      viewportExtent: position.viewportDimension,
+      targetStart: viewport.getOffsetToReveal(ro, 0).offset,
+      targetEnd:
+          viewport.getOffsetToReveal(ro, 1).offset + position.viewportDimension,
+    );
   }
 
-  /// Conservative bootstrap scroll before the scroll-target widget is built.
-  ///
-  /// Uses raw line index (single-line tile height) so tall echo cards do not
-  /// inflate the estimate and overshoot off-screen.
   void _jumpToLineIndexEstimate(int lineIndex, {required double alignment}) {
-    if (lineIndex < 0) return;
-
-    final lineCount = this.lineCount();
-    if (lineCount <= 0) return;
-    if (!_positionReady) return;
+    if (lineIndex < 0 || lineCount() <= 0 || !_positionReady) return;
     final pos = _scrollController.position;
-    final ratio = lineIndex / lineCount;
-    final estimated = ratio * pos.maxScrollExtent;
-    final alignmentAdjust =
+    final estimated = lineIndex / lineCount() * pos.maxScrollExtent;
+    final adjustment =
         alignment * pos.viewportDimension * kTranscriptScrollEstimateFactor;
     _scrollController.jumpTo(
-      (estimated - alignmentAdjust).clamp(0.0, pos.maxScrollExtent),
+      (estimated - adjustment).clamp(0.0, pos.maxScrollExtent),
     );
   }
 
   void _ensureVisible(
-    BuildContext ctx, {
+    BuildContext target, {
     required double alignment,
     required Duration duration,
-    required Curve curve,
     required int generation,
+    required bool force,
   }) {
-    if (!isMounted() || generation != _scrollGeneration) return;
+    if (!isMounted() ||
+        generation != _scrollGeneration ||
+        followSuspended.value) {
+      return;
+    }
+    if (!force && _inComfortBand(target)) return;
     unawaited(
       Scrollable.ensureVisible(
-        ctx,
+        target,
         alignment: alignment,
         duration: duration,
-        curve: curve,
+        curve: Curves.easeOutCubic,
       ).catchError((Object _) {}),
     );
   }
 
-  /// Scrolls [key] into view when built, otherwise bootstraps with a line-index
-  /// estimate and retries across the next frames until the target is built.
   void _ensureTargetVisible(
     GlobalKey key, {
     required int estimateLineIndex,
     required double alignment,
     required Duration duration,
     required int generation,
+    required bool force,
   }) {
-    final ctx = key.currentContext;
-    if (ctx != null) {
+    final target = key.currentContext;
+    if (target != null) {
       _ensureVisible(
-        ctx,
+        target,
         alignment: alignment,
         duration: duration,
-        curve: Curves.easeOutCubic,
         generation: generation,
+        force: force,
       );
       return;
     }
-
     _jumpToLineIndexEstimate(estimateLineIndex, alignment: alignment);
-
     void settle(int remaining) {
-      if (!isMounted() || generation != _scrollGeneration) return;
-      final ctx2 = key.currentContext;
-      if (ctx2 != null) {
+      if (!isMounted() ||
+          generation != _scrollGeneration ||
+          followSuspended.value) {
+        return;
+      }
+      final built = key.currentContext;
+      if (built != null) {
         _ensureVisible(
-          ctx2,
+          built,
           alignment: alignment,
-          duration: duration,
-          curve: Curves.easeOutCubic,
+          duration: Duration.zero,
           generation: generation,
+          force: true,
         );
         return;
       }
@@ -308,48 +256,46 @@ final class TranscriptAutoScrollController {
       );
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) => settle(3));
+    WidgetsBinding.instance.addPostFrameCallback((_) => settle(8));
   }
 
-  void _performTranscriptScroll({required int generation}) {
-    if (!isMounted() || generation != _scrollGeneration) return;
-
+  void _performTranscriptScroll({
+    required int generation,
+    required bool force,
+  }) {
+    if (!isMounted() ||
+        generation != _scrollGeneration ||
+        followSuspended.value) {
+      return;
+    }
     final echo =
         activeEchoForTranscript(ref().read(echoModeProvider), lineCount()) ??
         EchoState.inactive;
-    final duration = EnjoyThemeTokens.of(context()).motionStandard;
-
+    final duration = MediaQuery.disableAnimationsOf(context())
+        ? Duration.zero
+        : EnjoyThemeTokens.of(context()).motionStandard;
     if (echo.active) {
-      // Phone boards park the loop in the upper third (context above, takes
-      // below); desktop parks it at the top.
       _ensureTargetVisible(
         scrollKeyForEcho(echo),
         estimateLineIndex: echo.startLineIndex,
         alignment: isMobilePlatform ? 0.18 : 0.0,
         duration: duration,
         generation: generation,
+        force: force,
       );
       return;
     }
-
     final active = ref()
         .read(transcriptPlaybackHighlightProvider(mediaId()))
         .cueIndex;
     if (active < 0) return;
-
     _ensureTargetVisible(
       scrollKeyForActiveLine(active),
       estimateLineIndex: active,
       alignment: kTranscriptScrollAlignment,
       duration: duration,
       generation: generation,
+      force: force,
     );
-  }
-
-  void _resetScrollTargetKeys() {
-    _echoRegionScrollKey = null;
-    _echoRegionScrollKeyBounds = null;
-    _activeLineScrollKey = null;
-    _activeLineScrollKeyIndex = -1;
   }
 }

@@ -16,6 +16,7 @@ import 'package:enjoy_player/core/analytics/analytics_bootstrap.dart';
 import 'package:enjoy_player/core/application/app_preferences_provider.dart';
 import 'package:enjoy_player/core/layout/constrained_app_viewport.dart';
 import 'package:enjoy_player/core/logging/log.dart';
+import 'package:enjoy_player/core/platform/hidden_process.dart';
 import 'package:enjoy_player/core/recovery/recovery_actions.dart';
 import 'package:enjoy_player/core/recovery/recovery_surface.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
@@ -265,6 +266,11 @@ class _EnjoyAppState extends ConsumerState<EnjoyApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.detached) {
+      // Local helper services are detached processes, so nothing reaps them
+      // when this app exits. Kill them before the databases go away, otherwise
+      // llama-server (2.4 GB) and the ASR sidecars keep running and hold their
+      // ports. The Windows job object also covers a crash.
+      terminateManagedChildren();
       unawaited(
         closeAndClearAllAppDatabases().catchError((
           Object error,

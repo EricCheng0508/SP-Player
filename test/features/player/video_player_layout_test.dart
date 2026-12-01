@@ -147,6 +147,15 @@ void main() {
           ],
         );
         await tester.pump();
+        final target = find.byType(PlayerSurfaceTarget).first;
+        expect(
+          tester.widget<PlayerSurfaceTarget>(target).fitVideoHeight,
+          isTrue,
+        );
+        final stage = tester.getRect(target);
+        final layout = tester.getRect(find.byType(VideoPlayerLayout));
+        expect(stage.top, closeTo(layout.top, 0.01));
+        expect(stage.bottom, closeTo(layout.bottom, 0.01));
         if (shouldGrow) {
           expect(requestedHeights.single, greaterThan(height));
         } else {
@@ -448,7 +457,13 @@ void main() {
 
     final stage = tester.getRect(find.byType(PlayerSurfaceTarget).first);
     expect(stage.bottom, lessThanOrEqualTo(600 - barHeight));
-    expect(stage.width / stage.height, closeTo(16 / 9, 0.01));
+    if (tester
+        .widget<PlayerSurfaceTarget>(find.byType(PlayerSurfaceTarget).first)
+        .fitVideoHeight) {
+      expect(stage.bottom, closeTo(600 - barHeight, 0.01));
+    } else {
+      expect(stage.width / stage.height, closeTo(16 / 9, 0.01));
+    }
     expect(find.text('TR_STUB'), findsOneWidget);
   });
 

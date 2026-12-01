@@ -12,6 +12,7 @@ import 'package:enjoy_player/core/platform/linux_platform_availability.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/skeleton.dart';
+import 'package:enjoy_player/core/window/desktop_window.dart' show isDesktop;
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/player_engine_provider.dart';
 import 'package:enjoy_player/features/player/application/player_preferences_provider.dart';
@@ -131,9 +132,10 @@ class _LocalLoadingSplitBody extends ConsumerWidget {
   /// frame flashing away" and the big centered skeleton as a ghost (user
   /// reports). The loading stage is a plain black panel; the video surface
   /// takes over when the first frame lands.
-  Widget _stageChild() {
+  Widget _stageChild({bool fitVideoHeight = false}) {
     return PlayerSurfaceTarget(
       id: PlayerSurfaceIds.expandedPlayer,
+      fitVideoHeight: fitVideoHeight,
       overlayBuilder: (_) => const SizedBox.shrink(),
       child: const ColoredBox(color: Colors.black),
     );
@@ -183,7 +185,7 @@ class _LocalLoadingSplitBody extends ConsumerWidget {
                   color: t.video,
                   child: Padding(
                     padding: EdgeInsets.only(bottom: bottomInset),
-                    child: _stageChild(),
+                    child: _stageChild(fitVideoHeight: isDesktop),
                   ),
                 ),
               ),

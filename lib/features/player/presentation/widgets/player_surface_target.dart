@@ -19,6 +19,7 @@ class PlayerSurfaceTarget extends ConsumerStatefulWidget {
     required this.child,
     this.overlayBuilder,
     this.enabled = true,
+    this.fitVideoHeight = false,
     super.key,
   });
 
@@ -32,6 +33,7 @@ class PlayerSurfaceTarget extends ConsumerStatefulWidget {
 
   /// When false, detaches so the host parks (or hides) the surface.
   final bool enabled;
+  final bool fitVideoHeight;
 
   @override
   ConsumerState<PlayerSurfaceTarget> createState() =>
@@ -55,8 +57,12 @@ class _PlayerSurfaceTargetState extends ConsumerState<PlayerSurfaceTarget> {
   @override
   void didUpdateWidget(covariant PlayerSurfaceTarget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.id != widget.id || oldWidget.enabled != widget.enabled) {
+      _lastSize = null;
+    }
     if (oldWidget.id != widget.id ||
         oldWidget.enabled != widget.enabled ||
+        oldWidget.fitVideoHeight != widget.fitVideoHeight ||
         oldWidget.overlayBuilder != widget.overlayBuilder) {
       if (oldWidget.id != widget.id || !widget.enabled) {
         final oldId = oldWidget.id;
@@ -84,6 +90,8 @@ class _PlayerSurfaceTargetState extends ConsumerState<PlayerSurfaceTarget> {
 
   Offset? _lastOffset;
   Size? _lastSize;
+  bool? _lastFitVideoHeight;
+  PlayerSurfaceOverlayBuilder? _lastOverlayBuilder;
 
   void _sync() {
     if (!mounted || !widget.enabled) return;
@@ -93,9 +101,16 @@ class _PlayerSurfaceTargetState extends ConsumerState<PlayerSurfaceTarget> {
     if (size.width <= 0 || size.height <= 0) return;
     final offset = box.localToGlobal(Offset.zero);
 
-    if (_lastOffset == offset && _lastSize == size) return;
+    if (_lastOffset == offset &&
+        _lastSize == size &&
+        _lastFitVideoHeight == widget.fitVideoHeight &&
+        identical(_lastOverlayBuilder, widget.overlayBuilder)) {
+      return;
+    }
     _lastOffset = offset;
     _lastSize = size;
+    _lastFitVideoHeight = widget.fitVideoHeight;
+    _lastOverlayBuilder = widget.overlayBuilder;
 
     final cur = ref.read(playerSurfaceRegistryProvider);
     // Same id but a different owner is a hand-off (loading portal → chrome
@@ -111,6 +126,7 @@ class _PlayerSurfaceTargetState extends ConsumerState<PlayerSurfaceTarget> {
           offset: offset,
           size: size,
           overlayBuilder: widget.overlayBuilder,
+          fitVideoHeight: widget.fitVideoHeight,
         ),
       );
     } else {
@@ -119,6 +135,8 @@ class _PlayerSurfaceTargetState extends ConsumerState<PlayerSurfaceTarget> {
         offset: offset,
         size: size,
         overlayBuilder: widget.overlayBuilder,
+        clearOverlay: widget.overlayBuilder == null,
+        fitVideoHeight: widget.fitVideoHeight,
       );
     }
   }

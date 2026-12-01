@@ -15,6 +15,7 @@ final class PlayerSurfaceAttachment {
     required this.offset,
     required this.size,
     this.overlayBuilder,
+    this.fitVideoHeight = false,
   });
 
   final String id;
@@ -22,6 +23,7 @@ final class PlayerSurfaceAttachment {
   final Offset offset;
   final Size size;
   final PlayerSurfaceOverlayBuilder? overlayBuilder;
+  final bool fitVideoHeight;
 }
 
 /// Keep-alive registry: at most one surface target is active.
@@ -45,17 +47,20 @@ class PlayerSurfaceRegistry extends Notifier<PlayerSurfaceAttachment?> {
     Offset? offset,
     Size? size,
     PlayerSurfaceOverlayBuilder? overlayBuilder,
+    bool? fitVideoHeight,
     bool clearOverlay = false,
   }) {
     final cur = state;
     if (cur == null || cur.id != id) return;
     final nextOffset = offset ?? cur.offset;
     final nextSize = size ?? cur.size;
+    final nextFit = fitVideoHeight ?? cur.fitVideoHeight;
     final nextOverlay = clearOverlay
         ? null
         : (overlayBuilder ?? cur.overlayBuilder);
     if (nextOffset == cur.offset &&
         nextSize == cur.size &&
+        nextFit == cur.fitVideoHeight &&
         identical(nextOverlay, cur.overlayBuilder)) {
       return;
     }
@@ -65,6 +70,7 @@ class PlayerSurfaceRegistry extends Notifier<PlayerSurfaceAttachment?> {
       offset: nextOffset,
       size: nextSize,
       overlayBuilder: nextOverlay,
+      fitVideoHeight: nextFit,
     );
   }
 

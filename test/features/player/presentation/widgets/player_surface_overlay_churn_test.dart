@@ -26,6 +26,7 @@ class _CountingRegistry extends PlayerSurfaceRegistry {
     Offset? offset,
     Size? size,
     PlayerSurfaceOverlayBuilder? overlayBuilder,
+    bool? fitVideoHeight,
     bool clearOverlay = false,
   }) {
     updateCalls++;
@@ -34,6 +35,7 @@ class _CountingRegistry extends PlayerSurfaceRegistry {
       offset: offset,
       size: size,
       overlayBuilder: overlayBuilder,
+      fitVideoHeight: fitVideoHeight,
       clearOverlay: clearOverlay,
     );
   }

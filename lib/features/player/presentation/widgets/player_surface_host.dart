@@ -1,12 +1,17 @@
 /// Permanent shell host for the active engine video / WebView surface.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/player/player_surface_overlay_coordinator.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/application/player_engine.dart';
+import 'package:enjoy_player/core/riverpod/async_value_x.dart';
+import 'package:enjoy_player/features/player/application/player_engine_constants.dart';
+import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/application/player_engine_rev.dart';
 import 'package:enjoy_player/features/player/application/player_surface_registry.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_stage_resolver.dart';
@@ -73,6 +78,9 @@ class PlayerSurfaceHost extends ConsumerWidget {
     if (engine == null) {
       return const SizedBox.shrink();
     }
+    final aspect = attachment?.fitVideoHeight == true
+        ? ref.watch(playerVideoAspectProvider).valueOrNull
+        : null;
 
     return _EngineSurface(
       key: ObjectKey(engine),
@@ -80,6 +88,7 @@ class PlayerSurfaceHost extends ConsumerWidget {
       stageBuilder: stageBuilder,
       attachment: attachment,
       overlayParkSize: registry?.size,
+      videoAspect: aspect,
       parkWidth: _parkWidth,
       parkHeight: _parkHeight,
       parkClearancePx: _parkClearancePx,
@@ -94,6 +103,7 @@ class _EngineSurface extends StatefulWidget {
     required this.stageBuilder,
     required this.attachment,
     required this.overlayParkSize,
+    required this.videoAspect,
     required this.parkWidth,
     required this.parkHeight,
     required this.parkClearancePx,
@@ -102,6 +112,7 @@ class _EngineSurface extends StatefulWidget {
   final PlayerEngine engine;
   final PlayerStageBuilder stageBuilder;
   final PlayerSurfaceAttachment? attachment;
+  final double? videoAspect;
 
   /// Live target size from the registry, even while [PlayerSurfaceHost.forcePark]
   /// hides the surface. Used so YouTube parks at the last on-screen size.
@@ -172,6 +183,14 @@ class _EngineSurfaceState extends State<_EngineSurface> {
         ? _toLocal(attachment.offset)
         : Offset(-size.width - widget.parkClearancePx, 0);
 
+    const textureAspect = kVideoControllerWidth / kVideoControllerHeight;
+    final aspect = widget.videoAspect ?? textureAspect;
+    final fitHeight = attachment?.fitVideoHeight == true;
+    final textureHeight = fitHeight
+        ? size.height *
+              math.max(1.0, aspect.isFinite ? aspect / textureAspect : 1.0)
+        : size.height;
+    final textureWidth = fitHeight ? textureHeight * textureAspect : size.width;
     Widget stageFor(double w, double h) {
       if (w <= 0 || h <= 0) return const SizedBox.shrink();
       return widget.stageBuilder(engine, maxWidth: w, maxHeight: h);
@@ -194,7 +213,15 @@ class _EngineSurfaceState extends State<_EngineSurface> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  stageFor(size.width, size.height),
+                  ClipRect(
+                    child: OverflowBox(
+                      minWidth: textureWidth,
+                      maxWidth: textureWidth,
+                      minHeight: textureHeight,
+                      maxHeight: textureHeight,
+                      child: stageFor(textureWidth, textureHeight),
+                    ),
+                  ),
                   if (attachment?.overlayBuilder != null)
                     attachment!.overlayBuilder!(context),
                 ],

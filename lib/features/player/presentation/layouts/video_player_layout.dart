@@ -24,6 +24,7 @@ import 'package:enjoy_player/features/player/application/player_state_providers.
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/application/player_surface_registry.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_surface_target.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/video_caption_frame.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/video_caption_overlay.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/video_line_info_chip.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/video_paused_gate.dart';
@@ -210,6 +211,8 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     final rawAspect = ref.watch(playerVideoAspectProvider).valueOrNull;
     final videoAspect = rawAspect ?? (16 / 9);
     final measuredTransportHeight = ref.watch(playerTransportHeightProvider);
+    final fitVideoHeight =
+        isDesktop && !ref.watch(playerEnginePlaysYoutubeProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
         final useSideBySide = constraints.maxWidth > constraints.maxHeight;
@@ -252,6 +255,7 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
                       child: _VideoColumn(
                         engine: widget.engine,
                         bottomInset: transportInset,
+                        fitVideoHeight: fitVideoHeight,
                       ),
                     ),
                   ),
@@ -342,6 +346,7 @@ class _VideoColumn extends ConsumerWidget {
     required this.engine,
     this.bottomInset = 0,
     this.fitStageToVideo = true,
+    this.fitVideoHeight = false,
   });
 
   final PlayerEngine engine;
@@ -352,17 +357,21 @@ class _VideoColumn extends ConsumerWidget {
   /// Constrains the surface to the video ratio; off for OS fullscreen, which
   /// owns the whole window and letterboxes inside black by design.
   final bool fitStageToVideo;
+  final bool fitVideoHeight;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final aspect = ref.watch(playerVideoAspectProvider).valueOrNull ?? (16 / 9);
-    final stage = _VideoStageWithChrome(engine: engine);
+    final stage = _VideoStageWithChrome(
+      engine: engine,
+      fitVideoHeight: fitVideoHeight,
+    );
     return ColoredBox(
-      color: fitStageToVideo ? t.ground : Colors.black,
+      color: fitStageToVideo && !fitVideoHeight ? t.ground : Colors.black,
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
-        child: fitStageToVideo
+        child: fitStageToVideo && !fitVideoHeight
             ? Center(
                 child: AspectRatio(aspectRatio: aspect, child: stage),
               )
@@ -429,9 +438,13 @@ class _VideoPausedTitleOverlay extends ConsumerWidget {
 }
 
 class _VideoStageWithChrome extends ConsumerStatefulWidget {
-  const _VideoStageWithChrome({required this.engine});
+  const _VideoStageWithChrome({
+    required this.engine,
+    required this.fitVideoHeight,
+  });
 
   final PlayerEngine engine;
+  final bool fitVideoHeight;
 
   @override
   ConsumerState<_VideoStageWithChrome> createState() =>
@@ -468,6 +481,7 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
 
   void _rebuildOverlayBuilder() {
     final isYoutube = ref.read(playerEnginePlaysYoutubeProvider);
+    final fitVideoHeight = widget.fitVideoHeight;
     _overlayBuilder = (ctx) => MouseRegion(
       opaque: false,
       child: Stack(
@@ -483,7 +497,10 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
               ),
             ),
           const _VideoPausedTitleOverlay(),
-          const _CaptionFrame(child: VideoCaptionOverlay()),
+          VideoCaptionFrame(
+            fitVideoHeight: fitVideoHeight,
+            child: const VideoCaptionOverlay(),
+          ),
           if (isYoutube) ...[
             const Positioned(left: 12, bottom: 12, child: VideoLineInfoChip()),
             const Positioned(
@@ -521,7 +538,8 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
   @override
   void didUpdateWidget(covariant _VideoStageWithChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.engine, widget.engine)) {
+    if (!identical(oldWidget.engine, widget.engine) ||
+        oldWidget.fitVideoHeight != widget.fitVideoHeight) {
       _rebuildOverlayBuilder();
     }
   }
@@ -533,6 +551,7 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
 
     return PlayerSurfaceTarget(
       id: PlayerSurfaceIds.expandedPlayer,
+      fitVideoHeight: widget.fitVideoHeight,
       overlayBuilder: _overlayBuilder,
       child: ColoredBox(
         color: Colors.black,
@@ -543,21 +562,6 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
                 visible: true,
               ),
       ),
-    );
-  }
-}
-
-/// Constrains [child] to the loaded video's display ratio, centred in the stage.
-class _CaptionFrame extends ConsumerWidget {
-  const _CaptionFrame({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final aspect = ref.watch(playerVideoAspectProvider).valueOrNull ?? (16 / 9);
-    return Center(
-      child: AspectRatio(aspectRatio: aspect, child: child),
     );
   }
 }

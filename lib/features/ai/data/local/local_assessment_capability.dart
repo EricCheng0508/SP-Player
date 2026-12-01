@@ -2,11 +2,7 @@
 /// the bundled Qwen3-ASR service (word timestamps) and scores it by
 /// sequence-aligning the recognized words against the reference sentence.
 ///
-/// Zero configuration — same auto-start contract as the subtitle pipeline
-/// (`LocalQwenAsrCapability`). Output is Azure-shaped JSON so the existing
-/// assessment UI, storage, and score display work unchanged. When the user
-/// explicitly configures Azure Speech in settings, `ByokAssessmentAzureCapability`
-/// takes precedence (phoneme-level diagnosis) and this pipeline is unused.
+/// Produces Azure-shaped results for the existing assessment UI and storage.
 library;
 
 import 'package:azure_speech/azure_speech.dart';
@@ -26,10 +22,7 @@ import 'package:enjoy_player/features/ai/domain/models/assessment_result.dart';
 final Logger _log = logNamed('local.assessment');
 
 final class LocalAssessmentCapability implements AssessmentCapability {
-  /// [asr] is injectable for tests; the default is the bundled Qwen pipeline,
-  /// the same engine that produces the subtitles. Scoring used to hard-wire
-  /// the faster-whisper sidecar, which is no longer shipped — every take then
-  /// waited on a service that could never answer.
+  /// Defaults to the bundled Qwen recognition and alignment pipeline.
   LocalAssessmentCapability({http.Client? httpClient, AsrCapability? asr})
     : _asr = asr ?? LocalQwenAsrCapability(httpClient: httpClient);
 

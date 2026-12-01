@@ -3469,11 +3469,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qwenRuntimeBundled =>
-      'Qwen runtime · live captions only (not used for offline subtitles)';
+      'Qwen runtime · live captions and local reading assessment';
 
   @override
   String get qwenModelGroup =>
-      'Qwen recognition + word alignment models (live captions only)';
+      'Qwen speech recognition and word alignment models';
 
   @override
   String get qwenLoading => 'Loading models…';
@@ -3793,7 +3793,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aiComponentsQwenAsrNote =>
-      'Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model';
+      'Live captions use Qwen3-ASR. Local reading assessment also needs the Qwen aligner. Offline subtitles use Whisper by default.';
 
   @override
   String get aiComponentsLocalTranslationNote =>

@@ -61,7 +61,7 @@ class _SubtitleRailState extends ConsumerState<SubtitleRail> {
   }
 }
 
-/// Header: `Subtitles` on the left, actions on the right.
+/// Header: an empty draggable band on the left, the rail actions on the right.
 class _RailHeader extends ConsumerWidget {
   const _RailHeader({
     required this.mediaId,
@@ -78,57 +78,49 @@ class _RailHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final tt = Theme.of(context).textTheme;
     final fullscreen = ref.watch(windowFullscreenProvider);
 
     return Container(
       height: kPlayerPageHeaderHeight,
-      padding: const EdgeInsets.only(left: 16, right: 8),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: t.line)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              l10n.subtitlesSectionSubtitles,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: tt.labelLarge?.copyWith(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: t.ink,
+      child: PlayerWindowDragRegion(
+        child: Padding(
+          padding: const EdgeInsets.only(left: 16, right: 8),
+          child: Row(
+            children: [
+              const Spacer(),
+              _RailIcon(
+                key: const ValueKey('subtitle-rail-subtitles'),
+                icon: EnjoyIcons.tune,
+                tooltip: l10n.subtitlesPanelTitle,
+                busy: pickerOpen,
+                onTap: pickerOpen ? null : onSubtitles,
               ),
-            ),
-          ),
-          _RailIcon(
-            key: const ValueKey('subtitle-rail-subtitles'),
-            icon: EnjoyIcons.tune,
-            tooltip: l10n.subtitlesPanelTitle,
-            busy: pickerOpen,
-            onTap: pickerOpen ? null : onSubtitles,
-          ),
-          _RailIcon(
-            key: const ValueKey('subtitle-rail-more'),
-            icon: EnjoyIcons.more,
-            tooltip: l10n.playerMore,
-            onTap: () => openPlayerMoreMenu(context, mediaId),
-          ),
-          if (isDesktop)
-            _RailIcon(
-              key: const ValueKey('subtitle-rail-fullscreen'),
-              icon: fullscreen
-                  ? EnjoyIcons.fullscreenExit
-                  : EnjoyIcons.fullscreen,
-              tooltip: fullscreen
-                  ? l10n.transportExitFullscreen
-                  : l10n.transportFullscreen,
-              onTap: () => unawaited(
-                ref.read(windowFullscreenProvider.notifier).toggle(),
+              _RailIcon(
+                key: const ValueKey('subtitle-rail-more'),
+                icon: EnjoyIcons.more,
+                tooltip: l10n.playerMore,
+                onTap: () => openPlayerMoreMenu(context, mediaId),
               ),
-            ),
-          if (PlayerWindowChrome.of(context)) const PlayerWindowButtons(),
-        ],
+              if (isDesktop)
+                _RailIcon(
+                  key: const ValueKey('subtitle-rail-fullscreen'),
+                  icon: fullscreen
+                      ? EnjoyIcons.fullscreenExit
+                      : EnjoyIcons.fullscreen,
+                  tooltip: fullscreen
+                      ? l10n.transportExitFullscreen
+                      : l10n.transportFullscreen,
+                  onTap: () => unawaited(
+                    ref.read(windowFullscreenProvider.notifier).toggle(),
+                  ),
+                ),
+              if (PlayerWindowChrome.of(context)) const PlayerWindowButtons(),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -78,9 +78,28 @@ decides when a caption line is finished. Two rules matter:
    would emit the rewritten prefix again.
 2. **`stable` is tracked as a prefix.** A line is
    `stable.substring(committed.length)`, so a paragraph that grows across polls
-   is emitted exactly once. A line ends at sentence punctuation, at the
-   `kLiveMaxLineChars` cap, or after `kLiveLineSilence` of silence following at
-   least `kLiveMinSpeech` of speech.
+   is emitted exactly once.
+
+A line ends at the **last complete punctuation** inside the stable text. When a
+decode round runs out of tokens mid-clause the earlier punctuation wins:
+`stable = "Hi everyone! Did you guys do"` plus `partial = " your homework"`
+commits `Hi everyone!` and keeps `Did you guys do your homework` as the draft the
+next round continues from. Punctuation, closing marks and whitespace stay with
+the line they belong to — a comma or full stop the engine only produces *after*
+a line was cut is dropped at the seam instead of starting the next line — and
+nothing is trimmed out of the middle, so the draft is always the remainder of the
+same string. A sentence ending in a closing mark (`He said "hello."`) counts as
+complete.
+
+The two fallbacks that close a line without punctuation are **bounded** so they
+cannot split a clause the speaker is still in:
+
+* the `kLiveMaxLineChars` cap only cuts at a word or punctuation boundary within
+  `kLiveCapSlackChars` (40) characters, and never inside a surrogate pair;
+* a `kLiveLineSilence` pause (after at least `kLiveMinSpeech` of speech) only
+  closes a clause the engine has finished decoding. A non-empty `partial` is the
+  rest of the same clause, so a pause keeps it as a draft instead of committing
+  `Hi everyone! Did you guys do` and starting the next line with `your homework`.
 
 When the engine re-anchors, the new `stable` no longer extends the committed
 prefix. The splitter then trims only the **overlap** — the longest suffix of the
@@ -176,7 +195,12 @@ update the sidecar together with the app.
 
 * `test/features/live_captions/live_line_splitter_test.dart` — commit policy:
   stable-only commits, growing paragraphs emitted once, re-anchor overlap
-  trimming, genuine repeats kept, stale revisions ignored.
+  trimming, genuine repeats kept, stale revisions ignored, and the regression
+  fixtures for the premature-split bug: a pause never cuts a clause the engine
+  is still decoding, an unfinished clause stays a draft, a line never starts
+  with punctuation from the previous one, the last complete punctuation ends the
+  line, a closing-quote sentence is complete, and both fallbacks stay bounded
+  (word boundary and surrogate pairs at the cap).
 * `test/features/live_captions/qwen_live_asr_test.dart` — scripted sidecar:
   session id on every request, two sources never sharing text state, re-anchor,
   revised partials, stale polls, waiting/drop behaviour.

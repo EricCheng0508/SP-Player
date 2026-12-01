@@ -73,6 +73,24 @@ class _WindowChromeScope extends InheritedWidget {
       merged != oldWidget.merged;
 }
 
+class PlayerWindowDragRegion extends StatelessWidget {
+  const PlayerWindowDragRegion({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!PlayerWindowChrome.of(context)) return child;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        const Positioned.fill(child: DragToMoveArea(child: SizedBox.expand())),
+        child,
+      ],
+    );
+  }
+}
+
 class PlayerWindowButtons extends StatefulWidget {
   const PlayerWindowButtons({super.key});
 

@@ -4,11 +4,13 @@ library;
 import 'package:logging/logging.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/dexie_target_type_provider.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
+import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/domain/transcript_recording_counts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -112,11 +114,19 @@ Map<int, int>? transcriptLineRecordingCounts(Ref ref, String mediaId) {
   );
 }
 
+/// Dictation attempts of the window, scoped to the lens that is on screen.
+///
+/// 听写 attempts only mark lines in the dictate lens; the echo lens sees an
+/// empty stream so a dictation attempt never paints a 跟读 practiced dot.
 final _dictationsForTargetProvider = StreamProvider.autoDispose
     .family<List<DictationTiming>, ({String targetType, String targetId})>((
       ref,
       target,
     ) {
+      final mode = captureModeForLens(
+        dictationLens: ref.watch(transcriptBlurModeProvider),
+      );
+      if (!mode.isDictation) return Stream.value(const <DictationTiming>[]);
       final db = ref.watch(appDatabaseProvider);
       return db.dictationDao.watchTimingsByTarget(
         target.targetType,
@@ -125,11 +135,22 @@ final _dictationsForTargetProvider = StreamProvider.autoDispose
     });
 
 /// `targetType` is Dexie style: `Audio` | `Video`.
+///
+/// Takes are scoped to the lens that is on screen — 跟读 takes in the echo
+/// lens, 听写 takes in the dictate lens — so switching lenses neither hides nor
+/// inflates the other surface's practiced markers.
 final _recordingsForTargetProvider = StreamProvider.autoDispose
     .family<List<RecordingRow>, ({String targetType, String targetId})>((
       ref,
       target,
     ) {
+      final mode = captureModeForLens(
+        dictationLens: ref.watch(transcriptBlurModeProvider),
+      );
       final db = ref.watch(appDatabaseProvider);
-      return db.recordingDao.watchByTarget(target.targetType, target.targetId);
+      return db.recordingDao.watchByTarget(
+        target.targetType,
+        target.targetId,
+        mode: mode,
+      );
     });

@@ -88,7 +88,6 @@ class DockListenControls extends StatelessWidget {
                 enabled: !buffering,
                 onTap: onNext,
               ),
-              if (roomy) const DockRepeatButton(),
             ],
           );
           return DockControlsRow(

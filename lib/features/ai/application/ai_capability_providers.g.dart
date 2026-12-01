@@ -184,7 +184,7 @@ final class TranslationCapabilityProvider
 }
 
 String _$translationCapabilityHash() =>
-    r'3eb9b5d15a412389f117fa4f9719144ce8474fff';
+    r'9001581db316d1ab0c5dd03dd6c4e27114f49d9f';
 
 @ProviderFor(dictionaryCapability)
 final dictionaryCapabilityProvider = DictionaryCapabilityProvider._();

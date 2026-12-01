@@ -235,6 +235,8 @@ void main() {
         tester,
         size: const Size(1040, 630),
         engine: engine,
+        header: const SizedBox(height: kPlayerPageHeaderHeight),
+        transport: const SizedBox(height: 76, key: ValueKey('main-transport')),
         pipTransport: const SizedBox(
           height: 40,
           key: ValueKey('pip-transport'),
@@ -245,6 +247,9 @@ void main() {
       final targetElement = tester.element(target);
 
       final stage = tester.getRect(target);
+      final mainTransport = find.byKey(const ValueKey('main-transport'));
+      final pipTransport = find.byKey(const ValueKey('pip-transport'));
+      final dockBottom = tester.getRect(mainTransport).bottom;
       final rail = tester.getRect(find.byKey(const ValueKey('rail')));
       final provider = ProviderScope.containerOf(
         targetElement,
@@ -258,7 +263,9 @@ void main() {
       expect(methods.any((call) => call.method == 'caption'), isTrue);
       expect(target, findsNothing);
       expect(find.byType(Texture), findsNothing);
-      expect(find.byKey(const ValueKey('pip-transport')), findsOneWidget);
+      expect(mainTransport, findsNothing);
+      expect(pipTransport, findsOneWidget);
+      expect(tester.getRect(pipTransport).bottom, dockBottom);
       expect(tester.getRect(find.byKey(const ValueKey('rail'))), rail);
       final closed = const StandardMethodCodec().encodeMethodCall(
         const MethodCall('closed'),
@@ -274,7 +281,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(Texture), findsOneWidget);
-      expect(find.byKey(const ValueKey('pip-transport')), findsNothing);
+      expect(pipTransport, findsNothing);
+      expect(tester.getRect(mainTransport).bottom, dockBottom);
       expect(tester.getRect(target), stage);
       expect(tester.takeException(), isNull);
     },

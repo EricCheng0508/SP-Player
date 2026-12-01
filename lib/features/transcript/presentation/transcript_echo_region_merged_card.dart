@@ -3,6 +3,8 @@
 /// (the row above is the list's own slot for that line).
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -30,6 +32,8 @@ import 'package:enjoy_player/features/transcript/presentation/transcript_echo_re
 import 'package:enjoy_player/features/transcript/presentation/transcript_echo_region_tile_builder.dart';
 import 'package:enjoy_player/core/transcript/transcript_lens_metrics.dart';
 import 'package:enjoy_player/features/shadow_reading/application/shadow_take_providers.dart';
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
+import 'package:enjoy_player/features/shadow_reading/domain/recording_capture_row.dart';
 
 import 'package:enjoy_player/features/transcript/presentation/transcript_markup.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
@@ -122,10 +126,11 @@ class _EchoRegionMergedCardState extends ConsumerState<EchoRegionMergedCard> {
       referenceText: echoReferencePlainText(lines, echo),
       language: chrome?.language ?? 'en',
     );
+    final captureMode = captureModeForLens(dictationLens: blurMode);
     final scoredTake = ref
         .watch(
           echoRegionRecordingsOnceProvider(
-            EchoRegionRecordingsQuery.of(region),
+            EchoRegionRecordingsQuery.of(region, mode: captureMode),
           ),
         )
         .value
@@ -332,13 +337,20 @@ class _EchoRegionMergedCardState extends ConsumerState<EchoRegionMergedCard> {
             endSec: echo.endTimeSeconds,
             referenceText: region.referenceText,
             echoActive: echo.active,
+            captureMode: captureMode,
             showLiveProgress: true,
             takesRowInLoop: true,
-            onTakePersisted: blurMode
-                ? (row) => ref
-                      .read(echoRegionSessionCtrl(region).notifier)
-                      .onVoiceTakeRecorded(row)
-                : null,
+            onTakePersisted: (row) {
+              // Only 听写 takes feed the dictation autocheck: a 跟读 take
+              // persisted while the dictate lens is on screen must not
+              // overwrite the learner's dictation attempt.
+              if (!takeFeedsDictationAutocheck(row)) return;
+              unawaited(
+                ref
+                    .read(echoRegionSessionCtrl(region).notifier)
+                    .onVoiceTakeRecorded(row),
+              );
+            },
           ),
         ],
       ],

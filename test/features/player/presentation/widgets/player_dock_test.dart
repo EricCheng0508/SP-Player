@@ -310,44 +310,32 @@ void main() {
     expect((dockContainer.decoration! as BoxDecoration).color, t.paper);
   });
 
-  testWidgets('desktop Listen dock ends the transport with Repeat (R1)', (
+  testWidgets('desktop Listen transport carries no Repeat control (R1)', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final container = await pumpDock(tester);
 
-    final repeat = find.byKey(const ValueKey('dock-repeat'));
-    expect(repeat, findsOneWidget);
+    expect(find.byKey(const ValueKey('dock-repeat')), findsNothing);
     expect(
-      tester.getCenter(repeat).dx,
-      greaterThan(tester.getCenter(find.byIcon(EnjoyIcons.skipForward)).dx),
+      tester.getCenter(find.byIcon(EnjoyIcons.skipForward)).dx,
+      greaterThan(tester.getCenter(find.byIcon(EnjoyIcons.skipBack)).dx),
     );
     expect(
       container.read(playerPreferencesCtrlProvider).repeatMode,
       RepeatMode.none,
     );
 
-    await tester.tap(repeat);
+    await container
+        .read(playerPreferencesCtrlProvider.notifier)
+        .setRepeatMode(RepeatMode.single);
     await tester.pump();
     expect(
       container.read(playerPreferencesCtrlProvider).repeatMode,
       RepeatMode.single,
     );
-
-    await tester.tap(repeat);
-    await tester.pump();
-    expect(
-      container.read(playerPreferencesCtrlProvider).repeatMode,
-      RepeatMode.segment,
-    );
-
-    await tester.tap(repeat);
-    await tester.pump();
-    expect(
-      container.read(playerPreferencesCtrlProvider).repeatMode,
-      RepeatMode.none,
-    );
+    expect(find.byKey(const ValueKey('dock-repeat')), findsNothing);
   });
 
   testWidgets('phone Listen dock has no Repeat (speed alone on the right)', (

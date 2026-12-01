@@ -4,11 +4,13 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 
 import 'package:enjoy_player/core/echo/echo_region_key.dart';
 import 'package:enjoy_player/core/audio/mic_capture_session.dart';
 import 'package:enjoy_player/core/audio/mic_recorder.dart';
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/features/shadow_reading/application/shadow_take_store.dart';
 
@@ -167,6 +169,36 @@ void main() {
       recorder.startError = StateError('device busy');
       await expectLater(store.start(device: null), throwsA(isA<StateError>()));
       expect(store.isActive, isFalse);
+    });
+  });
+
+  group('capture mode', () {
+    test('跟读 and 听写 takes land in separate mode folders', () async {
+      await store.start(device: null);
+      final echoPath = recorder.startedPaths.last;
+      expect(echoPath, startsWith(p.join(tempDir.path, 'echo')));
+      expect(store.captureMode, RecordingCaptureMode.echo);
+
+      await store.cancel();
+
+      await store.start(device: null, mode: RecordingCaptureMode.dictate);
+      final dictatePath = recorder.startedPaths.last;
+      expect(dictatePath, startsWith(p.join(tempDir.path, 'dictate')));
+      expect(store.captureMode, RecordingCaptureMode.dictate);
+    });
+
+    test('the mode captured at start survives to the persisted row', () async {
+      await store.start(device: null, mode: RecordingCaptureMode.dictate);
+      final path = recorder.startedPaths.last;
+      recorder.stopResult = () => path;
+      await File(path).writeAsBytes(buildPcm16Wav(List.filled(160, 8000)));
+
+      final outcome = await store.stopAndPersist(region: _region);
+
+      expect(
+        recordingCaptureModeOfLocalPath(outcome.row.localPath),
+        RecordingCaptureMode.dictate,
+      );
     });
   });
 

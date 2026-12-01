@@ -1085,7 +1085,7 @@
   "discoverJustNow": "刚刚",
   "discoverAddToLibraryAction": "加入媒体库",
   "discoverStripSubscribe": "订阅",
-  "playerEchoShort": "回声",
+  "playerEchoShort": "跟读",
   "playerLineOfTotal": "第 {line}/{total} 行",
   "assessmentMarginOverline": "发音评估",
   "assessmentLevelExcellent": "优秀",
@@ -1281,8 +1281,8 @@
   "asrErrorQwenAlignment": "Qwen 词级对齐失败，请在 AI 设置中校验对齐模型，再重新生成字幕。",
   "asrErrorQwenChanged": "任务期间 Qwen 组件目录发生变化，请等待新目录中的模型加载就绪后，重新生成字幕。",
   "asrErrorQwenBusy": "Qwen 正在处理其他任务，请等待其完成或取消该任务后，再生成字幕。",
-  "qwenRuntimeBundled": "Qwen 运行时 · 仅实时字幕使用（不参与离线字幕）",
-  "qwenModelGroup": "Qwen 识别与词级对齐模型（仅实时字幕）",
+  "qwenRuntimeBundled": "Qwen 运行时 · 实时字幕与本地跟读评分",
+  "qwenModelGroup": "Qwen 语音识别与词级对齐模型",
   "qwenLoading": "模型加载中…",
   "qwenLoadStatus": "Qwen 模型加载：{status}",
   "qwenHardware": "识别设备：{asrDevice} · 对齐设备：{alignerDevice}",
@@ -1374,6 +1374,6 @@
   "aiServicesSynthesisNote": "合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。",
   "aiComponentsAsrRuntimeNote": "离线字幕识别运行时（faster-whisper）",
   "aiComponentsAsrModelNote": "离线字幕识别模型 · Whisper large-v3-turbo",
-  "aiComponentsQwenAsrNote": "实时字幕识别（Qwen3-ASR）；本地打分还需要千问对齐模型",
+  "aiComponentsQwenAsrNote": "实时字幕使用 Qwen3-ASR；本地跟读评分还需要 Qwen 对齐模型。离线字幕默认使用 Whisper。",
   "aiComponentsLocalTranslationNote": "离线翻译 · llama-server + TranslateGemma 4B"
 }

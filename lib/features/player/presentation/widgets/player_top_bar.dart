@@ -33,7 +33,6 @@ import 'package:enjoy_player/features/transcript/presentation/subtitle_track_pic
 import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
 import 'player_more_menu.dart';
 import 'player_window_chrome.dart';
-import 'package:window_manager/window_manager.dart';
 import 'player_top_bar_chip.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
@@ -80,144 +79,140 @@ class PlayerTopBar extends ConsumerWidget {
         color: t.paper,
         border: Border(bottom: BorderSide(color: t.line)),
       ),
-      padding: EdgeInsets.fromLTRB(leadingPad, 0, trailingPad, 0),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (inVideoColumn) {
-            final title = Text(
-              chrome?.mediaTitle ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: tt.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: t.ink,
-              ),
-            );
-            return Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: collapseTooltip,
-                        icon: const Icon(EnjoyIcons.chevronDown, size: 18),
-                        color: t.ink2,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () =>
-                            unawaited(collapseExpandedPlayer(ref, context)),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: PlayerWindowChrome.of(context)
-                            ? DragToMoveArea(
-                                child: SizedBox(
-                                  height: kPlayerPageHeaderHeight,
-                                  child: Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: title,
-                                  ),
-                                ),
-                              )
-                            : title,
-                      ),
-                    ],
+      child: PlayerWindowDragRegion(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(leadingPad, 0, trailingPad, 0),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (inVideoColumn) {
+                final title = Text(
+                  chrome?.mediaTitle ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: tt.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: t.ink,
                   ),
-                ),
-                _ModeSegmented(
-                  lens: lens,
-                  lensesEnabled: hasLines,
-                  compact: true,
-                  iconsOnly: constraints.maxWidth < 640,
-                ),
-                Expanded(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      _ShareAction(mediaId: mediaId, echoActive: echoActive),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          }
-          if (constraints.maxWidth < t.breakpointCompact) {
-            return _PhoneTopBar(
-              mediaId: mediaId,
-              chrome: chrome,
-              echoActive: echoActive,
-              echoEnabled: hasLines,
-            );
-          }
-          final showShare = constraints.maxWidth >= 1100;
-          final showSubtitleLabel = constraints.maxWidth >= 980;
-          return Row(
-            children: [
-              Expanded(
-                child: Row(
+                );
+                return Row(
                   children: [
-                    IconButton(
-                      tooltip: collapseTooltip,
-                      icon: const Icon(EnjoyIcons.chevronDown, size: 20),
-                      color: t.ink2,
-                      onPressed: () =>
-                          unawaited(collapseExpandedPlayer(ref, context)),
-                    ),
-                    const SizedBox(width: 8),
                     Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Row(
                         children: [
-                          Text(
-                            chrome?.mediaTitle ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: tt.labelLarge?.copyWith(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: t.ink,
-                            ),
+                          IconButton(
+                            tooltip: collapseTooltip,
+                            icon: const Icon(EnjoyIcons.chevronDown, size: 18),
+                            color: t.ink2,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                unawaited(collapseExpandedPlayer(ref, context)),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _metaLine(context, ref, chrome),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: tt.labelSmall?.copyWith(
-                              fontSize: 12.5,
-                              color: t.ink3,
-                            ),
+                          const SizedBox(width: 6),
+                          Expanded(child: IgnorePointer(child: title)),
+                        ],
+                      ),
+                    ),
+                    _ModeSegmented(
+                      lens: lens,
+                      lensesEnabled: hasLines,
+                      compact: true,
+                      iconsOnly: constraints.maxWidth < 640,
+                      compactHeight: 28,
+                    ),
+                    Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          _ShareAction(
+                            mediaId: mediaId,
+                            echoActive: echoActive,
                           ),
                         ],
                       ),
                     ),
                   ],
-                ),
-              ),
-              _ModeSegmented(lens: lens, lensesEnabled: hasLines),
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (showShare)
-                      _ShareAction(
-                        mediaId: mediaId,
-                        echoActive: echoActive,
-                        labeled: true,
-                      ),
-                    if (showShare) const SizedBox(width: 4),
-                    _SubtitlesAction(
-                      mediaId: mediaId,
-                      showLabel: showSubtitleLabel,
+                );
+              }
+              if (constraints.maxWidth < t.breakpointCompact) {
+                return _PhoneTopBar(
+                  mediaId: mediaId,
+                  chrome: chrome,
+                  echoActive: echoActive,
+                  echoEnabled: hasLines,
+                );
+              }
+              final showShare = constraints.maxWidth >= 1100;
+              final showSubtitleLabel = constraints.maxWidth >= 980;
+              return Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: collapseTooltip,
+                          icon: const Icon(EnjoyIcons.chevronDown, size: 20),
+                          color: t.ink2,
+                          onPressed: () =>
+                              unawaited(collapseExpandedPlayer(ref, context)),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                chrome?.mediaTitle ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tt.labelLarge?.copyWith(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: t.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _metaLine(context, ref, chrome),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tt.labelSmall?.copyWith(
+                                  fontSize: 12.5,
+                                  color: t.ink3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    _MoreAction(mediaId: mediaId),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
+                  ),
+                  _ModeSegmented(lens: lens, lensesEnabled: hasLines),
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (showShare)
+                          _ShareAction(
+                            mediaId: mediaId,
+                            echoActive: echoActive,
+                            labeled: true,
+                          ),
+                        if (showShare) const SizedBox(width: 4),
+                        _SubtitlesAction(
+                          mediaId: mediaId,
+                          showLabel: showSubtitleLabel,
+                        ),
+                        const SizedBox(width: 4),
+                        _MoreAction(mediaId: mediaId),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -254,6 +249,7 @@ class _ModeSegmented extends ConsumerWidget {
     required this.lensesEnabled,
     this.compact = false,
     this.iconsOnly = false,
+    this.compactHeight = 36,
   });
 
   final PlayerLens lens;
@@ -264,6 +260,7 @@ class _ModeSegmented extends ConsumerWidget {
   /// Phone: label-only segments, no keycaps.
   final bool compact;
   final bool iconsOnly;
+  final double compactHeight;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -302,7 +299,7 @@ class _ModeSegmented extends ConsumerWidget {
           child: AnimatedContainer(
             duration: t.motionFast,
             curve: Curves.easeOutCubic,
-            height: compact ? 36 : 34,
+            height: compact ? compactHeight : 34,
             padding: EdgeInsets.only(
               left: compact ? 13 : 12,
               right: compact ? 13 : (keycap != null && keycaps ? 10 : 16),

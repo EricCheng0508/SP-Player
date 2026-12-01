@@ -31,6 +31,7 @@ import 'tables/vocabulary_reviews.dart';
 import 'tables/youtube_channel_subscriptions.dart';
 import 'tables/youtube_feed_entries.dart';
 import 'tables/playlists.dart';
+import '../../core/echo/recording_capture_mode.dart';
 
 part 'app_database.g.dart';
 part 'daos/ai_cache_dao.dart';

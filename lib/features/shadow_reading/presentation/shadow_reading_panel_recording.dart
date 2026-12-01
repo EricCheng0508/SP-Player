@@ -96,7 +96,7 @@ mixin ShadowReadingPanelRecording on ShadowReadingPanelBase {
     final selectedDevice = deviceState?.selectedDevice;
 
     try {
-      await _takeStore.start(device: selectedDevice);
+      await _takeStore.start(device: selectedDevice, mode: widget.captureMode);
     } on MicPermissionDeniedException {
       _clearRecordingFlags();
       if (mounted) {

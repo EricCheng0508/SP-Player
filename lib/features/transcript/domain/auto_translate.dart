@@ -11,6 +11,9 @@ import 'package:enjoy_player/core/ids/enjoy_ids.dart';
 import 'package:enjoy_player/core/utils/text_normalization.dart';
 import 'package:enjoy_player/data/subtitle/subtitle_markup_parser.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
+import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';
+import 'package:enjoy_player/features/local_components/data/managed_llama_server.dart';
+import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 
 /// Deterministic AI translation track id for a media + target language.
 String autoTranslateAiTrackId({
@@ -202,6 +205,40 @@ enum FullTranslateBlockReason {
 
   /// User stopped the run; continue translation resumes.
   stopped,
+
+  /// Translation is configured to run on the managed local TranslateGemma
+  /// server, but its runtime/model components are not installed. Distinct from
+  /// [noLlm]: the profile is set, only the offline components are missing.
+  localComponentsMissing,
+}
+
+/// Decides why full-video translation cannot run, from an already-hydrated
+/// [config] plus the two environment facts the decision needs.
+///
+/// Pure on purpose: the hydration bug this guards against lived in *when* the
+/// config was read, so the rule itself must be testable without a provider
+/// container — and it must never consult a capability provider that could
+/// still be holding defaults.
+///
+/// Returns `null` when the persisted endpoint is usable. `noLlm` means the
+/// endpoint/key is missing; [FullTranslateBlockReason.localComponentsMissing]
+/// means the endpoint *is* the managed local TranslateGemma but its offline
+/// runtime/model are not installed. No fallback and no mode switch: the
+/// endpoint the user persisted is the one judged.
+FullTranslateBlockReason? fullTranslateBlockerFor({
+  required AIServiceConfig config,
+  required bool hasApiKey,
+  required Map<ComponentKind, bool> installedComponents,
+}) {
+  final llm = config.llmByok;
+  if (llm == null) return FullTranslateBlockReason.noLlm;
+  if (!isLocalLlmEndpoint(llm.baseUrl)) {
+    return hasApiKey ? null : FullTranslateBlockReason.noLlm;
+  }
+  final ready =
+      installedComponents[ComponentKind.mtRuntime] == true &&
+      installedComponents[ComponentKind.mtModel] == true;
+  return ready ? null : FullTranslateBlockReason.localComponentsMissing;
 }
 
 /// UI state for the full-video translation banner. Progress is derived from

@@ -1,4 +1,5 @@
 import 'package:enjoy_player/core/echo/echo_region_key.dart';
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
 import 'package:enjoy_player/features/shadow_reading/application/shadow_take_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -75,6 +76,35 @@ void main() {
       expect(
         EchoRegionRecordingsQuery.of(other),
         EchoRegionRecordingsQuery.of(key),
+      );
+    });
+  });
+
+  group('EchoRegionRecordingsQuery capture mode', () {
+    test('a mode-narrowed query differs from the unfiltered one', () {
+      final all = EchoRegionRecordingsQuery.of(key);
+      final echo = EchoRegionRecordingsQuery.of(
+        key,
+        mode: RecordingCaptureMode.echo,
+      );
+      final dictate = EchoRegionRecordingsQuery.of(
+        key,
+        mode: RecordingCaptureMode.dictate,
+      );
+      expect(all.mode, isNull);
+      expect(echo.mode, RecordingCaptureMode.echo);
+      expect(echo, isNot(all));
+      expect(dictate, isNot(echo));
+      expect(
+        echo,
+        EchoRegionRecordingsQuery.of(key, mode: RecordingCaptureMode.echo),
+      );
+      expect(
+        echo.hashCode,
+        EchoRegionRecordingsQuery.of(
+          key,
+          mode: RecordingCaptureMode.echo,
+        ).hashCode,
       );
     });
   });

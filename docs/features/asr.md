@@ -60,19 +60,10 @@ subtitle generation uses a separate Whisper service. There is no second
 streaming model, no Whisper choice and no fallback in this route. Historical
 Nemotron/Whisper selections resolve to Qwen; old caption sessions are preserved.
 
-The sidecar opens a real streaming session (`POST /v1/live/start`, audio pushed
-to `/v1/live/audio`, text polled from `/v1/live/state`, `POST /v1/live/stop`
-flushes the tail). The session holds the inference lock for its lifetime, so it
-runs on its own thread; batch transcription is rejected with `409 live_active`
-while it is open and `POST /v1/live/start` is rejected with `409 busy` while a
-batch job runs.
-
-The Dart client (`lib/features/live_captions/data/qwen_live_asr.dart`) converts
-nothing on push (raw s16le stays s16le), polls every 160 ms, and segments lines
-with `LiveLineSplitter`: sentence-final punctuation, a 900 ms pause after at
-least 500 ms of speech, or a 140-character cap commits a line for translation
-and history. Committed text never retracts; if the engine re-anchors its text
-state, the next line starts fresh instead of duplicating words.
+The microphone and system-audio streams keep independent recognition state and
+share the loaded model. Batch transcription is rejected with `409 live_active`
+while a live session is open. See [Live captions](live-captions.md) for session
+routing, transcript finalization, and translation.
 
 The engine needs the bundled runtime plus the 1.7B checkpoint; the ForcedAligner
 is not required for live captions. A missing or incomplete pack keeps the start

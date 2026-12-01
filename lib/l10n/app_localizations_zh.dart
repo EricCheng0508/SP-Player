@@ -2681,7 +2681,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get discoverStripSubscribe => '订阅';
 
   @override
-  String get playerEchoShort => '回声';
+  String get playerEchoShort => '跟读';
 
   @override
   String playerLineOfTotal(Object line, Object total) {
@@ -3299,10 +3299,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get asrErrorQwenIncomplete => '部分音频片段识别异常，已保留其余结果。字幕可能不完整，可重新生成。';
 
   @override
-  String get qwenRuntimeBundled => 'Qwen 运行时 · 仅实时字幕使用（不参与离线字幕）';
+  String get qwenRuntimeBundled => 'Qwen 运行时 · 实时字幕与本地跟读评分';
 
   @override
-  String get qwenModelGroup => 'Qwen 识别与词级对齐模型（仅实时字幕）';
+  String get qwenModelGroup => 'Qwen 语音识别与词级对齐模型';
 
   @override
   String get qwenLoading => '模型加载中…';
@@ -3597,7 +3597,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiComponentsAsrModelNote => '离线字幕识别模型 · Whisper large-v3-turbo';
 
   @override
-  String get aiComponentsQwenAsrNote => '实时字幕识别（Qwen3-ASR）；本地打分还需要千问对齐模型';
+  String get aiComponentsQwenAsrNote =>
+      '实时字幕使用 Qwen3-ASR；本地跟读评分还需要 Qwen 对齐模型。离线字幕默认使用 Whisper。';
 
   @override
   String get aiComponentsLocalTranslationNote =>
@@ -6012,7 +6013,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get discoverStripSubscribe => '订阅';
 
   @override
-  String get playerEchoShort => '回声';
+  String get playerEchoShort => '跟读';
 
   @override
   String playerLineOfTotal(Object line, Object total) {
@@ -6539,10 +6540,10 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get asrErrorQwenBusy => 'Qwen 正在处理其他任务，请等待其完成或取消该任务后，再生成字幕。';
 
   @override
-  String get qwenRuntimeBundled => 'Qwen 运行时 · 仅实时字幕使用（不参与离线字幕）';
+  String get qwenRuntimeBundled => 'Qwen 运行时 · 实时字幕与本地跟读评分';
 
   @override
-  String get qwenModelGroup => 'Qwen 识别与词级对齐模型（仅实时字幕）';
+  String get qwenModelGroup => 'Qwen 语音识别与词级对齐模型';
 
   @override
   String get qwenLoading => '模型加载中…';
@@ -6837,7 +6838,8 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get aiComponentsAsrModelNote => '离线字幕识别模型 · Whisper large-v3-turbo';
 
   @override
-  String get aiComponentsQwenAsrNote => '实时字幕识别（Qwen3-ASR）；本地打分还需要千问对齐模型';
+  String get aiComponentsQwenAsrNote =>
+      '实时字幕使用 Qwen3-ASR；本地跟读评分还需要 Qwen 对齐模型。离线字幕默认使用 Whisper。';
 
   @override
   String get aiComponentsLocalTranslationNote =>

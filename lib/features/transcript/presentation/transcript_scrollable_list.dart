@@ -8,6 +8,7 @@ import 'package:enjoy_player/core/transcript/transcript_density.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
 import 'package:enjoy_player/features/player/application/player_lens_provider.dart';
+import 'package:enjoy_player/features/player/domain/player_lens.dart';
 import 'package:enjoy_player/features/player/application/player_seek_revision.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
@@ -168,6 +169,8 @@ class _TranscriptScrollableListState
             .valueOrNull ??
         (active: false, sourceLanguage: null, targetLanguage: null);
     final blurPractice = ref.watch(transcriptBlurModeProvider);
+    final translationToggleVisible =
+        ref.watch(playerLensProvider) == PlayerLens.listen;
     final items = _virtualItems(echo);
     final lineRecordingCounts = ref.watch(
       transcriptLineRecordingCountsProvider(widget.mediaId),
@@ -270,11 +273,12 @@ class _TranscriptScrollableListState
                   )
                 : const SizedBox.shrink(),
           ),
-          const Positioned(
-            right: kTranscriptFloatingToggleInset,
-            bottom: kTranscriptFloatingToggleInset,
-            child: SubtitleTranslationToggle(),
-          ),
+          if (translationToggleVisible)
+            const Positioned(
+              right: kTranscriptFloatingToggleInset,
+              bottom: kTranscriptFloatingToggleInset,
+              child: SubtitleTranslationToggle(),
+            ),
         ],
       ),
     );

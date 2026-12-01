@@ -21,14 +21,18 @@ import '../../../core/application/app_language_catalog.dart';
 import '../../../core/application/app_preferences_provider.dart';
 import '../../../core/logging/log.dart';
 import '../../../core/riverpod/async_value_x.dart';
+import '../../../data/api/byok_secret_store.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/subtitle/subtitle_markup_parser.dart';
 import '../../../data/subtitle/transcript_line.dart';
 import '../../ai/application/ai_capability_providers.dart';
+import '../../ai/application/ai_modality_config_controller.dart';
 import '../../ai/data/byok/batch_translation.dart';
 import '../../ai/data/byok/byok_translation_capability.dart';
-import '../../ai/data/stub_ai_capabilities.dart';
 import '../../ai/domain/capabilities/llm_capability.dart';
+import '../../ai/domain/modality_kind.dart';
+import '../../local_components/data/component_store.dart';
+import '../../local_components/domain/component_catalog.dart';
 import 'active_transcript_provider.dart';
 import 'all_transcripts_provider.dart';
 import 'transcript_repository_provider.dart';
@@ -65,6 +69,62 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
     for (final repo in _flushHookRepos) {
       unawaited(repo.flushAutoTranslateWrites());
     }
+  }
+
+  /// Awaits the persisted AI config, then reports why translation cannot run
+  /// — `null` when the configured endpoint is usable.
+  ///
+  /// The distinction the banner needs: an unconfigured **cloud** profile and a
+  /// configured-but-uninstalled **local** TranslateGemma are different
+  /// problems with different fixes, so they get different block reasons.
+  /// Nothing here falls back to another engine or switches mode: the endpoint
+  /// the user persisted is the one that must be judged.
+  Future<FullTranslateBlockReason?> _resolveTranslationBlocker() async {
+    final controller = ref.read(aiModalityConfigCtrlProvider.notifier);
+    // A read of the notifier's own state is not enough — `build` hands back
+    // `AiModalityConfigs.defaults` until `_hydrate` completes.
+    await controller.hydrated;
+    if (!ref.mounted) return FullTranslateBlockReason.stopped;
+    final config = translationConfigOf(ref.read(aiModalityConfigCtrlProvider));
+    if (config.llmByok == null) return FullTranslateBlockReason.noLlm;
+
+    var hasApiKey = false;
+    if (!isLocalTranslationConfig(config)) {
+      // Cloud profile: the endpoint is set, but a readable key is still
+      // required. An unreadable secret store counts as missing rather than
+      // crashing the run.
+      try {
+        hasApiKey = await ref
+            .read(byokSecretStoreProvider)
+            .hasApiKey(ModalityKind.llm);
+      } on Object catch (e, st) {
+        _log.warning('translation key check failed: $e', e, st);
+      }
+    }
+    var installed = const <ComponentKind, bool>{};
+    if (isLocalTranslationConfig(config)) {
+      try {
+        await ref.read(componentRootSettingProvider.future);
+        installed = ref.read(componentInstalledProvider);
+      } on Object catch (e, st) {
+        _log.warning('local component check failed: $e', e, st);
+      }
+    }
+    return fullTranslateBlockerFor(
+      config: config,
+      hasApiKey: hasApiKey,
+      installedComponents: installed,
+    );
+  }
+
+  /// LLM the batch scheduler calls, resolved from the hydrated config.
+  ///
+  /// [_resolveTranslationBlocker] already guaranteed a usable endpoint, so this
+  /// reads the capability provider (now hydrated) instead of re-deriving it.
+  LlmCapability _translationEngine() {
+    final capability = ref.read(translationCapabilityProvider);
+    if (capability is ByokTranslationCapability) return capability.llm;
+    throw StateError('Translation capability is not BYOK-backed');
   }
 
   @override
@@ -284,27 +344,25 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       return;
     }
 
-    // Batch translation rides the same LLM the per-line capability resolved
-    // (cloud LLM or local llama-server), keeping one config surface.
-    final LlmCapability? llm;
-    final capability = ref.read(translationCapabilityProvider);
-    if (capability is ByokTranslationCapability) {
-      llm = capability.llm;
-    } else {
-      llm = null;
-    }
-    if (llm == null || llm is ByokNotConfiguredLlmCapability) {
+    // Batch translation rides the same LLM the per-line capability resolves
+    // (cloud LLM or local llama-server), keeping one config surface — but the
+    // decision must wait for the persisted config, not read a provider that is
+    // still on its defaults. `AiModalityConfigCtrl.build` returns
+    // `AiModalityConfigs.defaults` synchronously and hydrates in a microtask,
+    // so the FIRST「翻译全片」of a session read an empty `llmByok` and paused
+    // with `noLlm` while the second click (hydration finished) worked.
+    final blockReason = await _resolveTranslationBlocker();
+    if (_shouldStop) return;
+    if (blockReason != null) {
       state = state.copyWith(
         phase: FullTranslatePhase.paused,
-        blockReason: FullTranslateBlockReason.noLlm,
+        blockReason: blockReason,
       );
       return;
     }
+    final LlmCapability engine = _translationEngine();
     await repo.selectTranslationIfAbsent(mediaId, primaryRow.id, aiId);
     if (_shouldStop) return;
-    // Promote once: closures below cannot rely on flow-analysis promotion
-    // of the nullable local, so bind the engine to a fresh non-null name.
-    final LlmCapability engine = llm;
 
     // Untranslated indexes derive from the track itself (resume semantics).
     final untranslated = <int>[];

@@ -6246,13 +6246,13 @@ abstract class AppLocalizations {
   /// No description provided for @qwenRuntimeBundled.
   ///
   /// In en, this message translates to:
-  /// **'Qwen runtime · live captions only (not used for offline subtitles)'**
+  /// **'Qwen runtime · live captions and local reading assessment'**
   String get qwenRuntimeBundled;
 
   /// No description provided for @qwenModelGroup.
   ///
   /// In en, this message translates to:
-  /// **'Qwen recognition + word alignment models (live captions only)'**
+  /// **'Qwen speech recognition and word alignment models'**
   String get qwenModelGroup;
 
   /// No description provided for @qwenLoading.
@@ -6804,7 +6804,7 @@ abstract class AppLocalizations {
   /// No description provided for @aiComponentsQwenAsrNote.
   ///
   /// In en, this message translates to:
-  /// **'Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model'**
+  /// **'Live captions use Qwen3-ASR. Local reading assessment also needs the Qwen aligner. Offline subtitles use Whisper by default.'**
   String get aiComponentsQwenAsrNote;
 
   /// No description provided for @aiComponentsLocalTranslationNote.

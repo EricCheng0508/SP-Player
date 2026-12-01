@@ -12,10 +12,30 @@ class RecordingDao extends DatabaseAccessor<AppDatabase>
   String Function(RecordingRow row) get bulkPkRowId =>
       (row) => row.id;
 
+  /// [rows] narrowed to [mode], or unchanged when [mode] is null.
+  ///
+  /// The capture mode of a take is the name of its WAV's parent folder
+  /// (`recordings/echo` vs `recordings/dictate`, see
+  /// [recordingCaptureModeOfLocalPath]), so this filter runs in Dart rather
+  /// than as a `LIKE` on `local_path`: the same predicate then matches Windows
+  /// and POSIX separators, and legacy rows written straight into
+  /// `recordings/` keep classifying as 跟读.
+  List<RecordingRow> _byCaptureMode(
+    List<RecordingRow> rows,
+    RecordingCaptureMode? mode,
+  ) {
+    if (mode == null) return rows;
+    return [
+      for (final row in rows)
+        if (recordingCaptureModeOfLocalPath(row.localPath) == mode) row,
+    ];
+  }
+
   Stream<List<RecordingRow>> watchByTarget(
     String targetType,
-    String targetId,
-  ) =>
+    String targetId, {
+    RecordingCaptureMode? mode,
+  }) =>
       (select(recordings)
             ..where(
               (t) =>
@@ -23,6 +43,7 @@ class RecordingDao extends DatabaseAccessor<AppDatabase>
             )
             ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
           .watch()
+          .map((rows) => _byCaptureMode(rows, mode))
           .distinctBy(listEquals);
 
   SimpleSelectStatement<$RecordingsTable, RecordingRow> _selectByEchoRegion({
@@ -48,13 +69,14 @@ class RecordingDao extends DatabaseAccessor<AppDatabase>
     required String language,
     required int echoStartMs,
     required int echoEndMs,
+    RecordingCaptureMode? mode,
   }) => _selectByEchoRegion(
     targetType: targetType,
     targetId: targetId,
     language: language,
     echoStartMs: echoStartMs,
     echoEndMs: echoEndMs,
-  ).watch().distinctBy(listEquals);
+  ).watch().map((rows) => _byCaptureMode(rows, mode)).distinctBy(listEquals);
 
   Future<List<RecordingRow>> listByEchoRegion({
     required String targetType,
@@ -62,13 +84,17 @@ class RecordingDao extends DatabaseAccessor<AppDatabase>
     required String language,
     required int echoStartMs,
     required int echoEndMs,
-  }) => _selectByEchoRegion(
-    targetType: targetType,
-    targetId: targetId,
-    language: language,
-    echoStartMs: echoStartMs,
-    echoEndMs: echoEndMs,
-  ).get();
+    RecordingCaptureMode? mode,
+  }) async => _byCaptureMode(
+    await _selectByEchoRegion(
+      targetType: targetType,
+      targetId: targetId,
+      language: language,
+      echoStartMs: echoStartMs,
+      echoEndMs: echoEndMs,
+    ).get(),
+    mode,
+  );
 
   Future<RecordingRow?> getById(String id) =>
       (select(recordings)..where((t) => t.id.equals(id))).getSingleOrNull();

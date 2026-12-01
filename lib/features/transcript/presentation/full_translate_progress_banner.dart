@@ -24,6 +24,12 @@ class FullTranslateProgressBanner extends ConsumerWidget {
     final running = state.phase == FullTranslatePhase.running;
     final message = switch (state.blockReason) {
       FullTranslateBlockReason.noLlm => l10n.fullTranslateBannerErrorConfig,
+      // Local TranslateGemma profile is set but the offline components are not
+      // installed: a different fix from the cloud-config message above. Both
+      // strings already exist, so no new ARB key is needed.
+      FullTranslateBlockReason.localComponentsMissing =>
+        '${l10n.settingsSectionLocalComponents} · '
+            '${l10n.localComponentMissing}',
       FullTranslateBlockReason.partialFailure =>
         l10n.fullTranslateBannerPausedFailure(state.failedCount),
       FullTranslateBlockReason.noTranslatableSource ||

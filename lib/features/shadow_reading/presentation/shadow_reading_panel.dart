@@ -33,6 +33,7 @@ import 'package:enjoy_player/features/shadow_reading/application/shadow_reading_
 import 'package:enjoy_player/features/shadow_reading/application/shadow_take_providers.dart';
 import 'package:enjoy_player/features/shadow_reading/application/shadow_take_store.dart';
 import 'package:enjoy_player/features/shadow_reading/application/shadow_takes_ui_state.dart';
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
 import 'package:enjoy_player/features/shadow_reading/presentation/recording_assessment_flow.dart';
 import 'package:enjoy_player/features/shadow_reading/presentation/widgets/shadow_idle_panel_column.dart';
 import 'package:enjoy_player/features/shadow_reading/presentation/widgets/shadow_recording_live.dart';
@@ -78,6 +79,7 @@ class ShadowReadingPanel extends ConsumerStatefulWidget {
     required this.endSec,
     required this.referenceText,
     required this.echoActive,
+    this.captureMode = RecordingCaptureMode.echo,
     this.showLiveProgress = false,
     this.takesRowInLoop = false,
     this.analyticsSurface = AnalyticsEvents.surfaceShadowReading,
@@ -92,6 +94,13 @@ class ShadowReadingPanel extends ConsumerStatefulWidget {
   final double endSec;
   final String referenceText;
   final bool echoActive;
+
+  /// Capture surface of this embed (跟读 vs 听写).
+  ///
+  /// Read once inside `start`, so the persisted take always belongs to the
+  /// lens that was on screen when recording began. The player embed derives it
+  /// from the active lens; the vocabulary embed keeps the 跟读 default.
+  final RecordingCaptureMode captureMode;
 
   /// Optional callback invoked whenever a recorded take is persisted.
   final ValueChanged<RecordingRow>? onTakePersisted;
@@ -133,8 +142,17 @@ mixin ShadowReadingPanelBase on ConsumerState<ShadowReadingPanel> {
     endSec: widget.endSec,
   );
 
+  /// Mode the take list, the takes margin, and the playback / assessment
+  /// hotkeys are filtered by.
+  ///
+  /// Pinned to the store's mode while a capture is in flight, so a lens switch
+  /// mid-recording cannot hide the take that is about to be persisted.
+  RecordingCaptureMode get _listCaptureMode => _recording
+      ? (_takeStoreInstance?.captureMode ?? widget.captureMode)
+      : widget.captureMode;
+
   EchoRegionRecordingsQuery get _regionQuery =>
-      EchoRegionRecordingsQuery.of(_regionKey);
+      EchoRegionRecordingsQuery.of(_regionKey, mode: _listCaptureMode);
 
   ShadowTakeStore get _takeStore =>
       _takeStoreInstance ??= ref.read(shadowTakeStoreFactoryProvider)();

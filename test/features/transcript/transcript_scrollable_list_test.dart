@@ -13,6 +13,8 @@ import 'package:enjoy_player/features/transcript/application/transcript_playback
 import 'package:enjoy_player/features/shadow_reading/application/shadow_reading_hotkey_bus.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_echo_loop_edge_row.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_scrollable_list.dart';
+import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
+import 'package:enjoy_player/features/transcript/presentation/subtitle_display_controls.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -615,6 +617,39 @@ void main() {
 
     expect(find.byType(EchoLoopEdgeRow), findsNothing);
     expect(find.text('Transcript line 1'), findsOneWidget);
+    await _disposeHarness(tester);
+  });
+  testWidgets('the floating translation button is listen-only', (tester) async {
+    final lines = _sampleLines(6);
+    final toggle = find.byType(SubtitleTranslationToggle);
+    final list = find.byType(TranscriptScrollableList);
+    await tester.pumpWidget(
+      _harness(
+        overrides: _scrollTestOverrides(lines: lines, highlightIndex: 2),
+        child: SizedBox(
+          height: 800,
+          child: TranscriptScrollableList(mediaId: _mediaId, lines: lines),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(toggle, findsOneWidget);
+    final container = ProviderScope.containerOf(tester.element(list));
+    final echo = container.read(echoModeProvider.notifier);
+    final blur = container.read(transcriptBlurModeProvider.notifier);
+
+    echo.activateAtLine(lines[2], 2);
+    await tester.pump();
+    expect(toggle, findsNothing);
+
+    blur.activate();
+    await tester.pump();
+    expect(toggle, findsNothing);
+
+    blur.deactivate();
+    echo.deactivate();
+    await tester.pump();
+    expect(toggle, findsOneWidget);
     await _disposeHarness(tester);
   });
 }

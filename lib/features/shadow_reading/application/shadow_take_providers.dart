@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/echo/echo_region_key.dart';
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 
@@ -41,9 +42,9 @@ final shadowTakeStoreFactoryProvider = Provider<ShadowTakeStoreFactory>((ref) {
 
 /// Identity of one echo region's recording window.
 ///
-/// Stream/Future family arguments are compared with `==`, so the five query
-/// fields are spelled out rather than passed positionally — without this,
-/// every rebuild would open a fresh query.
+/// Stream/Future family arguments are compared with `==`, so every query field
+/// is spelled out rather than passed positionally — without this, every rebuild
+/// would open a fresh query.
 @immutable
 class EchoRegionRecordingsQuery {
   const EchoRegionRecordingsQuery({
@@ -52,17 +53,25 @@ class EchoRegionRecordingsQuery {
     required this.language,
     required this.echoStartMs,
     required this.echoEndMs,
+    this.mode,
   });
 
   /// The recording window of [key], without the reference text: stream/family
   /// identity must not depend on the cue's wording.
-  factory EchoRegionRecordingsQuery.of(EchoRegionKey key) {
+  ///
+  /// [mode] narrows the query to one capture surface (跟读 vs 听写); null keeps
+  /// every take of the window, which is what the vocabulary embed wants.
+  factory EchoRegionRecordingsQuery.of(
+    EchoRegionKey key, {
+    RecordingCaptureMode? mode,
+  }) {
     return EchoRegionRecordingsQuery(
       targetType: key.targetType,
       targetId: key.targetId,
       language: key.language,
       echoStartMs: key.startMs,
       echoEndMs: key.endMs,
+      mode: mode,
     );
   }
 
@@ -72,6 +81,9 @@ class EchoRegionRecordingsQuery {
   final int echoStartMs;
   final int echoEndMs;
 
+  /// Capture surface the takes are restricted to; null means both.
+  final RecordingCaptureMode? mode;
+
   @override
   bool operator ==(Object other) =>
       other is EchoRegionRecordingsQuery &&
@@ -79,11 +91,12 @@ class EchoRegionRecordingsQuery {
       other.targetId == targetId &&
       other.language == language &&
       other.echoStartMs == echoStartMs &&
-      other.echoEndMs == echoEndMs;
+      other.echoEndMs == echoEndMs &&
+      other.mode == mode;
 
   @override
   int get hashCode =>
-      Object.hash(targetType, targetId, language, echoStartMs, echoEndMs);
+      Object.hash(targetType, targetId, language, echoStartMs, echoEndMs, mode);
 }
 
 /// Take rows overlapping one echo region, newest first.
@@ -105,6 +118,7 @@ final echoRegionRecordingsProvider =
             language: query.language,
             echoStartMs: query.echoStartMs,
             echoEndMs: query.echoEndMs,
+            mode: query.mode,
           );
     });
 
@@ -124,5 +138,6 @@ final echoRegionRecordingsOnceProvider =
             language: query.language,
             echoStartMs: query.echoStartMs,
             echoEndMs: query.echoEndMs,
+            mode: query.mode,
           );
     });

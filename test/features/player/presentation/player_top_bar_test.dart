@@ -10,12 +10,14 @@ import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/domain/player_lens.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_more_menu.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_top_bar.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_window_chrome.dart';
 import 'package:enjoy_player/features/transcript/application/all_transcripts_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
 import 'package:enjoy_player/features/transcript/domain/transcript_track.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -94,6 +96,7 @@ Future<void> _pumpBar(
   WidgetTester tester, {
   double width = 360,
   bool inVideoColumn = false,
+  bool mergedChrome = false,
   List<Override> overrides = const [],
   AppDatabase? db,
 }) async {
@@ -102,6 +105,7 @@ Future<void> _pumpBar(
       : const Size(1080, 2400);
   tester.view.devicePixelRatio = width > 600 ? 1.0 : 3.0;
   addTearDown(tester.view.reset);
+  final bar = PlayerTopBar(mediaId: _mediaId, inVideoColumn: inVideoColumn);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -117,10 +121,7 @@ Future<void> _pumpBar(
             alignment: Alignment.topCenter,
             child: SizedBox(
               width: width,
-              child: PlayerTopBar(
-                mediaId: _mediaId,
-                inVideoColumn: inVideoColumn,
-              ),
+              child: mergedChrome ? PlayerWindowChrome(child: bar) : bar,
             ),
           ),
         ),
@@ -322,6 +323,45 @@ void main() {
   });
 
   testWidgets(
+    'merged title bar drags from either side and above the mode buttons',
+    (tester) async {
+      const channel = MethodChannel('window_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return call.method == 'isFullScreen' ? false : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await _pumpBar(
+        tester,
+        width: 760,
+        inVideoColumn: true,
+        mergedChrome: true,
+      );
+      await tester.pump();
+      final bar = tester.getRect(find.byType(PlayerTopBar));
+      final title = tester.getCenter(find.text('Bar media'));
+      for (final point in [
+        title,
+        Offset(bar.right - 32, bar.center.dy),
+        Offset(bar.center.dx, bar.top + 3),
+      ]) {
+        await tester.dragFrom(point, const Offset(26, 0));
+        await tester.pump();
+      }
+      expect(calls.where((method) => method == 'startDragging'), hasLength(3));
+      await tester.tap(find.byKey(const ValueKey('player-lens-dictate')));
+      await tester.pump();
+      expect(_spy!.selected, [PlayerLens.dictate]);
+      expect(calls.where((method) => method == 'startDragging'), hasLength(3));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets(
     'video column bar centres Listen/Echo/Dictate on the 428px column',
     (tester) async {
       await _pumpBar(tester, width: 428, inVideoColumn: true);
@@ -338,6 +378,8 @@ void main() {
         find.byKey(const ValueKey('player-lens-switch')),
       );
       expect(lensSwitch.center.dx, closeTo(bar.center.dx, 1));
+      expect(lensSwitch.top - bar.top, greaterThanOrEqualTo(4));
+      expect(bar.bottom - lensSwitch.bottom, greaterThanOrEqualTo(4));
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({TargetPlatform.windows}),

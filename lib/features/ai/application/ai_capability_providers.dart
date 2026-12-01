@@ -29,6 +29,7 @@ import 'package:enjoy_player/features/ai/domain/capabilities/line_explanation_ca
 import 'package:enjoy_player/features/ai/domain/capabilities/translation_capability.dart';
 import 'package:enjoy_player/features/ai/domain/capabilities/tts_capability.dart';
 import 'package:enjoy_player/features/ai/domain/speech_byok_kind.dart';
+import 'package:enjoy_player/features/local_components/data/managed_llama_server.dart';
 
 part 'ai_capability_providers.g.dart';
 
@@ -78,6 +79,19 @@ TranslationCapability resolveTranslationCapability(
     case AIProvider.byok:
       return ByokTranslationCapability(resolveLlmCapability(ref, config));
   }
+}
+
+/// The effective configuration shared by batch and line translation.
+AIServiceConfig translationConfigOf(AiModalityConfigs configs) =>
+    configs.translation.llmByok == null && configs.llm.llmByok != null
+    ? configs.llm
+    : configs.translation;
+
+/// Whether the active translation endpoint is the managed local llama-server
+/// (TranslateGemma) rather than a cloud profile.
+bool isLocalTranslationConfig(AIServiceConfig config) {
+  final baseUrl = config.llmByok?.baseUrl;
+  return baseUrl != null && isLocalLlmEndpoint(baseUrl);
 }
 
 DictionaryCapability resolveDictionaryCapability(
@@ -166,12 +180,7 @@ LlmCapability llmCapability(Ref ref) {
 
 @Riverpod(keepAlive: true)
 TranslationCapability translationCapability(Ref ref) {
-  final c = ref.watch(aiModalityConfigsProvider);
-  // 本地版：翻译没单独配置时，直接复用「语言模型」的配置，
-  // 设置里填一次端点就够，不必分别配三处。
-  final config = c.translation.llmByok == null && c.llm.llmByok != null
-      ? c.llm
-      : c.translation;
+  final config = translationConfigOf(ref.watch(aiModalityConfigsProvider));
   return resolveTranslationCapability(ref, config);
 }
 

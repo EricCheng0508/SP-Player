@@ -1,6 +1,6 @@
-/// Sentence ruler (ADR-0093) — the dock's seek bar: original played track on
-/// sunk, a tick per transcript line, the Echo loop bracket in you, practiced
-/// dots over lines with takes, mono times, and an original thumb ring.
+/// The dock's ruler row: mono elapsed · outlined capsule track · mono total.
+/// [bright] adapts the capsule and the mono times to dark translucent
+/// surfaces (the OS-fullscreen transport bar).
 library;
 
 import 'dart:async';
@@ -19,17 +19,19 @@ import 'package:enjoy_player/core/utils/time_format.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
 import 'package:enjoy_player/features/player/application/player_interactions.dart';
+import 'package:enjoy_player/features/player/application/player_lens_provider.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/application/position_buckets.dart';
 import 'package:enjoy_player/features/player/application/ruler_geometry.dart';
 import 'package:enjoy_player/features/player/application/transport_slider_position_provider.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
+import 'package:enjoy_player/features/player/domain/player_lens.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_line_recording_counts_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 
-/// The dock's ruler row: mono elapsed · track · mono total, hit height 34.
-/// [bright] switches the mono times to near-white for dark translucent
-/// surfaces (the OS-fullscreen transport bar).
+/// Horizontal seek inside a lightly outlined rounded capsule with a circular
+/// thumb; the Echo loop marker and practised dots appear only while a
+/// practice lens is active.
 class SentenceRuler extends ConsumerStatefulWidget {
   const SentenceRuler({required this.chrome, this.bright = false, super.key});
 
@@ -42,6 +44,8 @@ class SentenceRuler extends ConsumerStatefulWidget {
 
 class _SentenceRulerState extends ConsumerState<SentenceRuler> {
   static const Duration _pendingSeekHold = Duration(milliseconds: 1500);
+  static const double _capsuleInset = 12;
+  static const double _capsuleHeight = 24;
 
   final _fraction = ValueNotifier<double>(0);
   final _bufferedFraction = ValueNotifier<double>(0);
@@ -183,6 +187,7 @@ class _SentenceRulerState extends ConsumerState<SentenceRuler> {
             .value ??
         const <TranscriptLine>[];
     final echo = ref.watch(echoModeProvider);
+    final lens = ref.watch(playerLensProvider);
     final practicedCounts =
         ref.watch(
           transcriptLineRecordingCountsProvider(widget.chrome.mediaId),
@@ -195,7 +200,6 @@ class _SentenceRulerState extends ConsumerState<SentenceRuler> {
       durationSec: _durationSec,
     );
 
-    // Buffered-ahead band; 0 on engines without buffered-range data.
     final bufferedEnd =
         ref.watch(playerBufferEndProvider).valueOrNull ?? Duration.zero;
     final bufferedFraction = (bufferedEnd.inMilliseconds / 1000 / _durationSec)
@@ -209,6 +213,12 @@ class _SentenceRulerState extends ConsumerState<SentenceRuler> {
       size: 12.5,
       color: widget.bright ? Colors.white.withValues(alpha: 0.9) : t.ink3,
     );
+    final capsuleFill = widget.bright
+        ? Colors.white.withValues(alpha: 0.10)
+        : t.paper;
+    final capsuleLine = widget.bright
+        ? Colors.white.withValues(alpha: 0.22)
+        : t.line;
 
     return MouseRegion(
       onEnter: (_) => _setHovered(true),
@@ -229,48 +239,73 @@ class _SentenceRulerState extends ConsumerState<SentenceRuler> {
                     1.0,
                     double.infinity,
                   );
-                  _trackWidth = width;
+                  final trackWidth = (width - _capsuleInset * 2).clamp(
+                    1.0,
+                    double.infinity,
+                  );
+                  _trackWidth = trackWidth;
+                  double fractionAt(Offset local) =>
+                      ((local.dx - _capsuleInset) / trackWidth).clamp(0.0, 1.0);
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTapUp: (details) =>
-                        _seekTo((details.localPosition.dx / width).clamp(0, 1)),
-                    onHorizontalDragStart: (details) => _startDrag(
-                      (details.localPosition.dx / width).clamp(0, 1),
-                    ),
-                    onHorizontalDragUpdate: (details) => _updateDrag(
-                      (details.localPosition.dx / width).clamp(0, 1),
-                    ),
+                        _seekTo(fractionAt(details.localPosition)),
+                    onHorizontalDragStart: (details) =>
+                        _startDrag(fractionAt(details.localPosition)),
+                    onHorizontalDragUpdate: (details) =>
+                        _updateDrag(fractionAt(details.localPosition)),
                     onHorizontalDragEnd: (_) => _endDrag(),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _RulerProgressPainter(
-                              tokens: t,
-                              fraction: _fraction,
-                              buffered: _bufferedFraction,
+                    child: Center(
+                      child: SizedBox(
+                        height: _capsuleHeight,
+                        width: double.infinity,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: capsuleFill,
+                            border: Border.all(color: capsuleLine),
+                            borderRadius: BorderRadius.circular(t.radiusFull),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: _capsuleInset,
+                            ),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: _RulerProgressPainter(
+                                      tokens: t,
+                                      fraction: _fraction,
+                                      buffered: _bufferedFraction,
+                                      bright: widget.bright,
+                                    ),
+                                  ),
+                                ),
+                                RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: _RulerPracticePainter(
+                                      tokens: t,
+                                      geometry: geometry,
+                                      showPracticed: lens != PlayerLens.listen,
+                                    ),
+                                  ),
+                                ),
+                                RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: _RulerThumbPainter(
+                                      tokens: t,
+                                      fraction: _fraction,
+                                      hovered: _hovered,
+                                      bright: widget.bright,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _RulerTickPainter(
-                              tokens: t,
-                              geometry: geometry,
-                            ),
-                          ),
-                        ),
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _RulerThumbPainter(
-                              tokens: t,
-                              fraction: _fraction,
-                              hovered: _hovered,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   );
                 },
@@ -331,22 +366,26 @@ class _SentenceRulerState extends ConsumerState<SentenceRuler> {
   }
 }
 
-/// The sunk track, the buffered-ahead band and the played fill that rides
-/// it; repaints on every playhead step, so it draws nothing that depends on
-/// the transcript.
+/// The rest track, the buffered-ahead band and the played fill inside the
+/// capsule; repaints on every playhead step, so it draws nothing that depends
+/// on the transcript.
 class _RulerProgressPainter extends CustomPainter {
   _RulerProgressPainter({
     required this.tokens,
     required this.fraction,
     required this.buffered,
-  }) : _trackPaint = Paint()..color = tokens.sunk,
-       _bufferedPaint = Paint()..color = tokens.tick,
+    required this.bright,
+  }) : _trackPaint = Paint()
+         ..color = bright ? Colors.white.withValues(alpha: 0.22) : tokens.sunk,
+       _bufferedPaint = Paint()
+         ..color = bright ? Colors.white.withValues(alpha: 0.34) : tokens.line,
        _playedPaint = Paint()..color = tokens.original,
        super(repaint: Listenable.merge([fraction, buffered]));
 
   final EnjoyThemeTokens tokens;
   final ValueListenable<double> fraction;
   final ValueListenable<double> buffered;
+  final bool bright;
   final Paint _trackPaint;
   final Paint _bufferedPaint;
   final Paint _playedPaint;
@@ -355,10 +394,12 @@ class _RulerProgressPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final t = tokens;
     final trackTop = size.height / 2 - t.strokeRulerTrack / 2;
+    final radius = Radius.circular(t.strokeRulerTrack / 2);
+
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(0, trackTop, size.width, t.strokeRulerTrack),
-        const Radius.circular(2),
+        radius,
       ),
       _trackPaint,
     );
@@ -368,7 +409,7 @@ class _RulerProgressPainter extends CustomPainter {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(0, trackTop, bufferedWidth, t.strokeRulerTrack),
-          const Radius.circular(2),
+          radius,
         ),
         _bufferedPaint,
       );
@@ -378,41 +419,36 @@ class _RulerProgressPainter extends CustomPainter {
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(0, trackTop, playedWidth, t.strokeRulerTrack),
-        const Radius.circular(2),
+        radius,
       ),
       _playedPaint,
     );
   }
 
   @override
-  bool shouldRepaint(_RulerProgressPainter old) => old.tokens != tokens;
+  bool shouldRepaint(_RulerProgressPainter old) =>
+      old.tokens != tokens || old.bright != bright;
 }
 
-/// Ticks, the Echo loop bracket and the practiced dots. Painted above the
+/// The Echo loop band + bracket and the practised dots. Painted above the
 /// progress fill so they stay visible across the played span, and isolated in
 /// a [RepaintBoundary] so a playhead step never repaints them.
-class _RulerTickPainter extends CustomPainter {
-  _RulerTickPainter({required this.tokens, required this.geometry});
+class _RulerPracticePainter extends CustomPainter {
+  _RulerPracticePainter({
+    required this.tokens,
+    required this.geometry,
+    required this.showPracticed,
+  });
 
   final EnjoyThemeTokens tokens;
   final RulerGeometry geometry;
+  final bool showPracticed;
 
   @override
   void paint(Canvas canvas, Size size) {
     final t = tokens;
     final trackTop = size.height / 2 - t.strokeRulerTrack / 2;
-
-    final tickPaint = Paint()
-      ..color = t.tick
-      ..strokeWidth = 1;
-    for (final f in geometry.lineStartFractions) {
-      final x = size.width * f;
-      canvas.drawLine(
-        Offset(x, trackTop - 4),
-        Offset(x, trackTop + t.strokeRulerTrack + 4),
-        tickPaint,
-      );
-    }
+    final radius = Radius.circular(t.strokeRulerTrack / 2);
 
     if (geometry.loopStart != null && geometry.loopEnd != null) {
       final x0 = size.width * geometry.loopStart!.clamp(0.0, 1.0);
@@ -421,9 +457,9 @@ class _RulerTickPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(x0, trackTop, x1 - x0, t.strokeRulerTrack),
-            const Radius.circular(2),
+            radius,
           ),
-          Paint()..color = t.you.withValues(alpha: 0.18),
+          Paint()..color = t.you.withValues(alpha: 0.22),
         );
         const bracketHeight = 7;
         final bracketPaint = Paint()
@@ -440,27 +476,31 @@ class _RulerTickPainter extends CustomPainter {
       }
     }
 
+    if (!showPracticed) return;
     final dotPaint = Paint()..color = t.you;
     for (final index in geometry.practicedLineIndexes) {
       if (index < 0 || index >= geometry.lineStartFractions.length) continue;
       final x = size.width * geometry.lineStartFractions[index];
-      canvas.drawCircle(Offset(x, trackTop - 8), 2.5, dotPaint);
+      canvas.drawCircle(Offset(x, trackTop - 6), 2.5, dotPaint);
     }
   }
 
   @override
-  bool shouldRepaint(_RulerTickPainter old) =>
-      old.tokens != tokens || old.geometry != geometry;
+  bool shouldRepaint(_RulerPracticePainter old) =>
+      old.tokens != tokens ||
+      old.geometry != geometry ||
+      old.showPracticed != showPracticed;
 }
 
-/// The original thumb ring, drawn above the ticks so a tick crossing the
-/// playhead never cuts through it.
+/// The circular thumb, drawn above the practice layer so a bracket or dot
+/// crossing the playhead never cuts through it.
 class _RulerThumbPainter extends CustomPainter {
   _RulerThumbPainter({
     required this.tokens,
     required this.fraction,
     required this.hovered,
-  }) : _fillPaint = Paint()..color = tokens.paper,
+    required this.bright,
+  }) : _fillPaint = Paint()..color = bright ? Colors.white : tokens.paper,
        _strokePaint = Paint()
          ..color = tokens.original
          ..style = PaintingStyle.stroke
@@ -470,6 +510,7 @@ class _RulerThumbPainter extends CustomPainter {
   final EnjoyThemeTokens tokens;
   final ValueListenable<double> fraction;
   final ValueListenable<bool> hovered;
+  final bool bright;
   final Paint _fillPaint;
   final Paint _strokePaint;
 
@@ -483,5 +524,6 @@ class _RulerThumbPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RulerThumbPainter old) => old.tokens != tokens;
+  bool shouldRepaint(_RulerThumbPainter old) =>
+      old.tokens != tokens || old.bright != bright;
 }

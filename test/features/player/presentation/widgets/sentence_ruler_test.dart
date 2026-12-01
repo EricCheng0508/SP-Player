@@ -104,7 +104,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('layers paint in progress, tick, thumb order', (tester) async {
+  testWidgets('layers paint in progress, practice, thumb order', (
+    tester,
+  ) async {
     final positions = StreamController<Duration>.broadcast();
     addTearDown(positions.close);
     await _pumpRuler(tester, positions.stream);
@@ -125,8 +127,80 @@ void main() {
 
     expect(painters, [
       '_RulerProgressPainter',
-      '_RulerTickPainter',
+      '_RulerPracticePainter',
       '_RulerThumbPainter',
     ]);
+  });
+
+  testWidgets('seek sits inside one outlined capsule with no line ticks', (
+    tester,
+  ) async {
+    final positions = StreamController<Duration>.broadcast();
+    addTearDown(positions.close);
+    await _pumpRuler(tester, positions.stream);
+
+    final capsule = find.descendant(
+      of: find.byType(SentenceRuler),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).borderRadius ==
+                BorderRadius.circular(999),
+      ),
+    );
+    expect(capsule, findsOneWidget);
+    final decoration =
+        tester.widget<DecoratedBox>(capsule).decoration as BoxDecoration;
+    expect(decoration.border, isNotNull);
+    expect(decoration.color, isNotNull);
+
+    final painters = tester
+        .widgetList<CustomPaint>(
+          find.descendant(
+            of: find.byType(SentenceRuler),
+            matching: find.byType(CustomPaint),
+          ),
+        )
+        .map((w) => w.painter)
+        .toList();
+    expect(
+      painters.where((p) => p.runtimeType.toString().contains('Tick')),
+      isEmpty,
+      reason: 'normal progress carries no sentence-start ticks',
+    );
+  });
+
+  testWidgets('scrubbing the capsule reports the drag position as elapsed', (
+    tester,
+  ) async {
+    final positions = StreamController<Duration>.broadcast();
+    addTearDown(positions.close);
+    await _pumpRuler(tester, positions.stream);
+
+    final capsule = find
+        .descendant(
+          of: find.byType(SentenceRuler),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).borderRadius ==
+                    BorderRadius.circular(999),
+          ),
+        )
+        .first;
+    final rect = tester.getRect(capsule);
+    const inset = 12.0;
+    final start = Offset(rect.left + inset, rect.center.dy);
+    final target = rect.center.dx - start.dx;
+    await tester.dragFrom(start, Offset(target, 0));
+    await tester.pump();
+
+    expect(find.text('5:00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 }

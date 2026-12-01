@@ -2384,8 +2384,8 @@
   "asrErrorQwenBusy": "Qwen is processing another task. Wait for it to finish or cancel it before generating more subtitles.",
   "asrErrorQwenTimeout": "The Qwen service did not return a result within 5 minutes, so the job was cancelled. Generate the subtitles again; if this repeats, restart the app.",
   "asrErrorQwenIncomplete": "Some audio windows could not be transcribed. The remaining result was kept, so the subtitles may be incomplete — you can generate them again.",
-  "qwenRuntimeBundled": "Qwen runtime · live captions only (not used for offline subtitles)",
-  "qwenModelGroup": "Qwen recognition + word alignment models (live captions only)",
+  "qwenRuntimeBundled": "Qwen runtime · live captions and local reading assessment",
+  "qwenModelGroup": "Qwen speech recognition and word alignment models",
   "qwenLoading": "Loading models…",
   "qwenLoadStatus": "Qwen model loading: {status}",
   "@qwenLoadStatus": {
@@ -2529,6 +2529,6 @@
   "aiServicesSynthesisNote": "Synthesis uses the built-in Windows voices, so nothing needs downloading; the voice follows the installed system speech packs.",
   "aiComponentsAsrRuntimeNote": "Offline subtitle recognition runtime (faster-whisper)",
   "aiComponentsAsrModelNote": "Offline subtitle recognition model · Whisper large-v3-turbo",
-  "aiComponentsQwenAsrNote": "Realtime caption recognition (Qwen3-ASR); local scoring also needs the Qwen aligner model",
+  "aiComponentsQwenAsrNote": "Live captions use Qwen3-ASR. Local reading assessment also needs the Qwen aligner. Offline subtitles use Whisper by default.",
   "aiComponentsLocalTranslationNote": "Offline translation · llama-server + TranslateGemma 4B"
 }

@@ -26,6 +26,7 @@ import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_pip_card.dart';
 import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_window_chrome.dart';
 import 'package:enjoy_player/features/player/application/player_surface_registry.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_surface_target.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/video_caption_frame.dart';
@@ -684,18 +685,36 @@ class _TwoColumnBody extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (header case final header?) header,
-            if (showVideo)
-              Expanded(
-                child: _VideoColumn(
-                  engine: engine,
-                  fitVideoHeight: fitVideoHeight,
-                ),
-              ),
+            Expanded(
+              child: showVideo
+                  ? _VideoColumn(engine: engine, fitVideoHeight: fitVideoHeight)
+                  : const SizedBox.shrink(),
+            ),
             if (transport case final transport?) transport,
           ],
         ),
       ),
-      splitter,
+      if (header != null && PlayerWindowChrome.of(context))
+        SizedBox(
+          width: kPlayerSplitterHitWidth,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              splitter,
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: kPlayerPageHeaderHeight,
+                child: DragToMoveArea(
+                  child: ColoredBox(color: Colors.transparent),
+                ),
+              ),
+            ],
+          ),
+        )
+      else
+        splitter,
       Expanded(
         child: TranscriptVideoColumnScope(
           child: rail ?? const SizedBox.shrink(),

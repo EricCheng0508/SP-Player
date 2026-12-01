@@ -2,11 +2,12 @@
 ///
 /// A deep module behind a small interface: `start` / `cancel` /
 /// `stopAndPersist` / `deleteTake`. It hides take-path construction and
-/// identity (uuid filename = row id), WAV hashing / duration parsing, the
-/// silence heuristic, 18-field [RecordingRow] construction, and Drift insert;
-/// the microphone lifecycle itself (permission, the shared config, the
-/// recreate-after-stop workaround) lives in [MicCaptureSession]. The panel
-/// shrinks to view + callbacks; tests exercise the seam directly.
+/// identity (uuid filename = row id), the 跟读/听写 capture-mode folder, WAV
+/// hashing / duration parsing, the silence heuristic, 18-field [RecordingRow]
+/// construction, and Drift insert; the microphone lifecycle itself (permission,
+/// the shared config, the recreate-after-stop workaround) lives in
+/// [MicCaptureSession]. The panel shrinks to view + callbacks; tests exercise
+/// the seam directly.
 library;
 
 import 'dart:async';
@@ -24,6 +25,7 @@ import 'package:enjoy_player/core/audio/mic_recorder.dart';
 import 'package:enjoy_player/core/audio/wav_duration_ms.dart';
 import 'package:enjoy_player/core/audio/wav_signal_peak.dart';
 import 'package:enjoy_player/core/echo/echo_region_key.dart';
+import 'package:enjoy_player/core/echo/recording_capture_mode.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 
@@ -117,18 +119,38 @@ class ShadowTakeStore {
   /// Whether a take capture is currently in flight on the microphone.
   bool get isActive => _capture.isActive;
 
-  Future<Directory> _takeDirectory() async {
+  /// The practice surface the in-flight (or most recent) capture belongs to.
+  ///
+  /// Captured when [start] runs — never re-read at stop time — so a lens switch
+  /// mid-recording cannot re-file an in-progress take under the other mode.
+  RecordingCaptureMode get captureMode => _captureMode;
+  RecordingCaptureMode _captureMode = RecordingCaptureMode.echo;
+
+  /// Root of every take: `{appSupport}/recordings`.
+  Future<Directory> _recordingsRoot() async {
     final override = _takeDirectoryOverride;
     if (override != null) return override;
     final support = await getApplicationSupportDirectory();
     return Directory(p.join(support.path, 'recordings'));
   }
 
-  /// Begins capturing a take. Throws [MicPermissionDeniedException] when the
-  /// OS denies the microphone, or propagates recorder errors.
-  Future<void> start({required InputDevice? device}) async {
-    final dir = await _takeDirectory();
+  /// `{recordings}/<mode>` — the folder that tags a take with its mode.
+  ///
+  /// 跟读 takes land in `echo/`, 听写 takes in `dictate/`; takes persisted
+  /// before this split stay in the root folder and classify as 跟读 (see
+  /// [recordingCaptureModeOfLocalPath]).
+  Future<Directory> _takeDirectory(RecordingCaptureMode mode) async =>
+      Directory(p.join((await _recordingsRoot()).path, mode.storageFolder));
+
+  /// Begins capturing a take for [mode]. Throws [MicPermissionDeniedException]
+  /// when the OS denies the microphone, or propagates recorder errors.
+  Future<void> start({
+    required InputDevice? device,
+    RecordingCaptureMode mode = RecordingCaptureMode.echo,
+  }) async {
+    final dir = await _takeDirectory(mode);
     final id = const Uuid().v4();
+    _captureMode = mode;
     await _capture.start(directory: dir, filename: '$id.wav', device: device);
   }
 

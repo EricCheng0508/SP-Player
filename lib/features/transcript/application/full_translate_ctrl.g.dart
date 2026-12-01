@@ -58,7 +58,7 @@ final class FullTranslateCtrlProvider
   }
 }
 
-String _$fullTranslateCtrlHash() => r'dd88bbbaf4532497e6b463e58958b3fee3fb8f84';
+String _$fullTranslateCtrlHash() => r'fb60f20118b6836d57a85ecaf7faf15b8aa1e085';
 
 final class FullTranslateCtrlFamily extends $Family
     with

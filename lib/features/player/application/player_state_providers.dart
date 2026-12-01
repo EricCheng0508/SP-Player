@@ -111,3 +111,18 @@ final playerVideoAspectProvider = StreamProvider<double?>((ref) {
 ///
 /// `0` until the dock is first laid out; callers fall back to a token value.
 final playerTransportHeightProvider = StateProvider<double>((ref) => 0);
+
+/// Width of the player's subtitle rail — the right-hand column of the
+/// two-column play page.
+///
+/// The rail is a real column of its own (its own header, its own footer),
+/// not a panel sharing the left column's top/bottom chrome. Width is
+/// user-draggable and lives here so the splitter and the column agree on one
+/// number.
+final playerSubtitleRailWidthProvider = StateProvider<double?>((ref) => null);
+
+/// Whether the right-hand subtitle column is showing.
+///
+/// The play page is two independent columns; hiding this one hands the whole
+/// page to the video (the rail header's toggle writes it).
+final playerRailVisibleProvider = StateProvider<bool>((ref) => true);

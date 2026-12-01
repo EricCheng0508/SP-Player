@@ -482,6 +482,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerPanelResizeHandle => 'Drag to resize the subtitle panel';
 
   @override
+  String get playerRailHide => 'Hide subtitles panel';
+
+  @override
+  String get playerRailShow => 'Show subtitles panel';
+
+  @override
   String get settingsTitle => 'Settings';
 
   @override

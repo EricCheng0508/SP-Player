@@ -29,6 +29,9 @@ import 'package:enjoy_player/features/player/application/youtube_open_preview_pr
 import 'package:enjoy_player/features/player/presentation/widgets/player_margin.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_surface_target.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_top_bar.dart';
+import 'package:enjoy_player/features/player/application/player_state_providers.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_dock.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/subtitle_rail.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/youtube_loading_video_stage.dart';
 
 import 'package:enjoy_player/features/transcript/presentation/transcript_panel.dart';
@@ -324,6 +327,15 @@ class ExpandedPlayerChromeBody extends ConsumerWidget {
     // stage owns the screen. The transport dock keeps the exit control.
     final fullscreen = isVideo && ref.watch(windowFullscreenProvider);
 
+    final railVisible = ref.watch(playerRailVisibleProvider);
+    final rail = isVideo && isDesktop
+        ? SubtitleRail(
+            mediaId: mediaId,
+            onToggleRail: () =>
+                ref.read(playerRailVisibleProvider.notifier).state = false,
+          )
+        : null;
+
     final mediaBody = isVideo
         ? VideoPlayerLayout(
             engine: engine,
@@ -332,6 +344,11 @@ class ExpandedPlayerChromeBody extends ConsumerWidget {
             onTranscriptSplitWidthCommitted: (w) => ref
                 .read(playerPreferencesCtrlProvider.notifier)
                 .setVideoTranscriptSplitWidthPx(w),
+            header: fullscreen ? null : PlayerTopBar(mediaId: mediaId),
+            transport: railVisible && !fullscreen
+                ? PlayerDock(chrome: chrome)
+                : null,
+            rail: rail,
           )
         : AudioPlayerLayout(transcript: transcript);
 
@@ -340,7 +357,10 @@ class ExpandedPlayerChromeBody extends ConsumerWidget {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!fullscreen) PlayerTopBar(mediaId: mediaId),
+          // Stacked / fullscreen layouts still own their own top bar; the
+          // two-column desktop layout draws it inside the left column.
+          if (!fullscreen && !(isVideo && isDesktop))
+            PlayerTopBar(mediaId: mediaId),
           Expanded(child: PlayerMarginLayout(child: mediaBody)),
         ],
       ),

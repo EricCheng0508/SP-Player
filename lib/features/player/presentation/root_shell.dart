@@ -30,6 +30,7 @@ import 'package:enjoy_player/features/update/application/update_controller.dart'
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 import 'widgets/app_sidebar.dart';
+import 'player_page_split.dart';
 import 'widgets/player_surface_host.dart';
 
 class RootShell extends ConsumerStatefulWidget {
@@ -317,14 +318,27 @@ class _RootShellState extends ConsumerState<RootShell>
 
             Widget mobileShellScaffold() {
               if (playerWithTransport) {
+                // Two-column desktop play page: the player body draws the
+                // dock inside its left column, so the shell must not also pin
+                // one across the full window — that bar would run underneath
+                // the subtitle rail.
+                final inlineTransport = playerUsesInlineTransport(
+                  fullscreen: videoFullscreen,
+                  mediaType: chrome?.mediaType,
+                  railVisible: ref.watch(playerRailVisibleProvider),
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                );
                 Widget playerBody = SafeArea(
                   bottom: false,
                   child: SizedBox.expand(child: pageChild),
                 );
-                Widget? bottomDock = sessionActive
+                Widget? bottomDock = inlineTransport
+                    ? null
+                    : sessionActive
                     ? PlayerDock(chrome: chrome)
                     : const PlayerDockSkeleton();
-                if (videoFullscreen) {
+                if (videoFullscreen || inlineTransport) {
                   // The floating dock is NOT rendered here: the engine video
                   // surface paints above this entire scaffold
                   // (PlayerSurfaceHost is the root Stack's top layer), which
@@ -352,7 +366,10 @@ class _RootShellState extends ConsumerState<RootShell>
                       // Hard swap skeleton → real dock (same slot, same
                       // height). A crossfade here superimposes skeleton
                       // ghosts on the live controls for its duration.
-                      child: KeyedSubtree(key: _dockKey, child: bottomDock),
+                      child: KeyedSubtree(
+                        key: _dockKey,
+                        child: bottomDock ?? const SizedBox.shrink(),
+                      ),
                     ),
                   ),
                 );

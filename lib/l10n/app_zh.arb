@@ -210,6 +210,14 @@
       }
     }
   },
+  "playerRailHide": "隱藏字幕面板",
+  "@playerRailHide": {
+    "description": "Tooltip of the button that hides the right-hand subtitle column."
+  },
+  "playerRailShow": "顯示字幕面板",
+  "@playerRailShow": {
+    "description": "Tooltip of the button that brings the right-hand subtitle column back."
+  },
   "speed": "速度",
   "volume": "音量",
   "subtitles": "字幕",

@@ -462,6 +462,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerPanelResizeHandle => '拖曳以調整字幕面板寬度';
 
   @override
+  String get playerRailHide => '隱藏字幕面板';
+
+  @override
+  String get playerRailShow => '顯示字幕面板';
+
+  @override
   String get settingsTitle => '设置';
 
   @override
@@ -4041,6 +4047,12 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get playerPanelResizeHandle => '拖动以调整字幕面板宽度';
+
+  @override
+  String get playerRailHide => '隐藏字幕面板';
+
+  @override
+  String get playerRailShow => '显示字幕面板';
 
   @override
   String get settingsTitle => '设置';

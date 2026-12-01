@@ -209,6 +209,14 @@
   "@playerPanelResizeHandle": {
     "description": "Accessibility label of the splitter between the video and the subtitle panel."
   },
+  "playerRailHide": "隐藏字幕面板",
+  "@playerRailHide": {
+    "description": "Tooltip of the button that hides the right-hand subtitle column."
+  },
+  "playerRailShow": "显示字幕面板",
+  "@playerRailShow": {
+    "description": "Tooltip of the button that brings the right-hand subtitle column back."
+  },
   "settingsTitle": "设置",
   "importMedia": "导入媒体",
   "importingMedia": "正在导入媒体…",

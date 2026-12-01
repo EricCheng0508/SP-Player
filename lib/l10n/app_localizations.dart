@@ -939,6 +939,18 @@ abstract class AppLocalizations {
   /// **'Drag to resize the subtitle panel'**
   String get playerPanelResizeHandle;
 
+  /// Tooltip of the button that hides the right-hand subtitle column.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide subtitles panel'**
+  String get playerRailHide;
+
+  /// Tooltip of the button that brings the right-hand subtitle column back.
+  ///
+  /// In en, this message translates to:
+  /// **'Show subtitles panel'**
+  String get playerRailShow;
+
   /// No description provided for @settingsTitle.
   ///
   /// In en, this message translates to:

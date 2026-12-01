@@ -121,7 +121,7 @@ void main() {
     );
   });
 
-  test('shifts overlapping cues so word timings stay monotonic', () {
+  test('trims an overlapping earlier cue instead of shifting the later one', () {
     const raw = AsrResult(
       text: 'a b',
       engine: 'qwen3-asr-wgpu',
@@ -142,10 +142,15 @@ void main() {
       ],
     );
 
+    // A degraded window can report an end that runs past the next cue. Pushing
+    // the later cue forward (the old behaviour) shifted every following line
+    // away from its real position; the earlier cue is trimmed instead, so the
+    // rest of the transcript keeps its own timings.
     final repaired = raw.withRepairedWordTimings();
     repaired.validateRequiredWordTimings();
     final cues = repaired.segments!;
-    expect(cues[1].start, greaterThanOrEqualTo(cues[0].end - 0.001));
-    expect(cues[1].words!.single.start, greaterThanOrEqualTo(2 - 0.001));
+    expect(cues[1].start, 1.0);
+    expect(cues[0].end, lessThanOrEqualTo(cues[1].start + 0.001));
+    expect(cues[1].words!.single.start, greaterThanOrEqualTo(1.0 - 0.001));
   });
 }

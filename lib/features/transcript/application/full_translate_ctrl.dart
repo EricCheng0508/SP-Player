@@ -41,6 +41,7 @@ final Logger _log = logNamed('full_translate');
 class FullTranslateCtrl extends _$FullTranslateCtrl {
   bool _running = false;
   bool _cancelRequested = false;
+  Completer<void>? _cancelSignal;
   final _flushHookRepos = <TranscriptRepository>[];
 
   /// Repository access: every distinct instance is registered for the
@@ -121,6 +122,7 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
   Future<void> translateAll({bool force = false}) async {
     if (_running) return;
     _cancelRequested = false;
+    _cancelSignal = Completer<void>();
 
     final native = ref
         .read(appPreferencesCtrlProvider)
@@ -248,43 +250,87 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       'force=$force',
     );
 
+    void applyBatch(List<int> indexes, List<String> translations) {
+      if (!ref.mounted) return;
+      for (var i = 0; i < indexes.length && i < translations.length; i++) {
+        final index = indexes[i];
+        final sourceKey = autoTranslateSourceKey(
+          primaryText: primaryLines[index].text,
+          sourceLanguage: sourceLanguage,
+          targetLanguage: native,
+        );
+        // Write buffer debounces the row rewrite (issue #810 D1); reads
+        // via linesForRow see buffered text immediately.
+        unawaited(
+          repo.updateAutoTranslateLineText(
+            aiTranscriptId: aiId,
+            lineIndex: index,
+            text: translations[i],
+            sourceKey: sourceKey,
+          ),
+        );
+        final startMs = primaryLines[index].startMs;
+        if (startMs > lastStartMs) lastStartMs = startMs;
+      }
+      translatedCount += indexes.length;
+      state = state.copyWith(
+        translatedCount: math.min(translatedCount, aiLines.length),
+        lastTranslatedStartMs: lastStartMs,
+      );
+    }
+
+    // A numbered batch reply is all-or-nothing: one missing index made
+    // `translateLinesBatch` return null, the whole 20-line batch was dropped,
+    // and the same 160 lines failed on every retry with no error logged. Retry
+    // such a batch line by line — a single line rarely fails the numbering
+    // contract, so the run converges instead of stalling at a fixed count.
+    Future<List<String>?> requestBatch(
+      List<int> indexes,
+      List<String> texts,
+    ) async {
+      final whole = await raceCancel(
+        translateLinesBatch(
+          llm: engine,
+          lines: texts,
+          sourceLanguage: sourceLanguage,
+          targetLanguage: native,
+        ),
+      );
+      if (whole != null) return whole;
+      if (_cancelRequested || !ref.mounted) return null;
+      _log.warning(
+        'batch reply unusable for ${indexes.length} lines '
+        '(line ${indexes.first}..${indexes.last}); retrying line by line',
+      );
+      final recovered = <String>[];
+      for (var i = 0; i < indexes.length; i++) {
+        if (!ref.mounted) return null;
+        final single = await raceCancel(
+          translateLinesBatch(
+            llm: engine,
+            lines: <String>[texts[i]],
+            sourceLanguage: sourceLanguage,
+            targetLanguage: native,
+          ),
+        );
+        final text = (single != null && single.isNotEmpty)
+            ? single.first.trim()
+            : '';
+        if (text.isEmpty) {
+          _log.warning('per-line translation failed: line=${indexes[i]}');
+          return null;
+        }
+        recovered.add(text);
+      }
+      _log.info('batch recovered line by line: ${indexes.length} lines');
+      return recovered;
+    }
+
     final scheduler = FullTranslateScheduler(
       batches: chunkTranslateBatches(untranslated, kFullTranslateBatchSize),
       shouldCancel: () => _cancelRequested || !ref.mounted,
-      translateBatch: (indexes, texts) => translateLinesBatch(
-        llm: engine,
-        lines: texts,
-        sourceLanguage: sourceLanguage,
-        targetLanguage: native,
-      ),
-      onBatchTranslated: (indexes, translations) {
-        if (!ref.mounted) return;
-        for (var i = 0; i < indexes.length && i < translations.length; i++) {
-          final index = indexes[i];
-          final sourceKey = autoTranslateSourceKey(
-            primaryText: primaryLines[index].text,
-            sourceLanguage: sourceLanguage,
-            targetLanguage: native,
-          );
-          // Write buffer debounces the row rewrite (issue #810 D1); reads
-          // via linesForRow see buffered text immediately.
-          unawaited(
-            repo.updateAutoTranslateLineText(
-              aiTranscriptId: aiId,
-              lineIndex: index,
-              text: translations[i],
-              sourceKey: sourceKey,
-            ),
-          );
-          final startMs = primaryLines[index].startMs;
-          if (startMs > lastStartMs) lastStartMs = startMs;
-        }
-        translatedCount += indexes.length;
-        state = state.copyWith(
-          translatedCount: math.min(translatedCount, aiLines.length),
-          lastTranslatedStartMs: lastStartMs,
-        );
-      },
+      translateBatch: requestBatch,
+      onBatchTranslated: applyBatch,
       onBatchFailed: (indexes) {
         failedCount += indexes.length;
         if (!ref.mounted) return;
@@ -308,6 +354,7 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       _log.warning('translateAll failed: $e', e, st);
     } finally {
       _running = false;
+      _cancelSignal = null;
     }
 
     if (!ref.mounted) return;
@@ -316,9 +363,11 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       phase: complete ? FullTranslatePhase.done : FullTranslatePhase.paused,
       blockReason: complete
           ? null
-          : (failedCount > 0
-                ? FullTranslateBlockReason.partialFailure
-                : FullTranslateBlockReason.stopped),
+          : (_cancelRequested
+                ? FullTranslateBlockReason.stopped
+                : (failedCount > 0
+                      ? FullTranslateBlockReason.partialFailure
+                      : FullTranslateBlockReason.stopped)),
       clearBlockReason: complete,
     );
     _log.info(
@@ -327,8 +376,33 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
     );
   }
 
-  /// Stops starting NEW batches; in-flight ones finish and persist.
+  /// Races [request] against the cancel signal.
+  ///
+  /// Before this, cancel only stopped NEW batches: an in-flight llama request
+  /// (cold start, long reply) kept the run alive, so「停止」looked dead for
+  /// minutes. Resolving the race right away lets the pool unwind; the abandoned
+  /// request is ignored because its result is never awaited.
+  Future<T?> raceCancel<T>(Future<T> request) {
+    final signal = _cancelSignal;
+    if (signal == null) return request;
+    final cancelled = signal.future.then<Object?>((_) => null);
+    return Future.any<Object?>(<Future<Object?>>[
+      request,
+      cancelled,
+    ]).then((value) => value is T ? value : null);
+  }
+
+  /// Stops the run immediately: no new batches start and the in-flight request
+  /// is abandoned, so the UI leaves「翻译中」at once.
   void cancel() {
-    if (_running) _cancelRequested = true;
+    if (!_running) return;
+    _cancelRequested = true;
+    final signal = _cancelSignal;
+    if (signal != null && !signal.isCompleted) signal.complete();
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      phase: FullTranslatePhase.paused,
+      blockReason: FullTranslateBlockReason.stopped,
+    );
   }
 }

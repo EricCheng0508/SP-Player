@@ -47,22 +47,39 @@ final class AsrResult {
   /// the native service then emits pseudo words, but a window can still arrive
   /// with gaps. Distributing the cue text across its own span keeps the whole
   /// transcript usable instead of failing the job on one bad window.
+  ///
+  /// Two boundaries are never trusted from a degraded window: a cue that
+  /// swallows the following cues' time (its `end` ran far past the spoken
+  /// text) and a cue that starts before its predecessor ended. The first made
+  /// captions stay on screen while nobody was talking; the second pushed every
+  /// later cue away from its real position, so the lower half of a transcript
+  /// read as fully mistimed. Cue spans are therefore capped against the text
+  /// they carry and against the next cue's start, and a cue never drags its
+  /// start forward.
   AsrResult withRepairedWordTimings() {
     final cues = segments;
     if (cues == null || cues.isEmpty) return this;
     final repaired = <AsrSegment>[];
-    var previousEnd = 0.0;
-    for (final cue in cues) {
-      final start = math.max(
-        cue.start.isFinite && cue.start > 0 ? cue.start : previousEnd,
-        previousEnd,
-      );
-      final end = cue.end.isFinite && cue.end > start ? cue.end : start + 0.6;
+    var fallbackCursor = 0.0;
+    for (var i = 0; i < cues.length; i++) {
+      final cue = cues[i];
+      final hasStart = cue.start.isFinite && cue.start >= 0;
+      final start = hasStart ? cue.start : fallbackCursor;
+      var end = cue.end.isFinite && cue.end > start ? cue.end : start + 0.6;
+      final limit = _spokenSpanLimit(cue.text);
+      if (end - start > limit) end = start + limit;
+      final nextStart = i + 1 < cues.length ? cues[i + 1].start : null;
+      if (nextStart != null &&
+          nextStart.isFinite &&
+          nextStart > start &&
+          end > nextStart) {
+        end = nextStart;
+      }
       final words = _repairedWords(cue, start, end);
       repaired.add(
         AsrSegment(start: start, end: end, text: cue.text, words: words),
       );
-      previousEnd = words.isEmpty ? end : words.last.end;
+      fallbackCursor = words.isEmpty ? end : words.last.end;
     }
     return AsrResult(
       text: text,
@@ -73,6 +90,19 @@ final class AsrResult {
       engine: engine,
       alignment: alignment,
     );
+  }
+
+  /// Upper bound for how long a cue's own text can plausibly be spoken.
+  ///
+  /// A degraded window can report one 60 s cue for a five-word line; keeping
+  /// that cue on screen is what made captions look permanently displayed.
+  /// Characters (not tokens) carry the estimate so CJK lines — which have no
+  /// spaces — are not capped at a token count of one.
+  static double _spokenSpanLimit(String text) {
+    final units = text.trim().runes.length;
+    if (units == 0) return 3;
+    final estimate = 1.2 + 0.11 * units;
+    return estimate.clamp(1.5, 30.0);
   }
 
   static List<AsrWord> _repairedWords(

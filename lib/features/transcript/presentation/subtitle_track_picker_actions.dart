@@ -14,6 +14,21 @@ class TranscriptActionsList extends StatelessWidget {
 
   final List<TranscriptAction> actions;
 
+  /// Closes the sheet hosting this list, then runs the action.
+  ///
+  /// The actions used to run against the sheet's own context and never closed
+  /// it, so「重新转写」left the panel open while the language picker and the
+  /// long-media confirm stacked above it — and it stayed open afterwards with
+  /// nothing to dismiss it. The Navigator's context is used for the action so
+  /// the dialogs and routes it opens belong to the page, not to the sheet that
+  /// is being torn down.
+  Future<void> _invoke(BuildContext context, TranscriptAction action) {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final hostContext = navigator.context;
+    if (navigator.canPop()) navigator.pop();
+    return action.run(hostContext);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -30,7 +45,7 @@ class TranscriptActionsList extends StatelessWidget {
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             icon: action.icon,
             title: action.label,
-            onTap: () => action.run(context),
+            onTap: () => _invoke(context, action),
           ),
       ],
     );

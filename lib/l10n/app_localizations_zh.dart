@@ -445,6 +445,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transportExitFullscreen => '退出全屏';
 
   @override
+  String get playerPip => '子母畫面';
+
+  @override
+  String get playerPipEnter => '開啟子母畫面';
+
+  @override
+  String get playerPipExit => '關閉子母畫面';
+
+  @override
+  String playerCaptionsCycleHint(String mode, String next) {
+    return '畫面字幕：$mode。點一下切換為$next。';
+  }
+
+  @override
+  String get playerPanelResizeHandle => '拖曳以調整字幕面板寬度';
+
+  @override
   String get settingsTitle => '设置';
 
   @override
@@ -4007,6 +4024,23 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get transportExitFullscreen => '退出全屏';
+
+  @override
+  String get playerPip => '画中画';
+
+  @override
+  String get playerPipEnter => '开启画中画';
+
+  @override
+  String get playerPipExit => '关闭画中画';
+
+  @override
+  String playerCaptionsCycleHint(String mode, String next) {
+    return '画面字幕：$mode。点击切换为$next。';
+  }
+
+  @override
+  String get playerPanelResizeHandle => '拖动以调整字幕面板宽度';
 
   @override
   String get settingsTitle => '设置';

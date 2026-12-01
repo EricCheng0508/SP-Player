@@ -197,6 +197,25 @@
   },
   "transportFullscreen": "Fullscreen",
   "transportExitFullscreen": "Exit fullscreen",
+  "playerPip": "Picture-in-picture",
+  "playerPipEnter": "Open picture-in-picture",
+  "playerPipExit": "Close picture-in-picture",
+  "playerCaptionsCycleHint": "On-video captions: {mode}. Click to switch to {next}.",
+  "@playerCaptionsCycleHint": {
+    "description": "Tooltip of the single CC button that cycles the on-video caption mode.",
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "playerPanelResizeHandle": "Drag to resize the subtitle panel",
+  "@playerPanelResizeHandle": {
+    "description": "Accessibility label of the splitter between the video and the subtitle panel."
+  },
   "settingsTitle": "Settings",
   "importMedia": "Import media",
   "importingMedia": "Importing media…",

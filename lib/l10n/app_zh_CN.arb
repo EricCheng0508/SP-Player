@@ -190,6 +190,25 @@
   "youtubeVideoStallRelaunch": "此 GPU 无法渲染 YouTube 视频。重启应用即可使用软件渲染恢复画面。",
   "transportFullscreen": "全屏",
   "transportExitFullscreen": "退出全屏",
+  "playerPip": "画中画",
+  "playerPipEnter": "开启画中画",
+  "playerPipExit": "关闭画中画",
+  "playerCaptionsCycleHint": "画面字幕：{mode}。点击切换为{next}。",
+  "@playerCaptionsCycleHint": {
+    "description": "Tooltip of the single CC button that cycles the on-video caption mode.",
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "playerPanelResizeHandle": "拖动以调整字幕面板宽度",
+  "@playerPanelResizeHandle": {
+    "description": "Accessibility label of the splitter between the video and the subtitle panel."
+  },
   "settingsTitle": "设置",
   "importMedia": "导入媒体",
   "importingMedia": "正在导入媒体…",

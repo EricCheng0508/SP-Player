@@ -465,6 +465,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get transportExitFullscreen => 'Exit fullscreen';
 
   @override
+  String get playerPip => 'Picture-in-picture';
+
+  @override
+  String get playerPipEnter => 'Open picture-in-picture';
+
+  @override
+  String get playerPipExit => 'Close picture-in-picture';
+
+  @override
+  String playerCaptionsCycleHint(String mode, String next) {
+    return 'On-video captions: $mode. Click to switch to $next.';
+  }
+
+  @override
+  String get playerPanelResizeHandle => 'Drag to resize the subtitle panel';
+
+  @override
   String get settingsTitle => 'Settings';
 
   @override

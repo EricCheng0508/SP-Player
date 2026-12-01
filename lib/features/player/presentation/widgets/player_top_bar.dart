@@ -17,10 +17,12 @@ import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_avatar.dart';
 import 'package:enjoy_player/core/utils/time_format.dart';
 import 'package:enjoy_player/core/window/desktop_window.dart';
+import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
 import 'package:enjoy_player/features/player/application/player_collapse.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
+import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/features/player/application/player_interactions.dart';
 import 'package:enjoy_player/features/player/application/player_lens_provider.dart';
 import 'package:enjoy_player/features/player/domain/player_lens.dart';
@@ -33,6 +35,12 @@ import 'package:enjoy_player/features/transcript/presentation/subtitle_track_pic
 import 'player_more_menu.dart';
 import 'player_top_bar_chip.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
+
+/// Height of the player page header — the prototype's merged window strip.
+///
+/// One row holds the collapse chevron, title, lens switch and the window
+/// controls; the old layout stacked a 60 px bar under the OS title bar.
+const double kPlayerHeaderHeight = 44;
 
 class PlayerTopBar extends ConsumerWidget {
   const PlayerTopBar({required this.mediaId, super.key});
@@ -56,13 +64,18 @@ class PlayerTopBar extends ConsumerWidget {
     );
 
     final phone = MediaQuery.sizeOf(context).width < t.breakpointCompact;
+    // Prototype (play page v2): the top bar is the window header — one 44 px
+    // strip holding the collapse chevron, title, lens switch, captions and the
+    // window controls. It used to be a 60 px band *under* the OS title bar,
+    // which spent two rows of height on chrome.
+    final barHeight = phone ? null : kPlayerHeaderHeight;
     return Container(
-      height: phone ? null : t.playerTopBarHeight,
+      height: barHeight,
       decoration: BoxDecoration(
         color: t.paper,
         border: Border(bottom: BorderSide(color: t.line)),
       ),
-      padding: EdgeInsets.fromLTRB(phone ? 6 : 10, 0, phone ? 8 : 14, 0),
+      padding: EdgeInsets.fromLTRB(phone ? 6 : 10, 0, phone ? 8 : 6, 0),
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (constraints.maxWidth < t.breakpointCompact) {
@@ -137,6 +150,8 @@ class PlayerTopBar extends ConsumerWidget {
                     ),
                     const SizedBox(width: 4),
                     _MoreAction(mediaId: mediaId),
+                    const SizedBox(width: 2),
+                    const _HeaderWindowControls(),
                   ],
                 ),
               ),
@@ -465,6 +480,66 @@ class _PhoneTopBar extends ConsumerWidget {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Window-level actions on the header's right edge: fullscreen and the
+/// picture-in-picture card.
+///
+/// The prototype puts fullscreen in the top-right corner instead of the
+/// transport row, so the dock keeps only playback controls. Desktop video
+/// only — phones have neither.
+class _HeaderWindowControls extends ConsumerWidget {
+  const _HeaderWindowControls();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!isDesktop) return const SizedBox.shrink();
+    final t = EnjoyThemeTokens.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final fullscreen = ref.watch(windowFullscreenProvider);
+    final pipActive = ref.watch(playerPipActiveProvider);
+    final fullscreenTooltip = fullscreen
+        ? l10n.transportExitFullscreen
+        : l10n.transportFullscreen;
+    final pipTooltip = pipActive ? l10n.playerPipExit : l10n.playerPipEnter;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          key: const ValueKey('player-header-pip'),
+          tooltip: pipTooltip,
+          icon: Icon(EnjoyIcons.sidebar, size: 18),
+          color: pipActive ? t.originalInk : t.ink2,
+          style: IconButton.styleFrom(
+            fixedSize: const Size(32, 32),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(t.radiusControl),
+            ),
+          ),
+          onPressed: () =>
+              ref.read(playerPipActiveProvider.notifier).state = !pipActive,
+        ),
+        IconButton(
+          key: const ValueKey('player-header-fullscreen'),
+          tooltip: fullscreenTooltip,
+          icon: Icon(
+            fullscreen ? EnjoyIcons.fullscreenExit : EnjoyIcons.fullscreen,
+            size: 18,
+          ),
+          color: t.ink2,
+          style: IconButton.styleFrom(
+            fixedSize: const Size(32, 32),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(t.radiusControl),
+            ),
+          ),
+          onPressed: () =>
+              unawaited(ref.read(windowFullscreenProvider.notifier).toggle()),
         ),
       ],
     );

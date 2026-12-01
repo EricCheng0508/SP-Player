@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock_primitives.dart';
-import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_cc_fullscreen.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_captions_pip.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_volume_button.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
@@ -22,7 +22,6 @@ class DockListenControls extends StatelessWidget {
     required this.playing,
     required this.buffering,
     required this.playbackRate,
-    required this.showFullscreen,
     required this.onPrev,
     required this.onNext,
     required this.onReplay,
@@ -38,7 +37,6 @@ class DockListenControls extends StatelessWidget {
   final bool playing;
   final bool buffering;
   final double playbackRate;
-  final bool showFullscreen;
   final Future<void> Function() onPrev;
   final Future<void> Function() onNext;
   final Future<void> Function() onReplay;
@@ -99,11 +97,11 @@ class DockListenControls extends StatelessWidget {
         DockSpeedButton(rate: playbackRate, onOpen: onSpeed),
         if (!phone) ...[
           const SizedBox(width: 6),
+          const DockCaptionsCycleButton(),
+          const SizedBox(width: 2),
           const TransportVolumeButton(),
-        ],
-        if (showFullscreen) ...[
-          const SizedBox(width: 6),
-          const TransportFullscreenButton(isVideo: true),
+          const SizedBox(width: 2),
+          const DockPipButton(),
         ],
       ],
     );

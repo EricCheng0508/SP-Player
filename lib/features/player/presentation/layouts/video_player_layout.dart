@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:enjoy_player/core/interaction/haptics.dart';
+import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/interaction/mouse_tracker_safe.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
@@ -22,6 +23,7 @@ import 'package:enjoy_player/features/player/application/player_engine_constants
 import 'package:enjoy_player/features/player/application/player_engine_capabilities_provider.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
+import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/features/player/application/player_surface_registry.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_surface_target.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/video_caption_frame.dart';
@@ -213,9 +215,23 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     final measuredTransportHeight = ref.watch(playerTransportHeightProvider);
     final fitVideoHeight =
         isDesktop && !ref.watch(playerEnginePlaysYoutubeProvider);
+    // Picture-in-picture: the stage shrinks into a floating card and the
+    // subtitle panel keeps the full width behind it. The engine surface is a
+    // single shared texture, so the card hosts the same target — nothing is
+    // remounted and playback never restarts.
+    final pipActive = ref.watch(playerPipActiveProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
         final useSideBySide = constraints.maxWidth > constraints.maxHeight;
+
+        if (pipActive && !fullscreen) {
+          return _PipLayout(
+            engine: widget.engine,
+            transcript: widget.transcript,
+            bottomInset: transportInset,
+            aspect: videoAspect,
+          );
+        }
 
         if (fullscreen) {
           return SizedBox.expand(
@@ -615,6 +631,105 @@ class _ResizeSplitter extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Picture-in-picture: a floating video card over the full-width transcript.
+///
+/// The card is not a second player — [PlayerSurfaceTarget] keeps the
+/// `player.expanded` id, so the host moves and resizes the one engine
+/// surface. Entering or leaving PiP therefore cannot restart or blank the
+/// video.
+class _PipLayout extends ConsumerWidget {
+  const _PipLayout({
+    required this.engine,
+    required this.transcript,
+    required this.bottomInset,
+    required this.aspect,
+  });
+
+  final PlayerEngine engine;
+  final Widget transcript;
+  final double bottomInset;
+  final double aspect;
+
+  /// Card width: a third of the page, clamped to something readable.
+  static double cardWidthFor(double total) =>
+      (total * 0.32).clamp(240.0, 460.0);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = EnjoyThemeTokens.of(context);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ColoredBox(
+            color: t.ground,
+            child: TranscriptVideoColumnScope(child: transcript),
+          ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16 + bottomInset,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = cardWidthFor(MediaQuery.sizeOf(context).width);
+              return SizedBox(
+                width: width,
+                height:
+                    width / (aspect.isFinite && aspect > 0 ? aspect : 16 / 9),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(t.radiusCard),
+                    boxShadow: t.shadowLift,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(t.radiusCard),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _VideoStageWithChrome(
+                          engine: engine,
+                          fitVideoHeight: false,
+                        ),
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: IconButton(
+                              tooltip: AppLocalizations.of(
+                                context,
+                              )!.playerPipExit,
+                              icon: const Icon(EnjoyIcons.close, size: 16),
+                              color: Colors.white,
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.black.withValues(
+                                  alpha: 0.45,
+                                ),
+                                fixedSize: const Size(26, 26),
+                              ),
+                              onPressed: () =>
+                                  ref
+                                          .read(
+                                            playerPipActiveProvider.notifier,
+                                          )
+                                          .state =
+                                      false,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

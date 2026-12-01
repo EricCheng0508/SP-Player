@@ -60,3 +60,17 @@ class CaptionOverlaySettings extends _$CaptionOverlaySettings {
     state = AsyncData(mode);
   }
 }
+
+/// Cycles the on-video captions like a single CC button:
+/// off → original → bilingual → off.
+///
+/// [CaptionOverlayMode.translation] (translation without the original) is
+/// only reachable from the display settings sheet; the cycle folds it into
+/// bilingual so one button never skips a state the viewer can see.
+CaptionOverlayMode nextCaptionOverlayMode(CaptionOverlayMode current) =>
+    switch (current) {
+      CaptionOverlayMode.off => CaptionOverlayMode.original,
+      CaptionOverlayMode.original => CaptionOverlayMode.both,
+      CaptionOverlayMode.translation => CaptionOverlayMode.both,
+      CaptionOverlayMode.both => CaptionOverlayMode.off,
+    };

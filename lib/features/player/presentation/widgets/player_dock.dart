@@ -12,7 +12,6 @@ import 'package:go_router/go_router.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/typography.dart';
 import 'package:enjoy_player/core/theme/widgets/skeleton.dart';
-import 'package:enjoy_player/core/window/desktop_window.dart';
 import 'package:enjoy_player/features/onboarding/application/practice_tip_trigger.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
@@ -98,7 +97,6 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
     }
 
     final interactions = ref.read(playerInteractionsProvider);
-    final showFullscreen = isDesktop && chrome.mediaType == 'video';
 
     return Container(
       decoration: BoxDecoration(
@@ -189,7 +187,6 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                                 playing: playing,
                                 buffering: buffering,
                                 playbackRate: playbackRate,
-                                showFullscreen: showFullscreen,
                                 onPrev: interactions.prevLine,
                                 onNext: interactions.nextLine,
                                 onReplay: interactions.replayLine,

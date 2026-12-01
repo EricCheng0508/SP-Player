@@ -151,6 +151,25 @@
   "youtubeVideoStallRelaunch": "此 GPU 無法渲染 YouTube 影片。重新啟動應用程式即可使用軟體渲染恢復畫面。",
   "transportFullscreen": "全屏",
   "transportExitFullscreen": "退出全屏",
+  "playerPip": "子母畫面",
+  "playerPipEnter": "開啟子母畫面",
+  "playerPipExit": "關閉子母畫面",
+  "playerCaptionsCycleHint": "畫面字幕：{mode}。點一下切換為{next}。",
+  "@playerCaptionsCycleHint": {
+    "description": "Tooltip of the single CC button that cycles the on-video caption mode.",
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "playerPanelResizeHandle": "拖曳以調整字幕面板寬度",
+  "@playerPanelResizeHandle": {
+    "description": "Accessibility label of the splitter between the video and the subtitle panel."
+  },
   "settingsTitle": "设置",
   "importMedia": "导入媒体",
   "importingMedia": "正在导入媒体…",

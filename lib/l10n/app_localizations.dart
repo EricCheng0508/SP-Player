@@ -909,6 +909,36 @@ abstract class AppLocalizations {
   /// **'Exit fullscreen'**
   String get transportExitFullscreen;
 
+  /// No description provided for @playerPip.
+  ///
+  /// In en, this message translates to:
+  /// **'Picture-in-picture'**
+  String get playerPip;
+
+  /// No description provided for @playerPipEnter.
+  ///
+  /// In en, this message translates to:
+  /// **'Open picture-in-picture'**
+  String get playerPipEnter;
+
+  /// No description provided for @playerPipExit.
+  ///
+  /// In en, this message translates to:
+  /// **'Close picture-in-picture'**
+  String get playerPipExit;
+
+  /// Tooltip of the single CC button that cycles the on-video caption mode.
+  ///
+  /// In en, this message translates to:
+  /// **'On-video captions: {mode}. Click to switch to {next}.'**
+  String playerCaptionsCycleHint(String mode, String next);
+
+  /// Accessibility label of the splitter between the video and the subtitle panel.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to resize the subtitle panel'**
+  String get playerPanelResizeHandle;
+
   /// No description provided for @settingsTitle.
   ///
   /// In en, this message translates to:

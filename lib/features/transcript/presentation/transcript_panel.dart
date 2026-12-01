@@ -24,7 +24,6 @@ import 'package:enjoy_player/features/transcript/application/transcript_blur_mod
 import 'package:enjoy_player/features/transcript/application/transcript_search_controller.dart';
 import 'package:enjoy_player/features/transcript/presentation/dictate_hint_pill.dart';
 import 'package:enjoy_player/features/transcript/application/dictate_hint_visibility.dart';
-import 'package:enjoy_player/features/transcript/presentation/subtitle_display_controls.dart';
 import 'package:enjoy_player/features/transcript/presentation/import_subtitle_file.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_align_entry.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_empty_state.dart';
@@ -105,9 +104,8 @@ class _TranscriptPanelState extends ConsumerState<TranscriptPanel> {
     return Column(
       children: [
         AsrGenerationProgressBanner(mediaId: mediaId),
-        FullTranslateProgressBanner(mediaId: mediaId),
-        if (linesAsync.asData?.value.isNotEmpty == true)
-          const SubtitleDisplayControls(),
+        if (linesAsync.value?.isNotEmpty == true)
+          FullTranslateProgressBanner(mediaId: mediaId),
         if (linesAsync.asData?.value.isNotEmpty == true &&
             ref.watch(transcriptBlurModeProvider) &&
             ref.watch(dictateHintVisibleProvider))

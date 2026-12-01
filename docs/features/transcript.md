@@ -502,6 +502,8 @@ producer builds a fresh list).
 
 ## Auto-translate source key
 
+Full-video translation starts from the transcript toolbar, beside the display mode. The same action pauses or resumes the job. A short first batch can return sooner, and explicitly numbered translations are kept even when the response misses some lines. Only missing lines are re-requested after the batch pass; a selected translation track is not replaced.
+
 [`autoTranslateSourceKey`](../../lib/features/transcript/domain/auto_translate.dart)
 hashes the normalized primary cue text together with the language pair into
 the `sourceKey` fingerprint every AI cue stores, so an edited primary text

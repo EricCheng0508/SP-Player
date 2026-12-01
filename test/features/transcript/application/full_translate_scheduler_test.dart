@@ -37,6 +37,28 @@ void main() {
 
   group('FullTranslateScheduler', () {
     test(
+      'writes valid numbered slots and only reports missing indexes',
+      () async {
+        final saved = <int, String>{};
+        final missing = <int>[];
+        final scheduler = FullTranslateScheduler(
+          batches: [
+            [10, 11, 12],
+          ],
+          translateBatch: (_, _) async => ['first', null, 'third'],
+          onBatchTranslated: (indexes, output) =>
+              saved.addAll(Map.fromIterables(indexes, output)),
+          onBatchFailed: (_) =>
+              fail('Partial reply is not a transport failure'),
+          onMissing: missing.addAll,
+        );
+        await scheduler.run(textsFor: (_) async => ['a', 'b', 'c']);
+        expect(saved, {10: 'first', 12: 'third'});
+        expect(missing, [11]);
+      },
+    );
+
+    test(
       'runs batches up to the concurrency limit and reports success',
       () async {
         var inFlight = 0;

@@ -31,14 +31,13 @@ class FullTranslateScheduler {
     required this.onBatchTranslated,
     required this.onBatchFailed,
     this.shouldCancel,
+    this.onMissing,
   });
 
   /// Untranslated line indexes grouped into consecutive batches.
   final List<List<int>> batches;
 
-  /// One LLM request for the batch. Returns per-line translations in the
-  /// same order, or null when the batch reply was unparseable.
-  final Future<List<String>?> Function(List<int> indexes, List<String> texts)
+  final Future<List<String?>?> Function(List<int> indexes, List<String> texts)
   translateBatch;
 
   /// Called after translations for [indexes] persisted (write buffer enqueued).
@@ -48,6 +47,7 @@ class FullTranslateScheduler {
   /// Called when the batch failed (transport error or unparseable reply).
   /// Failed lines keep empty text — a later run picks them up as resume work.
   final void Function(List<int> indexes) onBatchFailed;
+  final void Function(List<int> indexes)? onMissing;
 
   /// When true, no NEW batch starts (in-flight ones finish).
   final bool Function()? shouldCancel;
@@ -67,11 +67,24 @@ class FullTranslateScheduler {
         try {
           final texts = await textsFor(indexes);
           final translations = await translateBatch(indexes, texts);
-          if (translations == null) {
+          if (translations == null || translations.length != indexes.length) {
             onBatchFailed(indexes);
-          } else {
-            onBatchTranslated(indexes, translations);
+            continue;
           }
+          final translated = <int>[];
+          final missing = <int>[];
+          final output = <String>[];
+          for (var i = 0; i < indexes.length; i++) {
+            final text = translations[i];
+            if (text == null || text.trim().isEmpty) {
+              missing.add(indexes[i]);
+            } else {
+              translated.add(indexes[i]);
+              output.add(text);
+            }
+          }
+          if (translated.isNotEmpty) onBatchTranslated(translated, output);
+          if (missing.isNotEmpty) (onMissing ?? onBatchFailed)(missing);
         } on Object {
           onBatchFailed(indexes);
         }

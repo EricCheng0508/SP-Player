@@ -118,6 +118,26 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
     );
   }
 
+  Future<void> _selectTranslationIfAbsent(
+    String mediaId,
+    String primaryId,
+    String translationId,
+  ) async {
+    final tt = await dexieTargetTypeForId(_db, mediaId);
+    if (tt == null) return;
+    await _db.transaction(() async {
+      final session = await _db.echoSessionDao.getLatestForTarget(tt, mediaId);
+      if (session?.transcriptId != primaryId ||
+          session?.secondaryTranscriptId != null)
+        return;
+      await _db.echoSessionDao.updateSecondaryTranscriptForTarget(
+        tt,
+        mediaId,
+        translationId,
+      );
+    });
+  }
+
   Future<bool> _deleteTranscript(String transcriptId) async =>
       _db.transaction(() => _deleteTranscriptInTransaction(transcriptId));
 

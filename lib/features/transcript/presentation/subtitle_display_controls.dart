@@ -11,7 +11,9 @@ import 'package:enjoy_player/features/transcript/application/transcript_blur_mod
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 class SubtitleDisplayControls extends ConsumerWidget {
-  const SubtitleDisplayControls({super.key});
+  const SubtitleDisplayControls({super.key, this.translationAction});
+
+  final Widget? translationAction;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -22,7 +24,10 @@ class SubtitleDisplayControls extends ConsumerWidget {
     final blurred = ref.watch(transcriptBlurModeProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
         children: [
           SizedBox(
             width: 168,
@@ -46,7 +51,7 @@ class SubtitleDisplayControls extends ConsumerWidget {
               ),
             ),
           ),
-          const Spacer(),
+          if (translationAction case final action?) action,
           if (blurred)
             EnjoyIconButton(
               icon: EnjoyIcons.info,

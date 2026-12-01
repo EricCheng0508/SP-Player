@@ -57,6 +57,19 @@ void main() {
       expect(parseBatchTranslationReply('1. 甲', 0), isNull);
     });
   });
+
+  test(
+    'partial numbered reply keeps explicit slots and rejects duplicate IDs',
+    () {
+      expect(parseBatchTranslationSlots('4. 丁\n1. 甲\n3. 丙\n3. 重复', 5), [
+        '甲',
+        null,
+        null,
+        '丁',
+        null,
+      ]);
+    },
+  );
   group('cleanSingleLineReply', () {
     test('strips the numbering a batch prompt asked for', () {
       expect(cleanSingleLineReply('1. 我们只是把另一家诊所关掉了。'), '我们只是把另一家诊所关掉了。');

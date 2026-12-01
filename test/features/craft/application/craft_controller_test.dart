@@ -12,8 +12,14 @@ import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/data/files/file_storage.dart';
+import 'package:enjoy_player/features/ai/application/ai_capability_providers.dart';
+import 'package:enjoy_player/features/ai/application/ai_modality_configs.dart';
+import 'package:enjoy_player/features/ai/domain/ai_provider.dart';
+import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';
 import 'package:enjoy_player/features/ai/domain/byok_not_configured_failure.dart';
+import 'package:enjoy_player/features/ai/domain/modality_byok_config.dart';
 import 'package:enjoy_player/features/ai/domain/modality_kind.dart';
+import 'package:enjoy_player/features/ai/domain/speech_byok_kind.dart';
 import 'package:enjoy_player/features/craft/application/craft_controller.dart';
 import 'package:enjoy_player/features/craft/application/craft_preferences_provider.dart';
 import 'package:enjoy_player/features/craft/application/craft_timeline_enricher.dart';
@@ -270,7 +276,34 @@ void main() {
     await db.close();
   });
 
-  ProviderContainer container() {
+  /// Modality configs whose TTS resolves to [engine]; everything else keeps
+  /// the zero-config defaults.
+  AiModalityConfigs configsFor(SpeechByokKind? kind) => AiModalityConfigs(
+    asr: AiModalityConfigs.defaults.asr,
+    llm: AiModalityConfigs.defaults.llm,
+    translation: AiModalityConfigs.defaults.translation,
+    dictionary: AiModalityConfigs.defaults.dictionary,
+    assessment: AiModalityConfigs.defaults.assessment,
+    tts: AIServiceConfig(
+      provider: AIProvider.byok,
+      speechByok: kind == null
+          ? null
+          : SpeechByokConfig(
+              kind: kind,
+              baseUrl: kind == SpeechByokKind.openAiCompatible
+                  ? 'https://api.openai.com/v1'
+                  : null,
+              model: kind == SpeechByokKind.openAiCompatible ? 'tts-1' : null,
+              region: kind == SpeechByokKind.azureSpeech ? 'eastus' : null,
+            ),
+    ),
+  );
+
+  /// Defaults to an Azure Speech config so the Azure-catalog assertions below
+  /// keep their meaning; pass `null` for the zero-config local SAPI engine.
+  ProviderContainer container({
+    SpeechByokKind? ttsKind = SpeechByokKind.azureSpeech,
+  }) {
     return ProviderContainer(
       overrides: [
         craftTranslatorProvider.overrideWithValue(translator),
@@ -282,6 +315,7 @@ void main() {
         ),
         appDatabaseProvider.overrideWithValue(db),
         appPreferencesCtrlProvider.overrideWith(_FixedPrefsCtrl.new),
+        aiModalityConfigsProvider.overrideWithValue(configsFor(ttsKind)),
       ],
     );
   }
@@ -1841,6 +1875,107 @@ void main() {
       expect(s.style, TranslationStyle.casual);
       expect(s.selectedVoice, 'en-US-GuyNeural');
       expect(s.screenMode, CraftScreenMode.express);
+    });
+  });
+
+  group('engine-aware voice', () {
+    test('local SAPI engine sends no voice and stores none', () async {
+      final c = container(ttsKind: null);
+      addTearDown(c.dispose);
+      final n = notifierOf(c);
+
+      n.setSynthLanguage('en-US');
+      n.setSelectedVoice('en-US-JennyNeural');
+      expect(stateOf(c).selectedVoice, isNull);
+
+      n.setSynthText('long enough text');
+      await n.synthesize();
+      expect(synthesizer.lastVoice, isNull);
+    });
+
+    test('Azure engine keeps an Azure pick and sends it', () async {
+      final c = container();
+      addTearDown(c.dispose);
+      final n = notifierOf(c);
+
+      n.setSynthLanguage('en-US');
+      n.setSelectedVoice('en-US-GuyNeural');
+      n.setSynthText('long enough text');
+      await n.synthesize();
+      expect(synthesizer.lastVoice, 'en-US-GuyNeural');
+    });
+
+    test(
+      'Azure pick is dropped when the engine is OpenAI-compatible',
+      () async {
+        final c = container(ttsKind: SpeechByokKind.openAiCompatible);
+        addTearDown(c.dispose);
+        final n = notifierOf(c);
+
+        n.setSynthLanguage('en-US');
+        n.setSelectedVoice('en-US-JennyNeural');
+        expect(stateOf(c).selectedVoice, isNull);
+
+        n.setSynthText('long enough text');
+        await n.synthesize();
+        // The OpenAI default, never the Azure id the endpoint would reject.
+        expect(synthesizer.lastVoice, 'alloy');
+      },
+    );
+
+    test('OpenAI pick is forwarded verbatim', () async {
+      final c = container(ttsKind: SpeechByokKind.openAiCompatible);
+      addTearDown(c.dispose);
+      final n = notifierOf(c);
+
+      n.setSynthLanguage('en-US');
+      n.setSelectedVoice('nova');
+      n.setSynthText('long enough text');
+      await n.synthesize();
+      expect(synthesizer.lastVoice, 'nova');
+    });
+
+    test('persisted Azure voice is ignored on the local engine', () async {
+      const persisted = CraftPreferences(voices: {'en': 'en-US-GuyNeural'});
+      await db.settingsDao.setValue(
+        SettingsKeys.craftPreferencesV1.name,
+        jsonEncode(persisted.toJson()),
+      );
+      final c = container(ttsKind: null);
+      addTearDown(c.dispose);
+      await pumpEventQueue();
+      notifierOf(c);
+
+      expect(stateOf(c).selectedVoice, isNull);
+    });
+
+    test('local engine does not overwrite a remembered Azure pick', () async {
+      final c = container(ttsKind: null);
+      addTearDown(c.dispose);
+      final n = notifierOf(c);
+      await pumpEventQueue();
+
+      n.setSynthLanguage('en-US');
+      n.setSelectedVoice('en-US-GuyNeural');
+      await pumpEventQueue();
+
+      // Nothing was written for `en`, so switching back to Azure still offers
+      // the learner's earlier pick.
+      expect(c.read(craftPreferencesCtrlProvider).voices, isEmpty);
+    });
+
+    test('saved library voice is null on the local engine', () async {
+      final c = container(ttsKind: null);
+      addTearDown(c.dispose);
+      final n = notifierOf(c);
+
+      n.setSynthLanguage('en-US');
+      n.setSynthText('long enough text');
+      await n.synthesize();
+      await n.saveToLibrary();
+
+      expect(repo.lastImportVoice, isNull);
+      expect(repo.lastFindVoice, isNull);
     });
   });
 }

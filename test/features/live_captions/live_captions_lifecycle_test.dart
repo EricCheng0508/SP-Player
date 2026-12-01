@@ -47,7 +47,11 @@ class _Sessions extends LiveCaptionsStore {
 }
 
 class _Streaming implements LiveStreamingAsr {
+  _Streaming(this.sessionId);
+
+  final String sessionId;
   bool closed = false;
+  void Function(String)? onPartial;
   void Function(String)? onFinal;
   void Function(Object)? onFatal;
   @override
@@ -60,6 +64,7 @@ class _Streaming implements LiveStreamingAsr {
   void close() => closed = true;
 
   void emit(String text) => onFinal?.call(text);
+  void partial(String text) => onPartial?.call(text);
 }
 
 class _Preference extends LiveCaptionEnginePreference {
@@ -102,12 +107,12 @@ class _Capture implements LiveCaptionCapture {
   }
 
   @override
-  Future<void> stop({bool releaseStreaming = true}) async {
+  Future<void> stop() async {
     if (stopped) return;
     if (!stopEntered.isCompleted) stopEntered.complete();
     await stopGate?.future;
     stopped = true;
-    if (releaseStreaming) streaming.close();
+    streaming.close();
   }
 
   void emit(String text) => (streaming as _Streaming).emit(text);
@@ -147,14 +152,18 @@ class _Fixture {
           ),
         ),
         liveStreamingAsrFactoryProvider.overrideWithValue(({
+          required sessionId,
           required onPartial,
           required onFinal,
           required onFatal,
         }) async {
-          final fake = _Streaming()
+          if (!ready) return null;
+          final fake = _Streaming(sessionId)
+            ..onPartial = onPartial
             ..onFinal = onFinal
             ..onFatal = onFatal;
           streams.add(fake);
+          sessionIds.add(sessionId);
           return fake;
         }),
         liveCaptionCaptureFactoryProvider.overrideWithValue(({
@@ -189,6 +198,7 @@ class _Fixture {
   final store = _Sessions();
   final captures = <_Capture>[];
   final streams = <_Streaming>[];
+  final sessionIds = <String>[];
   bool ready = true;
   bool fatalOnStart = false;
   LiveCaptionSource? failSource;
@@ -787,30 +797,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('both capture sources share one engine session', () async {
+  test('each capture source gets its own recognizer session', () async {
     await f.controller.setMicEnabled(true);
     await f.start();
-    expect(f.streams, hasLength(1));
     expect(f.captures, hasLength(2));
     expect(
       f.state.systemActive && f.state.micActive,
       isTrue,
-      reason: 'both sources must be feeding the shared session',
+      reason: 'both sources must be listening',
     );
     expect(f.state.phase, LiveCaptionsPhase.listening);
     expect(f.captures.every((capture) => !capture.stopped), isTrue);
+    // One stream per source, each with its own sidecar identity: a shared
+    // stream could not attribute a callback and stamped the first source.
+    expect(f.streams, hasLength(2));
+    expect(f.sessionIds, ['system', 'mic']);
+    expect(f.streams.map((s) => s.sessionId), ['system', 'mic']);
 
-    // A second `/live/start` used to answer 409, and the recovery path stopped
-    // the session the first source was already using: the engine was marked
-    // failed and both pollers read the same text, repeating whole paragraphs.
     await f.controller.setSystemEnabled(false);
     await f.flush();
     expect(f.state.systemActive, isFalse, reason: 'system stopped');
     expect(f.state.micActive, isTrue, reason: 'mic still listening');
-    expect(f.streams.single.closed, isFalse, reason: 'session shared');
+    expect(f.streams.first.closed, isTrue, reason: 'system stream released');
+    expect(f.streams.last.closed, isFalse, reason: 'mic stream untouched');
 
     await f.controller.stop();
     await f.flush();
-    expect(f.streams.single.closed, isTrue);
+    expect(f.streams.last.closed, isTrue);
+  });
+
+  test('a mic line is attributed to mic, not to the first source', () async {
+    await f.controller.setMicEnabled(true);
+    await f.start();
+    final system = f.streams.first;
+    final mic = f.streams.last;
+    system.emit('from the speakers');
+    mic.emit('into the microphone');
+    await f.flush();
+    final lines = f.state.session!.lines.where((l) => l.event == null).toList();
+    expect(lines.map((l) => '${l.source.name}:${l.text}'), [
+      'system:from the speakers',
+      'mic:into the microphone',
+    ]);
+    // Partials are tracked per source too.
+    system.partial('speaker partial');
+    mic.partial('mic partial');
+    await f.flush();
+    expect(f.state.partialText[LiveCaptionSource.system], 'speaker partial');
+    expect(f.state.partialText[LiveCaptionSource.mic], 'mic partial');
+  });
+
+  test('a repeated utterance in one source is kept', () async {
+    await f.start();
+    final system = f.streams.single;
+    system.emit('请再说一遍');
+    system.emit('请再说一遍');
+    await f.flush();
+    final lines = f.state.session!.lines
+        .where((l) => l.event == null)
+        .map((l) => l.text)
+        .toList();
+    expect(lines, ['请再说一遍', '请再说一遍']);
   });
 }

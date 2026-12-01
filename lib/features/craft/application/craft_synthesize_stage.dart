@@ -32,18 +32,26 @@ mixin CraftSynthesizeMixin on CraftControllerCore {
   /// pick survives sessions. Defaults to [CraftJobState.synthLanguage]; the
   /// RewriteStage picker passes [CraftJobState.targetLanguage] explicitly
   /// because synthLanguage may still be stale there.
+  ///
+  /// A pick the effective engine cannot honour (an Azure id while the local
+  /// SAPI engine or an OpenAI-compatible endpoint is configured) is dropped
+  /// instead of stored, so Craft never shows or records a voice that will not
+  /// speak. Returns nothing to pick when the engine has no choice at all.
   void setSelectedVoice(String? voice, {String? forLanguage}) {
     prefsHydrationMutated = true;
     final language = forLanguage ?? state.synthLanguage;
+    final catalog = voiceCatalog;
+    final resolved = catalog.acceptsVoice(voice) ? voice : null;
     state = state.copyWith(
-      selectedVoice: voice,
-      clearSelectedVoice: voice == null,
+      selectedVoice: resolved,
+      clearSelectedVoice: resolved == null,
       clearPreview: true,
     );
+    if (!catalog.supportsVoiceSelection) return;
     unawaited(
       ref
           .read(craftPreferencesCtrlProvider.notifier)
-          .setVoice(baseLanguage(language), voice),
+          .setVoice(baseLanguage(language), resolved),
     );
   }
 
@@ -59,10 +67,12 @@ mixin CraftSynthesizeMixin on CraftControllerCore {
 
     try {
       final synthesizer = ref.read(craftSynthesizerProvider);
+      // Resolve at call time: the engine (and therefore which ids it honours)
+      // comes from the AI config, so a Settings change applies to the next run.
       final result = await synthesizer.synthesize(
         text: normalized,
         language: state.synthLanguage,
-        voice: state.selectedVoice,
+        voice: effectiveVoiceFor(state.synthLanguage),
       );
       state = state.copyWith(
         previewAudioBytes: result.audioBytes,

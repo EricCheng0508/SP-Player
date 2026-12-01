@@ -4,6 +4,8 @@ import 'package:enjoy_player/core/json/json_cast.dart';
 
 /// Whisper-style JSON response (keys camelCase after [ApiClient] decode).
 final class AsrResult {
+  static const localWhisperEngine = 'local-faster-whisper';
+
   factory AsrResult.fromJson(Map<String, dynamic> json) {
     final segs = json['segments'] as List<dynamic>?;
     final transcriptionInfo = castJsonObjectOrNull(json['transcriptionInfo']);

@@ -550,15 +550,14 @@ impl AsrInference {
     /// Unlike [`Self::create_buffered_session`] — which encodes incrementally
     /// but reproduces the offline result exactly at `flush` — this trades a
     /// little accuracy for text-while-listening and bounded memory on long
-    /// input.  The session holds this instance's lock until dropped.
+    /// input. The session acquires the shared decoder lock on each decode call.
     pub fn create_stream_session<F: FnMut(crate::StreamUpdate)>(
         &self,
         opts: TranscribeOptions,
         on_update: F,
     ) -> crate::Result<crate::AsrStreamSession<'_, F>> {
         let forced = check_options(&opts)?;
-        let guard = self.lock()?;
-        Ok(crate::AsrStreamSession::new(guard, opts, forced, on_update))
+        crate::AsrStreamSession::new(self, opts, forced, on_update)
     }
 }
 

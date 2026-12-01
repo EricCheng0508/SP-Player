@@ -9,9 +9,10 @@ import 'package:enjoy_player/data/api/api_exception.dart';
 import 'package:enjoy_player/features/ai/application/ai_call_runner.dart';
 import 'package:enjoy_player/features/ai/domain/byok_not_configured_failure.dart';
 import 'package:enjoy_player/features/craft/application/craft_preferences_provider.dart';
-import 'package:enjoy_player/features/craft/domain/azure_voice.dart';
+import 'package:enjoy_player/features/craft/application/craft_voice_provider.dart';
 import 'package:enjoy_player/features/craft/domain/craft_failure.dart';
 import 'package:enjoy_player/features/craft/domain/craft_job_state.dart';
+import 'package:enjoy_player/features/craft/domain/craft_voice.dart';
 
 /// Hydration latch and the shared language / voice helpers every Craft
 /// stage mixin builds on.
@@ -28,20 +29,38 @@ mixin CraftControllerCore on Notifier<CraftJobState> {
   bool sameBaseLanguage(String a, String b) =>
       baseLanguage(a) == baseLanguage(b);
 
-  /// Keep [current] when it belongs to [language]; otherwise fall back to
-  /// the remembered voice for that language, then the catalog default.
+  /// The voice catalog for the TTS engine that will actually synthesize.
+  /// Read (not watched) — controller methods resolve the voice at the moment
+  /// they call the engine, so a Settings change takes effect on the next call.
+  @protected
+  CraftVoiceCatalog get voiceCatalog => ref.read(craftVoiceCatalogProvider);
+
+  /// The voice id that synthesis must receive for [language].
+  ///
+  /// Null when the effective engine picks its own voice (local Windows SAPI);
+  /// a remembered pick the engine cannot honour is replaced by its default
+  /// rather than forwarded — see [CraftVoiceCatalog.effectiveVoice].
+  @protected
+  String? effectiveVoiceFor(String language) => voiceCatalog.effectiveVoice(
+    language: language,
+    selected: state.selectedVoice,
+  );
+
+  /// Keep [current] when the effective engine still offers it for [language];
+  /// otherwise fall back to the remembered pick for that language, then the
+  /// engine default.
+  ///
+  /// Returns null when the engine has no voice choice at all, so Craft never
+  /// records or sends an id the engine ignores.
   @protected
   String? voiceMatchingLanguage(String language, String? current) {
+    final catalog = voiceCatalog;
+    if (!catalog.supportsVoiceSelection) return null;
+    if (catalog.isSelectable(current, language)) return current;
     final base = baseLanguage(language);
-    final voices = voicesForLanguage(base);
-    if (current != null && voices.any((v) => v.id == current)) {
-      return current;
-    }
     final remembered = ref.read(craftPreferencesCtrlProvider).voices[base];
-    if (remembered != null && voices.any((v) => v.id == remembered)) {
-      return remembered;
-    }
-    return defaultVoiceForLanguage(base)?.id;
+    if (catalog.isSelectable(remembered, language)) return remembered;
+    return catalog.defaultVoiceFor(language);
   }
 
   @protected

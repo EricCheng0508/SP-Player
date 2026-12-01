@@ -16,6 +16,11 @@ const double kTranscriptScrollEstimateFactor = 0.85;
 const double kTranscriptComfortStart = 0.30;
 const double kTranscriptComfortEnd = 0.70;
 
+/// Where the echo region's top lands in the viewport: flush under the rail
+/// header on desktop, a little lower on touch devices.
+const double kTranscriptEchoAlignment = 0.0;
+const double kTranscriptEchoAlignmentMobile = 0.18;
+
 bool transcriptTargetInComfortBand({
   required double viewportOffset,
   required double viewportExtent,
@@ -39,10 +44,15 @@ final class TranscriptAutoScrollController {
     required this.context,
     required this.mediaId,
     required this.lineCount,
+    this.listContext,
   });
 
   final bool Function() isMounted;
   final WidgetRef Function() ref;
+
+  /// The scrolling list's own context, used to measure the rows that are
+  /// currently built. Optional so tests can drive the controller headless.
+  final BuildContext? Function()? listContext;
   final BuildContext Function() context;
   final String Function() mediaId;
   final int Function() lineCount;
@@ -100,6 +110,161 @@ final class TranscriptAutoScrollController {
     }
     resumeAutoFollow();
     scheduleScrollIntoView(force: true, ignorePlaying: true);
+  }
+
+  /// Puts the echo region's top at the viewport's top, re-measuring on every
+  /// frame it needs.
+  ///
+  /// The Dictate lens swaps the loop's cue rows for the dictation band, so the
+  /// region — and everything above it — changes height in a frame the lens
+  /// switch never scrolls for. An offset captured before that layout lands is
+  /// stale, and keeping the previous scroll position leaves the exercise frame
+  /// wherever the user had scrolled to. Each step therefore re-reads the
+  /// region's real position after layout and jumps to it, repeating while the
+  /// measurement still moves.
+  void anchorEchoRegionTop({int settleFrames = 8}) {
+    if (!isMounted()) return;
+    final generation = ++_scrollGeneration;
+    followSuspended.value = false;
+    _anchorEchoRegionFrame(generation: generation, remaining: settleFrames);
+  }
+
+  void _anchorEchoRegionFrame({
+    required int generation,
+    required int remaining,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!isMounted() || generation != _scrollGeneration) return;
+      final echo =
+          activeEchoForTranscript(ref().read(echoModeProvider), lineCount()) ??
+          EchoState.inactive;
+      if (!echo.active) return;
+      if (!_positionReady) {
+        if (remaining > 0) {
+          _anchorEchoRegionFrame(
+            generation: generation,
+            remaining: remaining - 1,
+          );
+        }
+        return;
+      }
+      final target = scrollKeyForEcho(echo).currentContext;
+      final renderObject = target?.findRenderObject();
+      final viewport = renderObject == null
+          ? null
+          : RenderAbstractViewport.maybeOf(renderObject);
+      final desired = renderObject is RenderBox && viewport != null
+          ? _offsetToPutAtViewportTop(
+              target: renderObject,
+              viewport: viewport,
+              alignment: isMobilePlatform
+                  ? kTranscriptEchoAlignmentMobile
+                  : kTranscriptEchoAlignment,
+            )
+          : _estimatedOffsetForItem(echo.startLineIndex);
+      if (desired == null) return;
+      if (!_jumpToOffset(desired)) return;
+      if (remaining <= 0) return;
+      _anchorEchoRegionFrame(generation: generation, remaining: remaining - 1);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Scroll offset that puts [target] at [alignment] of [viewport]'s height.
+  ///
+  /// Measured from the two boxes' real painted positions rather than
+  /// [RenderAbstractViewport.getOffsetToReveal], whose sliver offset is the
+  /// value cached at the last layout — stale for exactly one frame after the
+  /// lens switch resizes the rows above the loop.
+  double? _offsetToPutAtViewportTop({
+    required RenderBox target,
+    required RenderAbstractViewport viewport,
+    required double alignment,
+  }) {
+    if (!_positionReady) return null;
+    final position = _scrollController.position;
+    final targetTopInViewport = target
+        .localToGlobal(Offset.zero, ancestor: viewport)
+        .dy;
+    if (!targetTopInViewport.isFinite) return null;
+    final desired =
+        position.pixels +
+        targetTopInViewport -
+        position.viewportDimension * alignment;
+    return desired.clamp(0.0, position.maxScrollExtent);
+  }
+
+  bool _jumpToOffset(double offset) {
+    if (!_positionReady || !offset.isFinite) return false;
+    final position = _scrollController.position;
+    final clamped = offset.clamp(0.0, position.maxScrollExtent);
+    if ((position.pixels - clamped).abs() <= 0.5) return false;
+    _scrollController.jumpTo(clamped);
+    return true;
+  }
+
+  /// Best offset for [itemIndex] while that row is not built yet: measured
+  /// from the rows that are, so a deep list does not fall back to a ratio
+  /// estimate that ignores the real row heights.
+  double? _estimatedOffsetForItem(int itemIndex) {
+    if (!_positionReady || itemIndex < 0) return null;
+    final position = _scrollController.position;
+    final window = _builtItemWindow();
+    if (window != null) {
+      final span = window.last.index - window.first.index;
+      if (span > 0) {
+        final perItem = (window.last.offset - window.first.offset) / span;
+        if (perItem.isFinite && perItem > 0) {
+          return (window.first.offset +
+                  (itemIndex - window.first.index) * perItem)
+              .clamp(0.0, position.maxScrollExtent);
+        }
+      }
+    }
+    final count = lineCount() <= 0 ? 1 : lineCount();
+    return (itemIndex / count * position.maxScrollExtent).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+  }
+
+  ({({int index, double offset}) first, ({int index, double offset}) last})?
+  _builtItemWindow() {
+    final adaptor = _sliverAdaptor();
+    if (adaptor == null) return null;
+    final first = _builtItem(adaptor, adaptor.firstChild);
+    final last = _builtItem(adaptor, adaptor.lastChild);
+    if (first == null || last == null) return null;
+    return (first: first, last: last);
+  }
+
+  ({int index, double offset})? _builtItem(
+    RenderSliverMultiBoxAdaptor adaptor,
+    RenderBox? child,
+  ) {
+    if (child == null) return null;
+    final index = adaptor.indexOf(child);
+    final parentData = child.parentData;
+    if (index < 0 || parentData is! SliverMultiBoxAdaptorParentData) {
+      return null;
+    }
+    final offset = parentData.layoutOffset;
+    if (offset == null || !offset.isFinite) return null;
+    return (index: index, offset: offset);
+  }
+
+  RenderSliverMultiBoxAdaptor? _sliverAdaptor() {
+    final root = listContext?.call()?.findRenderObject();
+    return root == null ? null : _findAdaptor(root);
+  }
+
+  RenderSliverMultiBoxAdaptor? _findAdaptor(RenderObject node) {
+    if (node is RenderSliverMultiBoxAdaptor) return node;
+    RenderSliverMultiBoxAdaptor? found;
+    node.visitChildren((child) {
+      found ??= _findAdaptor(child);
+    });
+    return found;
   }
 
   GlobalKey scrollKeyForEcho(EchoState echo) {
@@ -278,7 +443,9 @@ final class TranscriptAutoScrollController {
       _ensureTargetVisible(
         scrollKeyForEcho(echo),
         estimateLineIndex: echo.startLineIndex,
-        alignment: isMobilePlatform ? 0.18 : 0.0,
+        alignment: isMobilePlatform
+            ? kTranscriptEchoAlignmentMobile
+            : kTranscriptEchoAlignment,
         duration: duration,
         generation: generation,
         force: force,

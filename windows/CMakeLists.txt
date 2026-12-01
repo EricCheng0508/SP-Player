@@ -79,6 +79,8 @@ target_link_libraries(sp_audio_capture PRIVATE ole32)
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
+include(media_kit_frame_handoff.cmake)
+sp_patch_media_kit_frame_handoff(media_kit_video_plugin)
 
 
 # === Installation ===

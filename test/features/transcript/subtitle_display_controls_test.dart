@@ -4,10 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:enjoy_player/core/application/app_preferences_provider.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/features/player/application/caption_overlay_settings.dart';
-import 'package:enjoy_player/features/transcript/application/dictate_hint_visibility.dart';
 import 'package:enjoy_player/features/transcript/application/subtitle_translation_visibility.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
-import 'package:enjoy_player/features/transcript/presentation/dictate_hint_pill.dart';
 import 'package:enjoy_player/features/transcript/presentation/subtitle_display_controls.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
@@ -89,7 +87,7 @@ void main() {
     },
   );
   testWidgets(
-    'language controls toggle and dictation hint can close and restore',
+    'the 文 glyph toggles the list and the panel offers no dictation hint',
     (tester) async {
       final container = ProviderContainer(
         overrides: [
@@ -111,16 +109,12 @@ void main() {
               colorScheme: scheme,
               extensions: [EnjoyThemeTokens.build(scheme)],
             ),
-            home: Scaffold(
-              body: Consumer(
-                builder: (context, ref, _) => Column(
-                  children: [
-                    const SubtitleDisplayControls(),
-                    if (ref.watch(dictateHintVisibleProvider))
-                      const DictateHintPill(),
-                    const Expanded(child: Text('cue body')),
-                  ],
-                ),
+            home: const Scaffold(
+              body: Column(
+                children: [
+                  SubtitleDisplayControls(),
+                  Expanded(child: Text('cue body')),
+                ],
               ),
             ),
           ),
@@ -128,22 +122,60 @@ void main() {
       );
       await tester.pumpAndSettle();
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      await tester.tap(find.text(l10n.subtitlesCaptionModeOriginal));
+
+      expect(
+        find.byTooltip(l10n.playerDictationShowHint),
+        findsNothing,
+        reason: 'the dictation hint affordance is gone for good',
+      );
+      expect(find.byType(SubtitleTranslationToggle), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('cue body')).dy,
+        0,
+        reason: 'no action row means no reserved toolbar space',
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: ThemeData(
+              colorScheme: scheme,
+              extensions: [EnjoyThemeTokens.build(scheme)],
+            ),
+            home: const Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: SubtitleTranslationToggle(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(container.read(subtitleTranslationVisibleProvider), isFalse);
-      await tester.tap(find.text(l10n.subtitlesCaptionModeBoth));
+      final toggle = find.byKey(
+        const ValueKey('subtitle-rail-toggle-translation'),
+      );
+      expect(toggle, findsOneWidget);
+      expect(find.text('文'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('文')),
+        tester.getCenter(toggle),
+        reason: 'the glyph is the whole toggle, centred in its pill',
+      );
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(container.read(subtitleTranslationVisibleProvider), isTrue);
-      await tester.tap(find.byTooltip(l10n.playerDictationCloseHint));
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(find.byType(DictateHintPill), findsNothing);
-      await tester.tap(find.byTooltip(l10n.playerDictationShowHint));
-      await tester.pumpAndSettle();
-      expect(find.byType(DictateHintPill), findsOneWidget);
-      expect(
-        tester.getBottomLeft(find.byType(DictateHintPill)).dy,
-        lessThanOrEqualTo(tester.getTopLeft(find.text('cue body')).dy),
-      );
+      expect(container.read(subtitleTranslationVisibleProvider), isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

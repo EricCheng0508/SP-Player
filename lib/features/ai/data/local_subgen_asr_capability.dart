@@ -67,7 +67,14 @@ final class LocalSubgenAsrCapability
             ? null
             : workerLanguageBase(request.language!),
         prompt: request.prompt,
-        // 逐句 segments 需要 verbose_json(本地服务原生支持)。
+        // `verbose_json` is what the service actually honours: it returns
+        // `{text, language, duration, model, segments:[{id,start,end,text}]}`.
+        // Verified against the shipped `sp-asr-server` (faster-whisper
+        // large-v3-turbo, CUDA): segments carry NO `words` array, and asking
+        // for one (`timestamp_granularities[]=word`, `word_timestamps=true`)
+        // changes nothing. So the transcript is built from VAD-region cues
+        // only, and `buildAsrTranscriptLines` must segment them without word
+        // timings — see `_splitIntoCueAtoms` there.
         responseFormat: 'verbose_json',
         client: _httpClient,
       );
@@ -87,6 +94,6 @@ final class LocalSubgenAsrCapability
       'transcribe done in ${watch.elapsedMilliseconds}ms '
       'segments=${segments is List ? segments.length : '?'}',
     );
-    return AsrResult.fromJson(map);
+    return AsrResult.fromJson({...map, 'engine': AsrResult.localWhisperEngine});
   }
 }

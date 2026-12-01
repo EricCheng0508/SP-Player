@@ -20,13 +20,14 @@ import 'package:enjoy_player/features/player/presentation/widgets/player_dock_pr
     show formatRateCore;
 import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_playback_rate.dart'
     show kPlaybackRatePresets, playbackRatesEqual;
+import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_popup_host.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 const double kMenuItemHeight = 40;
 
 /// Single-flight state for the anchored hover menu: only one instance shows
 /// at a time, and the previous one is closed when a new one opens.
-OverlayPortalController? _activeRateMenu;
+TransportPopupEntry? _activeRateMenu;
 void Function()? _activeRateMenuCloser;
 
 /// Anchored rate menu host for desktop speed controls: the menu shows while
@@ -34,7 +35,15 @@ void Function()? _activeRateMenuCloser;
 /// volume slider), click pins it open, click outside dismisses. Unlike the
 /// old PopupRoute version there is NO modal barrier — the barrier blocked
 /// hit-testing below and made the anchor's MouseRegion flap open/close every
-/// time the pointer moved ("menu keeps jumping").
+/// time the pointer moved ("menu keeps jumping"), and no surface parking is
+/// requested: the panel is a plain Flutter layer, and parking would blank the
+/// video for as long as the menu is up (ADR-0066). The panel therefore mounts
+/// into the shell's [TransportPopupHost] — the top layer of the `RootShell`
+/// stack, above the permanent `PlayerSurfaceHost` — so it paints above the
+/// video; `OverlayPortal`'s `rootOverlay` location could not do this (behind
+/// the route `LookupBoundary` it resolves to the shell navigator's own
+/// overlay, below the surface, leaving only the part of the panel outside the
+/// video rect visible over the dock).
 ///
 /// Wrap the speed control ([child]) with this; the child may keep its own
 /// tap handler calling [showPlaybackRatePicker], which becomes a no-op while
@@ -50,8 +59,10 @@ class RateMenuHoverRegion extends ConsumerStatefulWidget {
 }
 
 class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
-  final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
+  late final TransportPopupEntry _popup = TransportPopupEntry(
+    builder: _buildMenu,
+  );
   Timer? _hideTimer;
   bool _hovering = false;
   bool _pinned = false;
@@ -79,24 +90,26 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
       if (visible) {
         _cancelExitTimer();
         if (!_visible) setState(() => _visible = true);
-        if (!_portal.isShowing) {
-          if (_activeRateMenu != null && !identical(_activeRateMenu, _portal)) {
+        if (_popup.isShowing) {
+          _popup.refresh();
+        } else {
+          if (_activeRateMenu != null && !identical(_activeRateMenu, _popup)) {
             _activeRateMenuCloser?.call();
           }
-          _activeRateMenu = _portal;
+          _activeRateMenu = _popup;
           _activeRateMenuCloser = _hideNow;
-          _portal.show();
+          _popup.show(context);
         }
-      } else if (_portal.isShowing) {
+      } else if (_popup.isShowing) {
         if (_visible) setState(() => _visible = false);
-        if (identical(_activeRateMenu, _portal)) {
+        if (identical(_activeRateMenu, _popup)) {
           _activeRateMenu = null;
           _activeRateMenuCloser = null;
         }
         _exitTimer?.cancel();
         _exitTimer = Timer(_fade, () {
           if (!mounted || _visible) return;
-          _portal.hide();
+          _popup.hide();
         });
       }
     });
@@ -140,28 +153,31 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
   void dispose() {
     _cancelHideTimer();
     _cancelExitTimer();
-    if (identical(_activeRateMenu, _portal)) {
+    if (identical(_activeRateMenu, _popup)) {
       _activeRateMenu = null;
       _activeRateMenuCloser = null;
     }
+    _popup.hide();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return OverlayPortal(
-      controller: _portal,
-      overlayChildBuilder: (overlayCtx) {
-        // Over the OS-fullscreen video the menu joins the dark translucent
-        // chrome family (same as the fullscreen transport bar); in the
-        // windowed dock it is paper.
-        final dark = ref.read(windowFullscreenProvider);
-        final panel = CompositedTransformFollower(
-          link: _link,
-          showWhenUnlinked: false,
-          targetAnchor: Alignment.topRight,
-          followerAnchor: Alignment.bottomRight,
-          offset: const Offset(0, -6),
+  Widget _buildMenu(BuildContext overlayCtx) {
+    // Over the OS-fullscreen video the menu joins the dark translucent
+    // chrome family (same as the fullscreen transport bar); in the
+    // windowed dock it is paper.
+    final dark = ref.read(windowFullscreenProvider);
+    final panel = CompositedTransformFollower(
+      link: _link,
+      showWhenUnlinked: false,
+      targetAnchor: Alignment.topRight,
+      followerAnchor: Alignment.bottomRight,
+      offset: const Offset(0, -6),
+      child: IgnorePointer(
+        ignoring: !_visible,
+        child: AnimatedOpacity(
+          opacity: _visible ? 1 : 0,
+          duration: _fade,
+          curve: EnjoyThemeTokens.ease,
           child: _RateMenuPanel(
             dark: dark,
             rate: ref.read(playerPreferencesCtrlProvider).playbackRate,
@@ -175,41 +191,38 @@ class _RateMenuHoverRegionState extends ConsumerState<RateMenuHoverRegion> {
               _hideNow();
             },
           ),
-        );
-        return Stack(
-          children: [
-            if (_pinned)
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: _dismissPinned,
-                ),
-              ),
-            IgnorePointer(
-              ignoring: !_visible,
-              child: AnimatedOpacity(
-                opacity: _visible ? 1 : 0,
-                duration: _fade,
-                curve: EnjoyThemeTokens.ease,
-                child: panel,
-              ),
+        ),
+      ),
+    );
+    return Stack(
+      children: [
+        const SizedBox.expand(),
+        if (_pinned)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismissPinned,
             ),
-          ],
-        );
-      },
-      child: CompositedTransformTarget(
-        link: _link,
-        child: MouseRegion(
-          onEnter: (_) => _onPointerInside(true),
-          onExit: (_) => _onPointerInside(false),
-          // Click the control to pin/unpin. Translucent so the inner press
-          // ripple still plays; the inner onTap's [showPlaybackRatePicker]
-          // no-ops while the menu is open.
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (_) => _togglePin(),
-            child: widget.child,
           ),
+        panel,
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _link,
+      child: MouseRegion(
+        onEnter: (_) => _onPointerInside(true),
+        onExit: (_) => _onPointerInside(false),
+        // Click the control to pin/unpin. Translucent so the inner press
+        // ripple still plays; the inner onTap's [showPlaybackRatePicker]
+        // no-ops while the menu is open.
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _togglePin(),
+          child: widget.child,
         ),
       ),
     );

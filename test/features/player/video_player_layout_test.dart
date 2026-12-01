@@ -115,11 +115,28 @@ void main() {
 
   for (final (height, shouldGrow) in [(900.0, false), (550.0, true)]) {
     testWidgets(
-      'Desktop video entry ${shouldGrow ? 'grows a short window once' : 'keeps a tall window'}',
+      'Desktop video entry ${shouldGrow ? 'grows' : 'shrinks'} the window once',
       (tester) async {
         const channel = MethodChannel('window_manager');
         final messenger = tester.binding.defaultBinaryMessenger;
         final requestedHeights = <double>[];
+        const screen = MethodChannel(
+          'dev.leanflutter.plugins/screen_retriever',
+        );
+        messenger.setMockMethodCallHandler(screen, (call) async {
+          expect(call.method, 'getAllDisplays');
+          return {
+            'displays': [
+              {
+                'id': 'test',
+                'size': {'width': 1920.0, 'height': 1080.0},
+                'visibleSize': {'width': 1920.0, 'height': 720.0},
+                'visiblePosition': {'dx': 0.0, 'dy': 0.0},
+              },
+            ],
+          };
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(screen, null));
         messenger.setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
             case 'isMaximized':
@@ -156,10 +173,11 @@ void main() {
         final layout = tester.getRect(find.byType(VideoPlayerLayout));
         expect(stage.top, closeTo(layout.top, 0.01));
         expect(stage.bottom, closeTo(layout.bottom, 0.01));
+        expect(requestedHeights.single, lessThanOrEqualTo(720));
         if (shouldGrow) {
           expect(requestedHeights.single, greaterThan(height));
         } else {
-          expect(requestedHeights, isEmpty);
+          expect(requestedHeights.single, lessThan(height));
         }
       },
       variant: const TargetPlatformVariant({TargetPlatform.windows}),

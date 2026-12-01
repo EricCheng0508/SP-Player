@@ -13,6 +13,7 @@ import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/features/player/application/player_engine_constants.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/application/player_engine_rev.dart';
+import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/features/player/application/player_surface_registry.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_stage_resolver.dart';
 
@@ -73,6 +74,7 @@ class PlayerSurfaceHost extends ConsumerWidget {
         // correctly covered by overlays; parking them blanks the video for
         // the lifetime of every popup (ADR-0066 scope note on the engine).
         (engine?.overlaysNeedSurfaceParking ?? true);
+    if (ref.watch(playerPipShownProvider)) return const SizedBox.shrink();
     final registry = ref.watch(playerSurfaceRegistryProvider);
     final attachment = (forcePark || parkForOverlay) ? null : registry;
     if (engine == null) {
@@ -184,13 +186,21 @@ class _EngineSurfaceState extends State<_EngineSurface> {
         : Offset(-size.width - widget.parkClearancePx, 0);
 
     const textureAspect = kVideoControllerWidth / kVideoControllerHeight;
-    final aspect = widget.videoAspect ?? textureAspect;
-    final fitHeight = attachment?.fitVideoHeight == true;
-    final textureHeight = fitHeight
-        ? size.height *
-              math.max(1.0, aspect.isFinite ? aspect / textureAspect : 1.0)
+    final reported = widget.videoAspect;
+    final aspect = reported != null && reported.isFinite && reported > 0
+        ? reported
+        : textureAspect;
+    final fitPicture = attachment?.fitVideoHeight == true;
+    final pictureWidth = fitPicture
+        ? math.min(size.width, size.height * aspect)
+        : size.width;
+    final pictureHeight = fitPicture ? pictureWidth / aspect : size.height;
+    final textureHeight = fitPicture
+        ? math.max(pictureHeight, pictureWidth / textureAspect)
         : size.height;
-    final textureWidth = fitHeight ? textureHeight * textureAspect : size.width;
+    final textureWidth = fitPicture
+        ? textureHeight * textureAspect
+        : size.width;
     Widget stageFor(double w, double h) {
       if (w <= 0 || h <= 0) return const SizedBox.shrink();
       return widget.stageBuilder(engine, maxWidth: w, maxHeight: h);
@@ -213,13 +223,19 @@ class _EngineSurfaceState extends State<_EngineSurface> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  ClipRect(
-                    child: OverflowBox(
-                      minWidth: textureWidth,
-                      maxWidth: textureWidth,
-                      minHeight: textureHeight,
-                      maxHeight: textureHeight,
-                      child: stageFor(textureWidth, textureHeight),
+                  Center(
+                    child: SizedBox(
+                      width: pictureWidth,
+                      height: pictureHeight,
+                      child: ClipRect(
+                        child: OverflowBox(
+                          minWidth: textureWidth,
+                          maxWidth: textureWidth,
+                          minHeight: textureHeight,
+                          maxHeight: textureHeight,
+                          child: stageFor(textureWidth, textureHeight),
+                        ),
+                      ),
                     ),
                   ),
                   if (attachment?.overlayBuilder != null)

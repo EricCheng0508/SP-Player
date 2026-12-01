@@ -9,9 +9,14 @@
 ///    Afterwards [minLineDurationMs] extends each too-short line's end
 ///    into the gap before the next line (never past it, never shortening,
 ///    never moving the next line's start); the last line is left as-is.
-/// 2. **Segment-level** fallback when no words are present — coalesce
-///    adjacent short segments until `minLineDurationMs` or a terminator
-///    or `maxLineDurationMs`.
+/// 2. **Segment-level** when the segments carry no words (the local
+///    faster-whisper service: one `{start, end, text}` per VAD region and no
+///    word timings at all) — a segment that exceeds the line budget is first
+///    split at a boundary its own text provides (clause punctuation, then a
+///    likely speaker turn, then the nearest word gap), then the pieces are
+///    coalesced until the char/duration budget, a terminator, or a meaningful
+///    gap (`pauseThresholdMs`) is reached. Splitting never edits the text and
+///    never moves a timestamp outside the original segment span.
 /// 3. **Plain-text** fallback when no timings are available — distribute
 ///    evenly across [mediaDurationMs] with one line per terminator or
 ///    `maxLineChars`.
@@ -33,10 +38,42 @@ final Set<int> _terminatorCodeUnits = _sentenceTerminators
     .map((t) => t.codeUnitAt(0))
     .toSet();
 
+/// Clause punctuation — a natural place to break a segment that runs past the
+/// line budget but carries no sentence terminator ("…, but the…").
+const _clausePunctuation = <String>{',', ';', ':', '—', '，', '；', '：', '、'};
+
+final Set<int> _clauseCodeUnits = _clausePunctuation
+    .map((t) => t.codeUnitAt(0))
+    .toSet();
+
 const int _kDefaultMinLineDurationMs = 800;
 const int _kDefaultMaxLineDurationMs = 6000;
 const int _kDefaultMaxLineChars = 140;
 const int _kDefaultPauseThresholdMs = 350;
+
+/// Hard ceiling for a word-less (segment-level) line, applied on top of
+/// `maxLineChars`.
+///
+/// Two ~42-character subtitle rows is what the player renders without
+/// shrinking the type, and it is the budget the local transcription sidecar
+/// already aims at for its own cues. Only the segment path is clamped: word
+/// timings let the word path break on real pauses instead, so a caller asking
+/// for a wider budget there still gets it.
+const int _kSegmentLineCharBudget = 84;
+
+/// Shortest token run worth splitting. Below this the text offers no boundary
+/// that can be trusted, and the cue is left exactly as the recognizer made it.
+const int _kMinSplitTokens = 4;
+
+/// Shortest piece a split may leave on either side. A cut that produces a
+/// two-word stub reads worse than the long cue it replaced.
+const int _kMinSplitChars = 12;
+
+/// Generous spoken-span bound: [chars] characters never take longer than
+/// `_kPlausibleMsBase + _kPlausibleMsPerChar * chars` to say. Used only to
+/// decide whether a reported cue duration carries pause information at all.
+const int _kPlausibleMsBase = 400;
+const int _kPlausibleMsPerChar = 120;
 
 List<TranscriptLine> buildAsrTranscriptLines({
   required AsrResult result,
@@ -74,9 +111,11 @@ List<TranscriptLine> buildAsrTranscriptLines({
       );
     }
     return _groupFromSegments(
+      localWhisper: result.engine == AsrResult.localWhisperEngine,
       segments: segments,
       maxLineDurationMs: maxLineDurationMs,
       maxLineChars: maxLineChars,
+      pauseThresholdMs: pauseThresholdMs,
     );
   }
 
@@ -166,50 +205,224 @@ List<TranscriptLine> _groupFromWords({
 }
 
 List<TranscriptLine> _groupFromSegments({
+  required bool localWhisper,
   required List<AsrSegment> segments,
   required int maxLineDurationMs,
   required int maxLineChars,
+  required int pauseThresholdMs,
 }) {
-  final lines = <_Line>[];
-  _Line? current;
-  var currentTextLength = 0;
+  final charBudget = !localWhisper || maxLineChars < _kSegmentLineCharBudget
+      ? maxLineChars
+      : _kSegmentLineCharBudget;
+  final atoms = <_Word>[];
   for (final seg in segments) {
-    final startMs = (seg.start * 1000).round();
-    final endMs = (seg.end * 1000).round();
     final segText = seg.text.trim();
     if (segText.isEmpty) continue;
-
-    if (current == null) {
-      current = _Line(
-        words: <_Word>[_Word(text: segText, startMs: startMs, endMs: endMs)],
-      );
-      currentTextLength = segText.length;
+    final startMs = (seg.start * 1000).round();
+    final endMs = (seg.end * 1000).round();
+    if (!localWhisper) {
+      atoms.add(_Word(text: segText, startMs: startMs, endMs: endMs));
       continue;
     }
+    _splitIntoCueAtoms(
+      text: segText,
+      startMs: startMs,
+      endMs: endMs > startMs ? endMs : startMs,
+      maxLineChars: charBudget,
+      maxLineDurationMs: maxLineDurationMs,
+      out: atoms,
+    );
+  }
+  if (atoms.isEmpty) return const <TranscriptLine>[];
 
-    final candidateDuration = endMs - current.words.first.startMs;
-    final candidateTextLength = currentTextLength + 1 + segText.length;
+  final lines = <_Line>[];
+  var current = _Line(words: <_Word>[atoms.first]);
+  var currentTextLength = atoms.first.text.length;
+  for (var i = 1; i < atoms.length; i++) {
+    final next = atoms[i];
+    final gapMs = next.startMs - current.words.last.endMs;
+    final candidateDuration = next.endMs - current.words.first.startMs;
+    final candidateTextLength = currentTextLength + 1 + next.text.length;
 
     final shouldBreak =
         _endsWithTerminator(current.words.last.text) ||
-        candidateDuration >= maxLineDurationMs ||
-        candidateTextLength > maxLineChars;
+        (localWhisper &&
+            (gapMs > pauseThresholdMs ||
+                current.words.last.text.endsWith('…'))) ||
+        (localWhisper
+            ? candidateDuration > maxLineDurationMs
+            : candidateDuration >= maxLineDurationMs) ||
+        candidateTextLength > charBudget;
 
     if (shouldBreak) {
       lines.add(current);
-      current = _Line(
-        words: <_Word>[_Word(text: segText, startMs: startMs, endMs: endMs)],
-      );
-      currentTextLength = segText.length;
+      current = _Line(words: <_Word>[next]);
+      currentTextLength = next.text.length;
     } else {
-      current.words.add(_Word(text: segText, startMs: startMs, endMs: endMs));
+      current.words.add(next);
       currentTextLength = candidateTextLength;
     }
   }
-  if (current != null) lines.add(current);
+  lines.add(current);
 
   return lines.map(_lineToTranscriptLine).toList(growable: false);
 }
+
+/// Splits one word-less segment into readable pieces, appending them in
+/// reading order.
+///
+/// The recognizer's text survives verbatim — the same tokens in the same order,
+/// joined by single spaces. No punctuation is invented, and a split time is
+/// only ever interpolated *inside* `[startMs, endMs]`, so a piece can never
+/// claim speech its segment did not cover.
+///
+/// A split needs one of two things: the text overflowing [maxLineChars], or a
+/// span longer than [maxLineDurationMs] whose timing is plausible for the text
+/// it carries. Duration alone is not evidence of a boundary — a degraded
+/// recognizer chunk can cover 60 s with 120 characters, and cutting that by
+/// time would chop one sentence into a dozen two-word cues. An implausible
+/// span is treated as untimed: only clause punctuation — the one boundary the
+/// text states explicitly — may cut it.
+void _splitIntoCueAtoms({
+  required String text,
+  required int startMs,
+  required int endMs,
+  required int maxLineChars,
+  required int maxLineDurationMs,
+  required List<_Word> out,
+}) {
+  final pending = <_Word>[_Word(text: text, startMs: startMs, endMs: endMs)];
+  while (pending.isNotEmpty) {
+    final atom = pending.removeLast();
+    final overChars = atom.text.length > maxLineChars;
+    final overTime = atom.endMs - atom.startMs > maxLineDurationMs;
+    if (!overChars && !overTime) {
+      out.add(atom);
+      continue;
+    }
+    // Only single spaces are split on, so the tokens always rejoin into the
+    // exact text the recognizer produced — no character is added, dropped, or
+    // re-spaced. Any other whitespace shape is left untouched.
+    if (atom.text.contains(RegExp(r'\s{2,}|^\s|\s$'))) {
+      out.add(atom);
+      continue;
+    }
+    final tokens = atom.text.split(' ');
+    if (tokens.length < _kMinSplitTokens || atom.endMs - atom.startMs < 2) {
+      // One long token, or a span with no room to interpolate into: leave the
+      // recognizer's cue untouched rather than guess a boundary.
+      out.add(atom);
+      continue;
+    }
+    final trustworthyTime = _isPlausibleSpanMs(
+      atom.endMs - atom.startMs,
+      atom.text.length,
+    );
+    // With the text inside budget, only a plausible over-long span — or a real
+    // textual boundary — justifies a cut. The nearest-word-gap tier is the one
+    // thing withheld, so an implausible chunk is never sliced by wall clock.
+    final cut = _preferredSplitIndex(
+      tokens,
+      requireBoundary: !overChars && !trustworthyTime,
+    );
+    if (cut == null) {
+      out.add(atom);
+      continue;
+    }
+    final head = tokens.sublist(0, cut + 1).join(' ');
+    final tail = tokens.sublist(cut + 1).join(' ');
+    final span = atom.endMs - atom.startMs;
+    final midMs =
+        (atom.startMs + span * head.length / (head.length + tail.length))
+            .round()
+            .clamp(atom.startMs + 1, atom.endMs - 1);
+    // Push the tail first so the head — and anything it splits into — is
+    // emitted before it.
+    pending.add(_Word(text: tail, startMs: midMs, endMs: atom.endMs));
+    pending.add(_Word(text: head, startMs: atom.startMs, endMs: midMs));
+  }
+}
+
+/// Last token index of the first half, or null when no usable cut exists.
+///
+/// Candidates are ranked by tier first — clause punctuation, then a likely
+/// speaker turn, then a plain word gap — and by distance to the character
+/// midpoint second. Cuts that would leave a stub shorter than
+/// [_kMinSplitChars] on either side are dropped before ranking, so a lopsided
+/// split can never win over a balanced one. With [requireBoundary] only clause
+/// punctuation is accepted: a capitalised word is too often a proper noun
+/// ("… a nice Christian lady") to justify a cut on its own, and nothing in this
+/// pipeline does speaker diarization.
+int? _preferredSplitIndex(
+  List<String> tokens, {
+  required bool requireBoundary,
+}) {
+  if (tokens.length < _kMinSplitTokens) return null;
+  var total = 0;
+  for (var i = 0; i < tokens.length; i++) {
+    total += tokens[i].length + (i == 0 ? 0 : 1);
+  }
+  final target = total / 2;
+
+  int? bestIndex;
+  var bestTier = 3;
+  var bestDistance = double.infinity;
+  var prefix = 0;
+  for (var i = 0; i < tokens.length - 1; i++) {
+    prefix += tokens[i].length + (i == 0 ? 0 : 1);
+    final tailChars = total - prefix - 1;
+    if (prefix < _kMinSplitChars || tailChars < _kMinSplitChars) continue;
+    final int tier;
+    if (_endsWithAny(tokens[i], _clauseCodeUnits)) {
+      tier = 0;
+    } else if (_looksLikeTurnBoundary(tokens[i], tokens[i + 1])) {
+      tier = 1;
+    } else {
+      tier = 2;
+    }
+    if (requireBoundary && tier != 0) continue;
+    final distance = (prefix - target).abs();
+    if (tier < bestTier || (tier == bestTier && distance < bestDistance)) {
+      bestTier = tier;
+      bestDistance = distance;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
+/// True when [previous] closes a spoken clause and [next] opens a new one —
+/// the shape a merged two-speaker region leaves behind ("… the bathroom" +
+/// "Sure thing, Jesus").
+///
+/// Deliberately narrow: at least two letters on both sides, lowercase then
+/// uppercase. It cannot tell a turn from a proper noun, so callers may only
+/// use it to choose among candidate cut points.
+bool _looksLikeTurnBoundary(String previous, String next) {
+  if (previous.length < 2 || next.isEmpty) return false;
+  final last = previous.codeUnitAt(previous.length - 1);
+  final first = next.codeUnitAt(0);
+  final endsLower = last >= 0x61 && last <= 0x7A;
+  final startsUpper = first >= 0x41 && first <= 0x5A;
+  return endsLower && startsUpper;
+}
+
+bool _endsWithAny(String text, Set<int> codeUnits) {
+  final trimmed = text.trimRight();
+  if (trimmed.isEmpty) return false;
+  return codeUnits.contains(trimmed.codeUnitAt(trimmed.length - 1));
+}
+
+/// Whether [spanMs] is short enough that [chars] characters could plausibly
+/// fill it.
+///
+/// The bound is deliberately generous — 120 ms per character is slower than
+/// natural speech — so it only rejects timings that cannot be real, such as a
+/// degraded recognizer chunk reporting 60 s for a 120-character line. Those
+/// spans carry no usable pause information, so callers must not derive a split
+/// time from them.
+bool _isPlausibleSpanMs(int spanMs, int chars) =>
+    spanMs <= _kPlausibleMsBase + _kPlausibleMsPerChar * chars;
 
 List<TranscriptLine> _distributePlainText({
   required String text,

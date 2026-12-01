@@ -16,7 +16,29 @@ const int _kWarmupPasses = 5;
 const int _kSamplesPerRound = 10;
 const int _kRounds = 3;
 
-const _legacySentenceTerminators = <String>{'.', '?', '!', '。', '？', '！'};
+const _legacySentenceTerminators = <String>{'.', '?', '!', '。', '？', '！', '…'};
+
+const _legacyClausePunctuation = <String>{
+  ',',
+  ';',
+  ':',
+  '—',
+  '，',
+  '；',
+  '：',
+  '、',
+};
+
+final Set<int> _kLegacyClausePunctuation = _legacyClausePunctuation
+    .map((t) => t.codeUnitAt(0))
+    .toSet();
+
+/// Mirrors `_kSegmentLineCharBudget` in the builder under test.
+const int _kLegacySegmentLineCharBudget = 84;
+const int _kLegacyMinSplitTokens = 4;
+const int _kLegacyMinSplitChars = 12;
+const int _kLegacyPlausibleMsBase = 400;
+const int _kLegacyPlausibleMsPerChar = 120;
 
 bool _legacyEndsWithTerminator(String s) {
   if (s.isEmpty) return false;
@@ -97,6 +119,7 @@ List<TranscriptLine> _legacyBuildAsrTranscriptLines({
       segments: segments,
       maxLineDurationMs: maxLineDurationMs,
       maxLineChars: maxLineChars,
+      pauseThresholdMs: pauseThresholdMs,
     );
   }
 
@@ -182,57 +205,168 @@ List<TranscriptLine> _legacyGroupFromWords({
   return lines.map(_legacyLineToTranscriptLine).toList(growable: false);
 }
 
+/// Reference implementation of the segment path, kept structurally simple so
+/// the incremental production version can be checked against it.
+///
+/// Mirrors `_groupFromSegments` + `_splitIntoCueAtoms` in
+/// `asr_timeline_builder.dart`: split each word-less segment that overflows the
+/// cue budget, then coalesce the pieces.
 List<TranscriptLine> _legacyGroupFromSegments({
   required List<AsrSegment> segments,
   required int maxLineDurationMs,
   required int maxLineChars,
+  required int pauseThresholdMs,
 }) {
-  final lines = <_LegacyLine>[];
-  _LegacyLine? current;
+  final charBudget = maxLineChars < _kLegacySegmentLineCharBudget
+      ? maxLineChars
+      : _kLegacySegmentLineCharBudget;
+  final atoms = <_LegacyWord>[];
   for (final seg in segments) {
-    final startMs = (seg.start * 1000).round();
-    final endMs = (seg.end * 1000).round();
     final segText = seg.text.trim();
     if (segText.isEmpty) continue;
-
-    if (current == null) {
-      current = _LegacyLine(
-        words: <_LegacyWord>[
-          _LegacyWord(text: segText, startMs: startMs, endMs: endMs),
-        ],
-      );
-      continue;
-    }
-
-    final candidate = _LegacyLine(
-      words: <_LegacyWord>[
-        ...current.words,
-        _LegacyWord(text: segText, startMs: startMs, endMs: endMs),
-      ],
+    final startMs = (seg.start * 1000).round();
+    final endMs = (seg.end * 1000).round();
+    atoms.addAll(
+      _legacySplitIntoCueAtoms(
+        text: segText,
+        startMs: startMs,
+        endMs: endMs > startMs ? endMs : startMs,
+        maxLineChars: charBudget,
+        maxLineDurationMs: maxLineDurationMs,
+      ),
     );
-    final candidateDuration =
-        candidate.words.last.endMs - candidate.words.first.startMs;
-    final candidateText = candidate.text;
+  }
+  if (atoms.isEmpty) return const <TranscriptLine>[];
+
+  final lines = <_LegacyLine>[];
+  var current = _LegacyLine(words: <_LegacyWord>[atoms.first]);
+  var currentTextLength = atoms.first.text.length;
+  for (var i = 1; i < atoms.length; i++) {
+    final next = atoms[i];
+    final gapMs = next.startMs - current.words.last.endMs;
+    final candidateDuration = next.endMs - current.words.first.startMs;
+    final candidateTextLength = currentTextLength + 1 + next.text.length;
 
     final shouldBreak =
-        _legacyEndsWithTerminator(current.text) ||
-        candidateDuration >= maxLineDurationMs ||
-        candidateText.length > maxLineChars;
+        _legacyEndsWithTerminator(current.words.last.text) ||
+        gapMs > pauseThresholdMs ||
+        candidateDuration > maxLineDurationMs ||
+        candidateTextLength > charBudget;
 
     if (shouldBreak) {
       lines.add(current);
-      current = _LegacyLine(
-        words: <_LegacyWord>[
-          _LegacyWord(text: segText, startMs: startMs, endMs: endMs),
-        ],
-      );
+      current = _LegacyLine(words: <_LegacyWord>[next]);
+      currentTextLength = next.text.length;
     } else {
-      current = candidate;
+      current.words.add(next);
+      currentTextLength = candidateTextLength;
     }
   }
-  if (current != null) lines.add(current);
+  lines.add(current);
 
   return lines.map(_legacyLineToTranscriptLine).toList(growable: false);
+}
+
+List<_LegacyWord> _legacySplitIntoCueAtoms({
+  required String text,
+  required int startMs,
+  required int endMs,
+  required int maxLineChars,
+  required int maxLineDurationMs,
+}) {
+  final out = <_LegacyWord>[];
+  final pending = <_LegacyWord>[
+    _LegacyWord(text: text, startMs: startMs, endMs: endMs),
+  ];
+  while (pending.isNotEmpty) {
+    final atom = pending.removeLast();
+    final overChars = atom.text.length > maxLineChars;
+    final overTime = atom.endMs - atom.startMs > maxLineDurationMs;
+    if (!overChars && !overTime) {
+      out.add(atom);
+      continue;
+    }
+    final tokens = atom.text.split(' ');
+    if (tokens.length < _kLegacyMinSplitTokens ||
+        atom.endMs - atom.startMs < 2) {
+      out.add(atom);
+      continue;
+    }
+    final trustworthyTime =
+        atom.endMs - atom.startMs <=
+        _kLegacyPlausibleMsBase + _kLegacyPlausibleMsPerChar * atom.text.length;
+    final cut = _legacyPreferredSplitIndex(
+      tokens,
+      requireBoundary: !overChars && !trustworthyTime,
+    );
+    if (cut == null) {
+      out.add(atom);
+      continue;
+    }
+    final head = tokens.sublist(0, cut + 1).join(' ');
+    final tail = tokens.sublist(cut + 1).join(' ');
+    final span = atom.endMs - atom.startMs;
+    final midMs =
+        (atom.startMs + span * head.length / (head.length + tail.length))
+            .round()
+            .clamp(atom.startMs + 1, atom.endMs - 1);
+    pending.add(_LegacyWord(text: tail, startMs: midMs, endMs: atom.endMs));
+    pending.add(_LegacyWord(text: head, startMs: atom.startMs, endMs: midMs));
+  }
+  return out;
+}
+
+int? _legacyPreferredSplitIndex(
+  List<String> tokens, {
+  required bool requireBoundary,
+}) {
+  if (tokens.length < _kLegacyMinSplitTokens) return null;
+  var total = 0;
+  for (var i = 0; i < tokens.length; i++) {
+    total += tokens[i].length + (i == 0 ? 0 : 1);
+  }
+  final target = total / 2;
+
+  int? bestIndex;
+  var bestTier = 3;
+  var bestDistance = double.infinity;
+  var prefix = 0;
+  for (var i = 0; i < tokens.length - 1; i++) {
+    prefix += tokens[i].length + (i == 0 ? 0 : 1);
+    final tailChars = total - prefix - 1;
+    if (prefix < _kLegacyMinSplitChars || tailChars < _kLegacyMinSplitChars) {
+      continue;
+    }
+    final int tier;
+    if (_legacyEndsWithAny(tokens[i], _kLegacyClausePunctuation)) {
+      tier = 0;
+    } else if (_legacyLooksLikeTurnBoundary(tokens[i], tokens[i + 1])) {
+      tier = 1;
+    } else {
+      tier = 2;
+    }
+    if (requireBoundary && tier != 0) continue;
+    final distance = (prefix - target).abs();
+    if (tier < bestTier || (tier == bestTier && distance < bestDistance)) {
+      bestTier = tier;
+      bestDistance = distance;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
+bool _legacyLooksLikeTurnBoundary(String previous, String next) {
+  if (previous.length < 2 || next.isEmpty) return false;
+  final last = previous.codeUnitAt(previous.length - 1);
+  final first = next.codeUnitAt(0);
+  return last >= 0x61 && last <= 0x7A && first >= 0x41 && first <= 0x5A;
+}
+
+bool _legacyEndsWithAny(String text, Set<int> codeUnits) {
+  final trimmed = text.trimRight();
+  if (trimmed.isEmpty) return false;
+  return codeUnits.contains(trimmed.codeUnitAt(trimmed.length - 1));
 }
 
 List<TranscriptLine> _legacyDistributePlainText({
@@ -308,6 +442,7 @@ AsrResult _wordResult({
     t += duration + (rnd.nextDouble() < pauseRate ? 0.5 : 0.05);
   }
   return AsrResult(
+    engine: AsrResult.localWhisperEngine,
     text: words.map((w) => w.word).join(),
     segments: [
       AsrSegment(
@@ -341,6 +476,7 @@ AsrResult _segmentResult({required int count, int seed = 11}) {
     t += duration + 0.1;
   }
   return AsrResult(
+    engine: AsrResult.localWhisperEngine,
     text: segments.map((s) => s.text).join(' '),
     segments: segments,
   );
@@ -359,7 +495,11 @@ AsrResult _plainTextResult({required int chars, int seed = 13}) {
   while (buf.length < chars) {
     buf.write(units[rnd.nextInt(units.length)]);
   }
-  return AsrResult(text: buf.toString(), segments: null);
+  return AsrResult(
+    engine: AsrResult.localWhisperEngine,
+    text: buf.toString(),
+    segments: null,
+  );
 }
 
 void _expectSameLines({
@@ -413,6 +553,7 @@ AsrResult _fuzzResult(math.Random rnd) {
         t += duration + (rnd.nextDouble() < 0.25 ? 0.4 : 0.01);
       }
       return AsrResult(
+        engine: AsrResult.localWhisperEngine,
         text: '',
         segments: [AsrSegment(start: 0, end: t, text: 'ignored', words: words)],
       );
@@ -434,7 +575,11 @@ AsrResult _fuzzResult(math.Random rnd) {
         );
         t += duration;
       }
-      return AsrResult(text: '', segments: segments);
+      return AsrResult(
+        engine: AsrResult.localWhisperEngine,
+        text: '',
+        segments: segments,
+      );
     default:
       final n = 1 + rnd.nextInt(40);
       final buf = StringBuffer();
@@ -443,7 +588,11 @@ AsrResult _fuzzResult(math.Random rnd) {
           ..write(textToken())
           ..write(rnd.nextBool() ? ' ' : '\n');
       }
-      return AsrResult(text: buf.toString(), segments: null);
+      return AsrResult(
+        engine: AsrResult.localWhisperEngine,
+        text: buf.toString(),
+        segments: null,
+      );
   }
 }
 
@@ -452,9 +601,21 @@ void main() {
     'incremental grouping matches the legacy derivation over curated cases',
     () {
       final cases = <AsrResult>[
-        const AsrResult(text: '', segments: null),
-        const AsrResult(text: '   \n ', segments: null),
-        const AsrResult(text: '', segments: []),
+        const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: '',
+          segments: null,
+        ),
+        const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: '   \n ',
+          segments: null,
+        ),
+        const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: '',
+          segments: [],
+        ),
         _wordResult(count: 1),
         _wordResult(count: 2),
         _wordResult(count: 2, pauseRate: 1),
@@ -465,6 +626,7 @@ void main() {
         _plainTextResult(chars: 500),
         _plainTextResult(chars: 1000, seed: 93),
         const AsrResult(
+          engine: AsrResult.localWhisperEngine,
           text: '',
           segments: [
             AsrSegment(
@@ -479,6 +641,7 @@ void main() {
           ],
         ),
         const AsrResult(
+          engine: AsrResult.localWhisperEngine,
           text: '',
           segments: [
             AsrSegment(
@@ -494,6 +657,7 @@ void main() {
           ],
         ),
         const AsrResult(
+          engine: AsrResult.localWhisperEngine,
           text: '',
           segments: [
             AsrSegment(
@@ -508,6 +672,7 @@ void main() {
           ],
         ),
         const AsrResult(
+          engine: AsrResult.localWhisperEngine,
           text: '',
           segments: [
             AsrSegment(
@@ -523,6 +688,7 @@ void main() {
           ],
         ),
         const AsrResult(
+          engine: AsrResult.localWhisperEngine,
           text: '',
           segments: [
             AsrSegment(
@@ -538,6 +704,7 @@ void main() {
           ],
         ),
         const AsrResult(
+          engine: AsrResult.localWhisperEngine,
           text: '',
           segments: [
             AsrSegment(

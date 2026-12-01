@@ -1,6 +1,3 @@
-/// Scrollable transcript list with auto-scroll (active cue, or echo block in echo mode).
-library;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +7,7 @@ import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/transcript/transcript_density.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
+import 'package:enjoy_player/features/player/application/player_lens_provider.dart';
 import 'package:enjoy_player/features/player/application/player_seek_revision.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
@@ -21,6 +19,7 @@ import 'package:enjoy_player/features/transcript/application/transcript_line_rec
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_virtual_items.dart';
+import 'package:enjoy_player/features/transcript/presentation/subtitle_display_controls.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_auto_scroll_controller.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_line_item_builder.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
@@ -33,6 +32,16 @@ const double kTranscriptScrollCacheExtentPx = 1400;
 /// every cached blurred cue is a GPU saveLayer, and cached blurred text is
 /// unreadable until revealed anyway.
 const double kTranscriptBlurPracticeCacheExtentPx = 200;
+
+/// Size of the floating translation glyph and its distance from the list's
+/// bottom-right corner.
+const double kTranscriptFloatingToggleSize = 36;
+const double kTranscriptFloatingToggleInset = 12;
+
+/// Tail room the list keeps so the floating glyph never covers the last cue —
+/// or the return-to-current pill above it.
+const double kTranscriptFloatingToggleClearancePx =
+    kTranscriptFloatingToggleSize + kTranscriptFloatingToggleInset * 2;
 
 class TranscriptScrollableList extends ConsumerStatefulWidget {
   const TranscriptScrollableList({
@@ -58,6 +67,7 @@ class _TranscriptScrollableListState
         context: () => context,
         mediaId: () => widget.mediaId,
         lineCount: () => widget.lines.length,
+        listContext: () => context,
       );
 
   List<TranscriptVirtualItem> _cachedVirtualItems = const [];
@@ -116,6 +126,18 @@ class _TranscriptScrollableListState
       _secondaryMatcher = TranscriptSecondaryMatcher.from(secondary);
     }
     return _secondaryMatcher!;
+  }
+
+  /// Re-anchors after a lens switch: the loop lenses own a frame whose height
+  /// only exists after this frame's layout, so the list measures it then
+  /// instead of trusting the pre-switch scroll offset.
+  void _followLoopRegion() {
+    _autoScroll.resumeAutoFollow();
+    if (ref.read(playerLensProvider).loopMode) {
+      _autoScroll.anchorEchoRegionTop();
+      return;
+    }
+    _autoScroll.scheduleScrollIntoView(force: true, ignorePlaying: true);
   }
 
   @override
@@ -186,14 +208,17 @@ class _TranscriptScrollableListState
       if (previous == next) return;
       _autoScroll.resyncToActiveCue();
     });
+    ref.listen(playerLensProvider, (prev, next) {
+      if (prev == next) return;
+      _followLoopRegion();
+    });
     ref.listen(
       echoModeProvider.select(
         (e) => (e.active, e.startLineIndex, e.endLineIndex),
       ),
       (prev, next) {
         if (prev == next) return;
-        _autoScroll.resumeAutoFollow();
-        _autoScroll.scheduleScrollIntoView(force: true, ignorePlaying: true);
+        _followLoopRegion();
       },
     );
 
@@ -218,7 +243,8 @@ class _TranscriptScrollableListState
                 density.listVerticalPadding,
                 density.listHorizontalPadding,
                 density.listVerticalPadding +
-                    MediaQuery.paddingOf(context).bottom,
+                    MediaQuery.paddingOf(context).bottom +
+                    kTranscriptFloatingToggleClearancePx,
               ),
               itemCount: items.length,
               itemBuilder: (context, index) =>
@@ -229,8 +255,11 @@ class _TranscriptScrollableListState
             valueListenable: _autoScroll.followSuspended,
             builder: (context, suspended, _) => suspended && hasActiveCue
                 ? Positioned(
-                    right: 16,
-                    bottom: 12,
+                    right: kTranscriptFloatingToggleInset + 4,
+                    bottom:
+                        kTranscriptFloatingToggleInset +
+                        kTranscriptFloatingToggleSize +
+                        8,
                     child: EnjoyButton.secondary(
                       icon: EnjoyIcons.arrowDown,
                       onPressed: _autoScroll.resyncToActiveCue,
@@ -240,6 +269,11 @@ class _TranscriptScrollableListState
                     ),
                   )
                 : const SizedBox.shrink(),
+          ),
+          const Positioned(
+            right: kTranscriptFloatingToggleInset,
+            bottom: kTranscriptFloatingToggleInset,
+            child: SubtitleTranslationToggle(),
           ),
         ],
       ),

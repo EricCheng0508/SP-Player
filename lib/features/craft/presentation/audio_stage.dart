@@ -20,6 +20,7 @@ import 'package:enjoy_player/features/craft/application/craft_controller.dart';
 import 'package:enjoy_player/features/craft/presentation/audio_stage_actions.dart';
 import 'package:enjoy_player/features/craft/presentation/audio_stage_script_block.dart';
 import 'package:enjoy_player/features/craft/presentation/audio_stage_voice_chip.dart';
+import 'package:enjoy_player/features/craft/domain/craft_voice.dart';
 import 'package:enjoy_player/features/craft/presentation/craft_solid_transcript_stt_hint.dart';
 import 'package:enjoy_player/features/craft/presentation/widgets/craft_failure_card.dart';
 import 'package:enjoy_player/features/craft/presentation/widgets/craft_loading_view.dart';
@@ -112,7 +113,9 @@ class _AudioStageState extends ConsumerState<AudioStage> {
     final sourceLang = state.sourceLanguage?.toUpperCase() ?? '—';
     final targetLang = state.targetLanguage.toUpperCase();
     final previewText = state.translatedText ?? state.synthText;
-    final voiceLabel = voiceDisplayLabel(state.selectedVoice);
+    // Null on the local SAPI engine: it picks its own system voice, so the
+    // chip renders the localized "local" state instead of a fake name.
+    final voiceLabel = craftVoiceLabelFor(state.selectedVoice);
 
     return SingleChildScrollView(
       padding: EdgeInsets.symmetric(horizontal: t.space8, vertical: t.space8),

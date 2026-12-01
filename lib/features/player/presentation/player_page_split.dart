@@ -15,17 +15,11 @@ import 'package:enjoy_player/core/window/desktop_window.dart';
 
 /// Width of the drag strip between the video column and the rail.
 const double kPlayerSplitterHitWidth = 12;
+const double kPlayerPageHeaderHeight = 44;
+const double kMinDesktopVideoColumnWidth = 428;
 
 /// True when the player body draws the dock itself, inside the left column.
 bool playerUsesInlineTransport({
   required bool fullscreen,
   required String? mediaType,
-  required bool railVisible,
-  required double width,
-  required double height,
-}) =>
-    isDesktop &&
-    !fullscreen &&
-    mediaType == 'video' &&
-    railVisible &&
-    width > height;
+}) => isDesktop && !fullscreen && mediaType == 'video';

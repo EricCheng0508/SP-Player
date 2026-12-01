@@ -32,6 +32,7 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'widgets/app_sidebar.dart';
 import 'player_page_split.dart';
 import 'widgets/player_surface_host.dart';
+import 'widgets/transport/transport_popup_host.dart';
 
 class RootShell extends ConsumerStatefulWidget {
   const RootShell({required this.child, super.key});
@@ -66,6 +67,10 @@ class _RootShellState extends ConsumerState<RootShell>
   bool _pointerOverDock = false;
   final PageStorageBucket _pageBucket = PageStorageBucket();
 
+  /// Top popup layer of the shell stack: the transport hover popups (rate
+  /// menu, volume slider) mount here so they paint above the video surface.
+  final GlobalKey<OverlayState> _transportPopupKey = GlobalKey<OverlayState>();
+
   /// Measures the transport dock so the player can reserve its real height.
   final GlobalKey _dockKey = GlobalKey();
 
@@ -76,6 +81,25 @@ class _RootShellState extends ConsumerState<RootShell>
     if (height <= 0) return;
     if (ref.read(playerTransportHeightProvider) == height) return;
     ref.read(playerTransportHeightProvider.notifier).state = height;
+  }
+
+  /// Publishes the clearance the floating fullscreen dock covers over the
+  /// picture so the single caption layer ([VideoCaptionFrame]) can reserve it
+  /// — captions then never sit under the dock.
+  ///
+  /// Written post-frame: Riverpod rejects a provider write during build, and
+  /// the value only changes when fullscreen is entered/left or the dock
+  /// auto-hides/reveals, so the extra frame is invisible.
+  void _syncCaptionInset({required bool fullscreen}) {
+    final next = fullscreen
+        ? fullscreenDockCaptionInset(dockVisible: _dockVisible)
+        : 0.0;
+    if (ref.read(playerCaptionBottomInsetProvider) == next) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(playerCaptionBottomInsetProvider) == next) return;
+      ref.read(playerCaptionBottomInsetProvider.notifier).state = next;
+    });
   }
 
   /// While in video fullscreen, any key press reveals the dock (standard
@@ -299,6 +323,7 @@ class _RootShellState extends ConsumerState<RootShell>
                 playerWithTransport &&
                 isDesktop &&
                 ref.watch(windowFullscreenProvider);
+            _syncCaptionInset(fullscreen: videoFullscreen);
 
             final bottomClearance = !useSidebar && !onPlayer && !onReview
                 ? rootShellBottomNavClearance(context)
@@ -318,26 +343,17 @@ class _RootShellState extends ConsumerState<RootShell>
 
             Widget mobileShellScaffold() {
               if (playerWithTransport) {
-                // Two-column desktop play page: the player body draws the
-                // dock inside its left column, so the shell must not also pin
-                // one across the full window — that bar would run underneath
-                // the subtitle rail.
+                final route = GoRouterState.of(context).uri.pathSegments;
                 final inlineTransport = playerUsesInlineTransport(
                   fullscreen: videoFullscreen,
-                  mediaType: chrome?.mediaType,
-                  railVisible: ref.watch(playerRailVisibleProvider),
-                  width: constraints.maxWidth,
-                  height: constraints.maxHeight,
+                  mediaType: route.length == 2 && route.last == chrome?.mediaId
+                      ? chrome?.mediaType
+                      : null,
                 );
                 Widget playerBody = SafeArea(
                   bottom: false,
                   child: SizedBox.expand(child: pageChild),
                 );
-                Widget? bottomDock = inlineTransport
-                    ? null
-                    : sessionActive
-                    ? PlayerDock(chrome: chrome)
-                    : const PlayerDockSkeleton();
                 if (videoFullscreen || inlineTransport) {
                   // The floating dock is NOT rendered here: the engine video
                   // surface paints above this entire scaffold
@@ -368,7 +384,9 @@ class _RootShellState extends ConsumerState<RootShell>
                       // ghosts on the live controls for its duration.
                       child: KeyedSubtree(
                         key: _dockKey,
-                        child: bottomDock ?? const SizedBox.shrink(),
+                        child: chrome == null
+                            ? const PlayerDockSkeleton()
+                            : PlayerDock(chrome: chrome),
                       ),
                     ),
                   ),
@@ -444,58 +462,68 @@ class _RootShellState extends ConsumerState<RootShell>
                     GoRouterState.of(context).uri.pathSegments.length > 2);
             final fullscreen =
                 playerWithTransport && ref.watch(windowFullscreenProvider);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                shell,
-                // Engine video surface paints above the shell — any
-                // fullscreen chrome must stack ABOVE it to be visible.
-                PlayerSurfaceHost(forcePark: parkSurface),
-                // Floating captions mini-window covers everything while on.
-                if (ref.watch(floatCaptionsModeProvider))
-                  const Positioned.fill(child: FloatCaptionsHost()),
-                // Fullscreen reveal layer: pointer move / press over the
-                // video wakes the dock. translucent + non-opaque so video
-                // gestures and hotkeys keep working.
-                if (fullscreen)
-                  Positioned.fill(
-                    child: MouseRegion(
-                      opaque: false,
-                      cursor: _dockVisible
-                          ? MouseCursor.defer
-                          : SystemMouseCursors.none,
-                      onHover: (_) => _pokeDock(),
-                      child: Listener(
-                        behavior: HitTestBehavior.translucent,
-                        onPointerDown: (_) => _pokeDock(),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                  ),
-                // Floating fullscreen dock, above the video surface.
-                if (fullscreen && sessionActive)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: AnimatedSlide(
-                      offset: _dockVisible ? Offset.zero : const Offset(0, 1),
-                      duration: tokens.motionMedium,
-                      curve: Curves.easeOutCubic,
+            // Scope + host: the transport hover popups (rate menu, volume)
+            // insert into the shell's top overlay instead of the routed
+            // page's own overlay, which the engine video surface covers.
+            return TransportPopupScope(
+              overlayKey: _transportPopupKey,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  shell,
+                  // Engine video surface paints above the shell — any
+                  // fullscreen chrome must stack ABOVE it to be visible.
+                  PlayerSurfaceHost(forcePark: parkSurface),
+                  // Floating captions mini-window covers everything while on.
+                  if (ref.watch(floatCaptionsModeProvider))
+                    const Positioned.fill(child: FloatCaptionsHost()),
+                  // Fullscreen reveal layer: pointer move / press over the
+                  // video wakes the dock. translucent + non-opaque so video
+                  // gestures and hotkeys keep working.
+                  if (fullscreen)
+                    Positioned.fill(
                       child: MouseRegion(
-                        onEnter: (_) {
-                          _pointerOverDock = true;
-                          _dockHideTimer?.cancel();
-                        },
-                        onExit: (_) {
-                          _pointerOverDock = false;
-                          _pokeDock();
-                        },
-                        child: FullscreenTransportBar(chrome: chrome),
+                        opaque: false,
+                        cursor: _dockVisible
+                            ? MouseCursor.defer
+                            : SystemMouseCursors.none,
+                        onHover: (_) => _pokeDock(),
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) => _pokeDock(),
+                          child: const SizedBox.expand(),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                  // Floating fullscreen dock, above the video surface.
+                  if (fullscreen && sessionActive)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: AnimatedSlide(
+                        offset: _dockVisible ? Offset.zero : const Offset(0, 1),
+                        duration: tokens.motionMedium,
+                        curve: Curves.easeOutCubic,
+                        child: MouseRegion(
+                          onEnter: (_) {
+                            _pointerOverDock = true;
+                            _dockHideTimer?.cancel();
+                          },
+                          onExit: (_) {
+                            _pointerOverDock = false;
+                            _pokeDock();
+                          },
+                          child: FullscreenTransportBar(chrome: chrome),
+                        ),
+                      ),
+                    ),
+                  // Topmost layer: the transport hover popups. Empty it
+                  // hit-tests nothing, so the video and the dock keep their
+                  // gestures.
+                  TransportPopupHost(overlayKey: _transportPopupKey),
+                ],
+              ),
             );
           },
         ),

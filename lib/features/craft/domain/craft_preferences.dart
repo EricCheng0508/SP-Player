@@ -3,8 +3,8 @@ library;
 
 import 'package:flutter/foundation.dart';
 
-import 'azure_voice.dart';
 import 'craft_screen_mode.dart';
+import 'craft_voice.dart';
 import 'translation_style.dart';
 
 /// User's last-used Craft choices, persisted across sessions.
@@ -130,16 +130,20 @@ class CraftPreferences {
     );
   }
 
-  /// Keeps only entries whose id exists in the catalog and whose voice's
-  /// base language matches the (lowercased) key.
+  /// Keeps only entries that are a known Craft voice for their base-language key.
+  ///
+  /// Engine-agnostic on purpose: the persisted map must survive a restart where
+  /// the AI config hydrates *after* Craft state, and a learner who switches
+  /// engines must not lose the pick they made under the previous one. Engine
+  /// filtering happens on the live selection instead
+  /// (`CraftVoiceCatalog.effectiveVoice`).
   static Map<String, String> _voicesFromJson(Object? raw) {
     if (raw is! Map) return const {};
     final out = <String, String>{};
     raw.forEach((key, value) {
       if (key is! String || value is! String) return;
       final base = key.toLowerCase();
-      final voice = kAzureVoices.where((v) => v.id == value).firstOrNull;
-      if (voice == null || voice.baseLang != base) return;
+      if (!isCraftVoiceForBaseLanguage(base, value)) return;
       out[base] = value;
     });
     return out;

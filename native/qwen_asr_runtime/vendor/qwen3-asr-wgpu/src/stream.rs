@@ -26,12 +26,11 @@
 //!   recovery cannot cost audio context.
 
 use std::collections::VecDeque;
-use std::sync::MutexGuard;
 
 use half::f16;
 
 use crate::error::{AsrError, Result};
-use crate::inference::{with_forced_language, Inner, TranscribeOptions};
+use crate::inference::{with_forced_language, AsrInference, Inner, TranscribeOptions};
 use crate::mel::{HOP_LENGTH, N_FFT};
 use crate::prompt::{
     self, StopReason, TranscribeResult, ASR_TEXT_SEP_TOKEN_ID, ENDOFTEXT_TOKEN_ID, IM_END_TOKEN_ID,
@@ -83,10 +82,9 @@ pub struct StreamUpdate {
 /// and receive committed text through the callback given at creation; call
 /// [`Self::flush`] once at end of audio for the final [`TranscribeResult`].
 ///
-/// Holds the engine lock for its whole lifetime (like
-/// [`crate::AsrBufferedSession`]), so it is `!Send` and stays on its thread.
+/// Keeps stream-local state and locks the shared decoder only during inference.
 pub struct AsrStreamSession<'a, F: FnMut(StreamUpdate)> {
-    guard: MutexGuard<'a, Inner>,
+    inference: &'a AsrInference,
     opts: TranscribeOptions,
     forced: Option<String>,
     on_update: F,
@@ -96,20 +94,24 @@ pub struct AsrStreamSession<'a, F: FnMut(StreamUpdate)> {
 
 impl<'a, F: FnMut(StreamUpdate)> AsrStreamSession<'a, F> {
     pub(crate) fn new(
-        guard: MutexGuard<'a, Inner>,
+        inference: &'a AsrInference,
         opts: TranscribeOptions,
         forced: Option<String>,
         on_update: F,
-    ) -> Self {
-        let state = StreamRoundState::new(&guard);
-        Self {
-            guard,
+    ) -> Result<Self> {
+        let mut state = {
+            let guard = inference.lock()?;
+            StreamRoundState::new(&guard)
+        };
+        state.kv_reuse = false;
+        Ok(Self {
+            inference,
             opts,
             forced,
             on_update,
             state,
             finished: false,
-        }
+        })
     }
 
     /// Feed more audio; every complete 2 s grid point runs a decode round and
@@ -117,9 +119,10 @@ impl<'a, F: FnMut(StreamUpdate)> AsrStreamSession<'a, F> {
     /// it is chunked across calls.
     pub fn push_samples(&mut self, samples: &[f32]) -> Result<()> {
         self.ensure_open()?;
+        let mut guard = self.inference.lock()?;
         self.state
             .push(
-                &mut self.guard,
+                &mut guard,
                 samples,
                 &self.opts,
                 self.forced.as_deref(),
@@ -132,10 +135,11 @@ impl<'a, F: FnMut(StreamUpdate)> AsrStreamSession<'a, F> {
     pub fn flush(&mut self) -> Result<TranscribeResult> {
         self.ensure_open()?;
         self.finished = true;
+        let mut guard = self.inference.lock()?;
         let r = self
             .state
             .flush(
-                &mut self.guard,
+                &mut guard,
                 &self.opts,
                 self.forced.as_deref(),
                 &mut self.on_update,

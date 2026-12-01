@@ -93,6 +93,7 @@ List<Override> _overrides({AppDatabase? db}) {
 Future<void> _pumpBar(
   WidgetTester tester, {
   double width = 360,
+  bool inVideoColumn = false,
   List<Override> overrides = const [],
   AppDatabase? db,
 }) async {
@@ -116,7 +117,10 @@ Future<void> _pumpBar(
             alignment: Alignment.topCenter,
             child: SizedBox(
               width: width,
-              child: const PlayerTopBar(mediaId: _mediaId),
+              child: PlayerTopBar(
+                mediaId: _mediaId,
+                inVideoColumn: inVideoColumn,
+              ),
             ),
           ),
         ),
@@ -316,4 +320,26 @@ void main() {
     expect(find.byKey(const ValueKey('player-lens-dictate')), findsOne);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'video column bar centres Listen/Echo/Dictate on the 428px column',
+    (tester) async {
+      await _pumpBar(tester, width: 428, inVideoColumn: true);
+      expect(find.byKey(const ValueKey('player-top-bar-more')), findsNothing);
+
+      for (final lens in PlayerLens.values) {
+        expect(
+          find.byKey(ValueKey('player-lens-${lens.name}')),
+          findsOneWidget,
+        );
+      }
+      final bar = tester.getRect(find.byType(PlayerTopBar));
+      final lensSwitch = tester.getRect(
+        find.byKey(const ValueKey('player-lens-switch')),
+      );
+      expect(lensSwitch.center.dx, closeTo(bar.center.dx, 1));
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
 }

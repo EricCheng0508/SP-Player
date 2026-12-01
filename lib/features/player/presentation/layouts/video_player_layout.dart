@@ -6,10 +6,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:enjoy_player/core/interaction/haptics.dart';
-import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/interaction/mouse_tracker_safe.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
@@ -19,11 +19,13 @@ import 'package:enjoy_player/core/transcript/transcript_lens_metrics.dart';
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/application/player_engine.dart';
-import 'package:enjoy_player/features/player/application/player_engine_constants.dart';
+import 'package:enjoy_player/features/player/application/engines/media_kit/media_kit_player_engine.dart';
 import 'package:enjoy_player/features/player/application/player_engine_capabilities_provider.dart';
 import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_pip_card.dart';
 import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_dock.dart';
 import 'package:enjoy_player/features/player/application/player_surface_registry.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_surface_target.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/video_caption_frame.dart';
@@ -45,6 +47,7 @@ class VideoPlayerLayout extends ConsumerStatefulWidget {
     this.onTranscriptSplitWidthCommitted,
     this.header,
     this.transport,
+    this.pipTransport,
     this.rail,
   });
 
@@ -64,6 +67,7 @@ class VideoPlayerLayout extends ConsumerStatefulWidget {
   /// Left column transport dock. Two-column desktop only 鈥?this is what keeps
   /// the dock under the video instead of stretching beneath the rail.
   final Widget? transport;
+  final Widget? pipTransport;
 
   /// Right column: the subtitle rail with its own header and footer.
   final Widget? rail;
@@ -75,13 +79,6 @@ class VideoPlayerLayout extends ConsumerStatefulWidget {
 /// Transcript may use at most this fraction of total width (video keeps >=50%).
 const double kMaxTranscriptFraction = 0.5;
 
-/// Bounds for the window height the video stage is fitted to. The floor is the
-/// app's own minimum window height: an ideal height under it is clamped rather
-/// than dropped, so the stage still lands as close to the video ratio as the
-/// window allows instead of keeping its letterbox bars.
-const double _kMinPlayerWindowHeight = 480;
-const double _kMaxPlayerWindowHeight = 2400;
-
 /// Transcript column width (px) for a [totalWidth]-px layout row, honoring a
 /// persisted [widthPx] (`null` uses the default share). Shared with the
 /// local-video loading body so the open-in-flight frame matches the chrome
@@ -92,7 +89,15 @@ double transcriptColumnWidthFor(
   double? widthPx,
 ) {
   final t = EnjoyThemeTokens.of(context);
-  final maxW = totalWidth * kMaxTranscriptFraction;
+  final maxW = math.max(
+    0.0,
+    math.min(
+      totalWidth * kMaxTranscriptFraction,
+      totalWidth -
+          kPlayerSplitterHitWidth -
+          (isDesktop ? kMinDesktopVideoColumnWidth : 0),
+    ),
+  );
   final minW = math.min(t.videoColumnMin, maxW);
   final defaultW = (totalWidth * t.videoColumnShare).clamp(
     t.videoColumnMin,
@@ -103,73 +108,47 @@ double transcriptColumnWidthFor(
 }
 
 class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
-  /// Ratio of the fixed native video texture ([kVideoControllerWidth] 脳
-  /// [kVideoControllerHeight]); only videos near it letterbox-free in the stage.
-  static const double _kVideoTextureAspect =
-      kVideoControllerWidth / kVideoControllerHeight;
+  bool _windowMatched = false;
 
-  /// Video ratio the window height was last matched to; prevents re-fitting on
-  /// every rebuild and leaves a user's manual resize alone.
-  double? _windowMatchedAspect;
-
-  /// Grows the window once if the stage is too short for the video.
   void _matchWindowToVideo({
     required double stageWidth,
     required double stageHeight,
     required double? aspect,
     required double transportHeight,
   }) {
-    if (!isDesktop) return;
-    if (aspect == null || !aspect.isFinite || aspect <= 0) return;
-    if (transportHeight <= 0) return;
-    if ((aspect - _kVideoTextureAspect).abs() > 0.05) {
-      _windowMatchedAspect = aspect;
-      logNamed('player.video').info(
-        'window fit skipped: aspect=${aspect.toStringAsFixed(3)} '
-        'differs from the fixed texture ratio',
-      );
+    if (!isDesktop ||
+        _windowMatched ||
+        aspect == null ||
+        !aspect.isFinite ||
+        aspect <= 0 ||
+        transportHeight <= 0 ||
+        stageWidth <= 0 ||
+        stageHeight <= 0)
       return;
-    }
-    if (_windowMatchedAspect == aspect) return;
-    if (stageWidth <= 0 || stageHeight <= 0) return;
-    final idealStageHeight = stageWidth / aspect;
-    final visibleStageHeight = stageHeight - transportHeight;
-    final delta = visibleStageHeight - idealStageHeight;
-    if (delta > -48) {
-      _windowMatchedAspect = aspect;
-      return;
-    }
-    _windowMatchedAspect = aspect;
+    final delta = stageWidth / aspect - (stageHeight - transportHeight);
+    _windowMatched = true;
+    if (!delta.isFinite || delta.abs() < 24) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || ref.read(windowFullscreenProvider)) return;
       try {
-        if (await windowManager.isMaximized()) {
-          return;
-        }
-        final size = await windowManager.getSize();
+        if (await windowManager.isMaximized()) return;
+        final bounds = await windowManager.getBounds();
+        final displays = await screenRetriever.getAllDisplays();
         if (!mounted || ref.read(windowFullscreenProvider)) return;
-        final wanted = size.height - delta;
-        if (!wanted.isFinite) {
-          return;
-        }
-        final targetHeight = wanted
-            .clamp(_kMinPlayerWindowHeight, _kMaxPlayerWindowHeight)
-            .toDouble();
-        if (targetHeight <= size.height + 1) {
-          logNamed('player.video').info(
-            'window fit skipped: target ${targetHeight.toStringAsFixed(0)} '
-            '<= current ${size.height.toStringAsFixed(0)}',
+        for (final display in displays) {
+          final position = display.visiblePosition;
+          final size = display.visibleSize;
+          if (position == null || size == null || size.height < 480) continue;
+          final workArea = position & size;
+          if (!workArea.contains(bounds.center)) continue;
+          final height = (bounds.height + delta).clamp(480.0, workArea.height);
+          if ((height - bounds.height).abs() < 24) return;
+          final top = bounds.top.clamp(workArea.top, workArea.bottom - height);
+          await windowManager.setBounds(
+            Rect.fromLTWH(bounds.left, top, bounds.width, height),
           );
           return;
         }
-        await windowManager.setSize(Size(size.width, targetHeight));
-        logNamed('player.video').info(
-          'window fit: aspect=${aspect.toStringAsFixed(3)} '
-          'vw=${stageWidth.toStringAsFixed(0)} '
-          'stageH=${stageHeight.toStringAsFixed(0)} '
-          'delta=${delta.toStringAsFixed(0)} '
-          'h=${size.height.toStringAsFixed(0)}->${targetHeight.toStringAsFixed(0)}',
-        );
       } on Object catch (error) {
         logNamed('player.video').warning('window fit failed', error);
       }
@@ -207,14 +186,29 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
   }
 
   void _applyDragDelta(double totalWidth, double deltaDx) {
-    final maxW = totalWidth * kMaxTranscriptFraction;
-    final minW = math.min(EnjoyThemeTokens.of(context).videoColumnMin, maxW);
     final current = _transcriptWidthForTotal(
       totalWidth,
       _transcriptWidthNotifier.value,
     );
-    _transcriptWidthNotifier.value = (current - deltaDx).clamp(minW, maxW);
+    _transcriptWidthNotifier.value = _transcriptWidthForTotal(
+      totalWidth,
+      current - deltaDx,
+    );
   }
+
+  Widget _splitter(double total) => ValueListenableBuilder<bool>(
+    valueListenable: _splitterHovered,
+    builder: (context, hovered, _) => _ResizeSplitter(
+      hitWidth: kPlayerSplitterHitWidth,
+      hovered: hovered,
+      onHover: (v) => setValueNotifierOutsideMouseTracker(_splitterHovered, v),
+      semanticLabel: AppLocalizations.of(context)!.playerPanelResizeHandle,
+      onDragDelta: (dx) => _applyDragDelta(total, dx),
+      onDragEnd: () => widget.onTranscriptSplitWidthCommitted?.call(
+        _transcriptWidthForTotal(total, _transcriptWidthNotifier.value),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -227,20 +221,18 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
     final measuredTransportHeight = ref.watch(playerTransportHeightProvider);
     final fitVideoHeight =
         isDesktop && !ref.watch(playerEnginePlaysYoutubeProvider);
-    // Picture-in-picture: the stage shrinks into a floating card and the
-    // subtitle rail keeps its column. The engine surface is a single shared
-    // texture, so the card hosts the same target — nothing is remounted and
-    // playback never restarts.
-    final railVisible = ref.watch(playerRailVisibleProvider);
-    return LayoutBuilder(
+    final engine = widget.engine;
+    final pip =
+        widget.pipTransport != null && ref.watch(playerPipShownProvider);
+    final layout = LayoutBuilder(
       builder: (context, constraints) {
         final useSideBySide = constraints.maxWidth > constraints.maxHeight;
         final twoColumn =
-            isDesktop &&
-            useSideBySide &&
-            railVisible &&
             widget.rail != null &&
-            !fullscreen;
+            playerUsesInlineTransport(
+              fullscreen: fullscreen,
+              mediaType: 'video',
+            );
 
         if (fullscreen) {
           return SizedBox.expand(
@@ -262,18 +254,19 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
 
               _matchWindowToVideo(
                 stageWidth: vw,
-                stageHeight: constraints.maxHeight,
-                aspect: rawAspect,
-                transportHeight: measuredTransportHeight,
+                stageHeight: constraints.maxHeight - kPlayerPageHeaderHeight,
+                aspect: fitVideoHeight ? rawAspect : null,
+                transportHeight: playerDockHeightFor(context),
               );
 
               return _TwoColumnBody(
                 videoWidth: vw,
                 header: widget.header,
-                transport: widget.transport,
+                transport: pip ? widget.pipTransport : widget.transport,
+                showVideo: !pip,
                 rail: widget.rail,
                 engine: widget.engine,
-                bottomInset: transportInset,
+                splitter: _splitter(total),
                 fitVideoHeight: fitVideoHeight,
               );
             },
@@ -291,7 +284,7 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
               _matchWindowToVideo(
                 stageWidth: vw,
                 stageHeight: constraints.maxHeight,
-                aspect: rawAspect,
+                aspect: fitVideoHeight ? rawAspect : null,
                 transportHeight: measuredTransportHeight,
               );
 
@@ -312,30 +305,7 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
                       ),
                     ),
                   ),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _splitterHovered,
-                    builder: (context, splitterHovered, _) {
-                      return _ResizeSplitter(
-                        hitWidth: kPlayerSplitterHitWidth,
-                        hovered: splitterHovered,
-                        onHover: (v) => setValueNotifierOutsideMouseTracker(
-                          _splitterHovered,
-                          v,
-                        ),
-                        semanticLabel: AppLocalizations.of(
-                          context,
-                        )!.playerPanelResizeHandle,
-                        onDragDelta: (dx) => _applyDragDelta(total, dx),
-                        onDragEnd: () =>
-                            widget.onTranscriptSplitWidthCommitted?.call(
-                              _transcriptWidthForTotal(
-                                total,
-                                _transcriptWidthNotifier.value,
-                              ),
-                            ),
-                      );
-                    },
-                  ),
+                  _splitter(total),
                   SizedBox(
                     width: tw,
                     child: DecoratedBox(
@@ -367,7 +337,10 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
               left: false,
               right: false,
               child: AspectRatio(
-                aspectRatio: videoAspect,
+                aspectRatio: math.max(
+                  videoAspect,
+                  constraints.maxWidth / (constraints.maxHeight * 0.65),
+                ),
                 child: _VideoColumn(
                   engine: widget.engine,
                   fitStageToVideo: false,
@@ -383,6 +356,14 @@ class _VideoPlayerLayoutState extends ConsumerState<VideoPlayerLayout> {
           ],
         );
       },
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        layout,
+        if (engine is MediaKitPlayerEngine && isDesktop)
+          PlayerPipOverlay(engine: engine),
+      ],
     );
   }
 }
@@ -549,7 +530,7 @@ class _VideoStageWithChromeState extends ConsumerState<_VideoStageWithChrome> {
                 child: const ColoredBox(color: Colors.transparent),
               ),
             ),
-          const _VideoPausedTitleOverlay(),
+          if (!fitVideoHeight) const _VideoPausedTitleOverlay(),
           VideoCaptionFrame(
             fitVideoHeight: fitVideoHeight,
             child: const VideoCaptionOverlay(),
@@ -672,22 +653,15 @@ class _ResizeSplitter extends StatelessWidget {
   }
 }
 
-/// The two-column play page body.
-///
-/// Left: title bar, video, transport dock stacked in one column.
-/// Right: the subtitle rail, an independent column with its own header and
-/// footer.
-///
-/// Picture-in-picture keeps the rail where it is and floats the video over it,
-/// so the reading pane never loses its column.
-class _TwoColumnBody extends ConsumerWidget {
+class _TwoColumnBody extends StatelessWidget {
   const _TwoColumnBody({
     required this.videoWidth,
     required this.header,
     required this.transport,
     required this.rail,
     required this.engine,
-    required this.bottomInset,
+    required this.splitter,
+    required this.showVideo,
     required this.fitVideoHeight,
   });
 
@@ -696,114 +670,37 @@ class _TwoColumnBody extends ConsumerWidget {
   final Widget? transport;
   final Widget? rail;
   final PlayerEngine engine;
-  final double bottomInset;
+  final Widget splitter;
+  final bool showVideo;
   final bool fitVideoHeight;
 
-  /// Floating card width: a third of the video column, clamped.
-  static double pipCardWidthFor(double videoWidth) =>
-      (videoWidth * 0.42).clamp(240.0, 520.0);
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = EnjoyThemeTokens.of(context);
-    final pip = ref.watch(playerPipActiveProvider);
-    final aspect = ref.watch(playerVideoAspectProvider).valueOrNull ?? (16 / 9);
-
-    final leftColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (header case final header?) header,
-        Expanded(
-          child: SafeArea(
-            top: true,
-            bottom: false,
-            left: false,
-            right: false,
-            child: pip
-                ? ColoredBox(color: t.ground)
-                : _VideoColumn(
-                    engine: engine,
-                    bottomInset: 0,
-                    fitVideoHeight: fitVideoHeight,
-                  ),
-          ),
-        ),
-        if (transport case final transport?) transport,
-      ],
-    );
-
-    final columns = Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(width: videoWidth, child: leftColumn),
-        SizedBox(
-          width: kPlayerSplitterHitWidth,
-          child: const _SplitterSpacer(),
-        ),
-        Expanded(child: rail ?? const SizedBox.shrink()),
-      ],
-    );
-
-    if (!pip) return columns;
-
-    return Stack(
-      children: [
-        Positioned.fill(child: columns),
-        Positioned(
-          left: 16,
-          bottom: 16 + bottomInset,
-          child: SizedBox(
-            width: pipCardWidthFor(videoWidth),
-            height:
-                pipCardWidthFor(videoWidth) /
-                (aspect.isFinite && aspect > 0 ? aspect : 16 / 9),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(t.radiusCard),
-                boxShadow: t.shadowFloat,
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(t.radiusCard),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _VideoStageWithChrome(
-                      engine: engine,
-                      fitVideoHeight: false,
-                    ),
-                    Positioned(
-                      right: 4,
-                      top: 4,
-                      child: IconButton(
-                        tooltip: AppLocalizations.of(context)!.playerPipExit,
-                        icon: const Icon(EnjoyIcons.close, size: 15),
-                        color: Colors.white,
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black.withValues(alpha: 0.45),
-                          fixedSize: const Size(24, 24),
-                        ),
-                        onPressed: () =>
-                            ref.read(playerPipActiveProvider.notifier).state =
-                                false,
-                      ),
-                    ),
-                  ],
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SizedBox(
+        width: videoWidth,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (header case final header?) header,
+            if (showVideo)
+              Expanded(
+                child: _VideoColumn(
+                  engine: engine,
+                  fitVideoHeight: fitVideoHeight,
                 ),
               ),
-            ),
-          ),
+            if (transport case final transport?) transport,
+          ],
         ),
-      ],
-    );
-  }
-}
-
-/// Non-interactive strip that reserves the splitter's width inside the
-/// two-column body; the real draggable splitter lives one level up.
-class _SplitterSpacer extends StatelessWidget {
-  const _SplitterSpacer();
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.expand();
+      ),
+      splitter,
+      Expanded(
+        child: TranscriptVideoColumnScope(
+          child: rail ?? const SizedBox.shrink(),
+        ),
+      ),
+    ],
+  );
 }

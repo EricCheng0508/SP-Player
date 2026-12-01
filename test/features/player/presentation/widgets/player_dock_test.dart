@@ -66,6 +66,7 @@ void main() {
     bool echoActive = false,
     bool recording = false,
     bool hideText = false,
+    bool inlineVideo = false,
   }) async {
     final scheme = ColorScheme.fromSeed(seedColor: Colors.blue);
     final container = ProviderContainer(
@@ -133,7 +134,11 @@ void main() {
                       body: const SizedBox.shrink(),
                       bottomNavigationBar: chrome == null
                           ? null
-                          : PlayerDock(chrome: chrome),
+                          : PlayerDock(
+                              chrome: chrome,
+                              inlineVideo: inlineVideo,
+                              supportsPip: inlineVideo,
+                            ),
                     ),
                   ),
                 ],
@@ -161,6 +166,32 @@ void main() {
     expect(find.text('1.0×'), findsOneWidget);
     expect(find.byType(TransportVolumeButton), findsOneWidget);
   });
+
+  testWidgets('video dock keeps CC and PiP reachable in a 428px column', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(428, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final container = await pumpDock(tester, inlineVideo: true);
+    final cc = find.byKey(const ValueKey('dock-captions-cycle'));
+    final pip = find.byKey(const ValueKey('dock-pip'));
+    expect(cc.hitTestable(), findsOneWidget);
+    expect(pip.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    container
+        .read(echoModeProvider.notifier)
+        .activate(
+          startLineIndex: 0,
+          endLineIndex: 1,
+          startTimeSeconds: 0,
+          endTimeSeconds: 8,
+        );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(cc.hitTestable(), findsOneWidget);
+    expect(pip.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   testWidgets('Listen dock fits at 400 width (phone layout)', (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 900));
@@ -372,4 +403,31 @@ void main() {
     expect(find.textContaining('of 3'), findsOneWidget);
     expect(find.text('No lines practised yet'), findsOneWidget);
   });
+  for (final (name, echo, rec) in [
+    ('Listen', false, false),
+    ('Echo', true, false),
+    ('Recording', false, true),
+  ]) {
+    for (final width in [900.0, 428.0]) {
+      testWidgets('$name dock centres its cluster at ${width.toInt()}px', (
+        tester,
+      ) async {
+        await tester.binding.setSurfaceSize(Size(width, 500));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await pumpDock(
+          tester,
+          echoActive: echo,
+          recording: rec,
+          inlineVideo: true,
+        );
+
+        final row = tester.getRect(find.byType(DockControlsRow));
+        final group = tester.getRect(
+          find.byKey(const ValueKey('dock-controls-center')),
+        );
+        expect(group.center.dx, closeTo(row.center.dx, 1));
+        expect(tester.takeException(), isNull);
+      }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+    }
+  }
 }

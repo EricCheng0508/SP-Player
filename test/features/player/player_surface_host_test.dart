@@ -37,74 +37,70 @@ class _ParklessSurfaceEngine extends _KeyedSurfaceEngine {
 }
 
 void main() {
-  testWidgets(
-    'height fitting clips the stage but keeps chrome in the viewport',
-    (tester) async {
-      final engine = _KeyedSurfaceEngine();
-      addTearDown(engine.dispose);
-      final fit = ValueNotifier(false);
-      addTearDown(fit.dispose);
-      const chromeKey = ValueKey('viewport-chrome');
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [playerEngineTestDoubleProvider.overrideWithValue(engine)],
-          child: MaterialApp(
-            home: Scaffold(
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Center(
-                    child: SizedBox(
-                      width: 400,
-                      height: 300,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: fit,
-                        builder: (_, fitHeight, _) => PlayerSurfaceTarget(
-                          id: PlayerSurfaceIds.expandedPlayer,
-                          fitVideoHeight: fitHeight,
-                          overlayBuilder: (_) =>
-                              const SizedBox.expand(key: chromeKey),
-                          child: const SizedBox.expand(),
-                        ),
+  testWidgets('contain fits the entire 16:9 picture even in a tall viewport', (
+    tester,
+  ) async {
+    final engine = _KeyedSurfaceEngine();
+    addTearDown(engine.dispose);
+    final fit = ValueNotifier(false);
+    addTearDown(fit.dispose);
+    const chromeKey = ValueKey('viewport-chrome');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [playerEngineTestDoubleProvider.overrideWithValue(engine)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(
+                  child: SizedBox(
+                    width: 400,
+                    height: 300,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: fit,
+                      builder: (_, fitHeight, _) => PlayerSurfaceTarget(
+                        id: PlayerSurfaceIds.expandedPlayer,
+                        fitVideoHeight: fitHeight,
+                        overlayBuilder: (_) =>
+                            const SizedBox.expand(key: chromeKey),
+                        child: const SizedBox.expand(),
                       ),
                     ),
                   ),
-                  PlayerSurfaceHost(stageBuilder: _keyedStageBuilder()),
-                ],
-              ),
+                ),
+                PlayerSurfaceHost(stageBuilder: _keyedStageBuilder()),
+              ],
             ),
           ),
         ),
-      );
-      await tester.pump();
-      await tester.pump();
-      final originalContext = engine.surfaceKey.currentContext;
-      expect(
-        tester.getSize(find.byKey(engine.surfaceKey)),
-        const Size(400, 300),
-      );
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final originalContext = engine.surfaceKey.currentContext;
+    expect(tester.getSize(find.byKey(engine.surfaceKey)), const Size(400, 300));
 
-      fit.value = true;
-      await tester.pump();
-      await tester.pump();
-      final picture = tester.getRect(find.byKey(engine.surfaceKey));
-      final chrome = tester.getRect(find.byKey(chromeKey));
-      expect(engine.surfaceKey.currentContext, same(originalContext));
-      expect(picture.size.aspectRatio, closeTo(16 / 9, 0.001));
-      expect(picture.top, chrome.top);
-      expect(picture.bottom, chrome.bottom);
-      expect(picture.center, chrome.center);
-      expect(picture.width, greaterThan(chrome.width));
-      expect(chrome.size, const Size(400, 300));
-      expect(
-        find.ancestor(
-          of: find.byKey(engine.surfaceKey),
-          matching: find.byType(ClipRect),
-        ),
-        findsWidgets,
-      );
-    },
-  );
+    fit.value = true;
+    await tester.pump();
+    await tester.pump();
+    final picture = tester.getRect(find.byKey(engine.surfaceKey));
+    final chrome = tester.getRect(find.byKey(chromeKey));
+    expect(engine.surfaceKey.currentContext, same(originalContext));
+    expect(picture.size.aspectRatio, closeTo(16 / 9, 0.001));
+    expect(picture.top, greaterThan(chrome.top));
+    expect(picture.bottom, lessThan(chrome.bottom));
+    expect(picture.center, chrome.center);
+    expect(picture.width, closeTo(chrome.width, 0.001));
+    expect(chrome.size, const Size(400, 300));
+    expect(
+      find.ancestor(
+        of: find.byKey(engine.surfaceKey),
+        matching: find.byType(ClipRect),
+      ),
+      findsWidgets,
+    );
+  });
 
   testWidgets(
     'target detach and reattach never reparents keyed engine surface',

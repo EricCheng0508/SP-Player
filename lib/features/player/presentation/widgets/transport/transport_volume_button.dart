@@ -11,6 +11,13 @@
 /// takes its intrinsic size, and stays transparent to pointer events outside
 /// the popup unless it is pinned.
 ///
+/// The popup mounts into the shell's [TransportPopupHost] — the top layer of
+/// the `RootShell` stack, above the permanent video surface. `OverlayPortal`'s
+/// `rootOverlay` location cannot be used here: behind the route
+/// `LookupBoundary` it resolves to the shell navigator's own overlay, which
+/// paints *below* the surface host, so the panel was covered by the video and
+/// only the strip below the picture stayed visible (and clickable).
+///
 /// Over the OS-fullscreen video the popup joins the dark translucent chrome
 /// family (black surface, white slider) and the icon renders white; in the
 /// windowed dock it stays on the light raised panel with the theme icon tint.
@@ -25,6 +32,7 @@ import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_chrome_icon.dart';
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/player_preferences_provider.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_popup_host.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 class TransportVolumeButton extends ConsumerStatefulWidget {
@@ -39,8 +47,10 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
   static const double _popupW = 44;
   static const double _popupH = 152;
 
-  final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
+  late final TransportPopupEntry _popup = TransportPopupEntry(
+    builder: _buildPopup,
+  );
   Timer? _hideTimer;
   bool _hovering = false;
   bool _pinned = false;
@@ -68,13 +78,17 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
       if (visible) {
         _cancelExitTimer();
         if (!_visible) setState(() => _visible = true);
-        if (!_portal.isShowing) _portal.show();
-      } else if (_portal.isShowing) {
+        if (_popup.isShowing) {
+          _popup.refresh();
+        } else {
+          _popup.show(context);
+        }
+      } else if (_popup.isShowing) {
         if (_visible) setState(() => _visible = false);
         _exitTimer?.cancel();
         _exitTimer = Timer(_fade, () {
           if (!mounted || _visible) return;
-          _portal.hide();
+          _popup.hide();
         });
       }
     });
@@ -110,6 +124,7 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
   void dispose() {
     _cancelHideTimer();
     _cancelExitTimer();
+    _popup.hide();
     super.dispose();
   }
 
@@ -187,6 +202,38 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
     );
   }
 
+  Widget _buildPopup(BuildContext overlayCtx) {
+    final popup = CompositedTransformFollower(
+      link: _link,
+      showWhenUnlinked: false,
+      targetAnchor: Alignment.topCenter,
+      followerAnchor: Alignment.bottomCenter,
+      offset: const Offset(0, -4),
+      child: IgnorePointer(
+        ignoring: !_visible,
+        child: AnimatedOpacity(
+          opacity: _visible ? 1 : 0,
+          duration: _fade,
+          curve: EnjoyThemeTokens.ease,
+          child: _sliderCard(overlayCtx),
+        ),
+      ),
+    );
+    return Stack(
+      children: [
+        const SizedBox.expand(),
+        if (_pinned)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismissPinned,
+            ),
+          ),
+        popup,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final volume = ref.watch(
@@ -196,52 +243,19 @@ class _TransportVolumeButtonState extends ConsumerState<TransportVolumeButton> {
     final dark = ref.watch(windowFullscreenProvider);
     final l10n = AppLocalizations.of(context)!;
 
-    return OverlayPortal(
-      controller: _portal,
-      overlayChildBuilder: (overlayCtx) {
-        final popup = CompositedTransformFollower(
-          link: _link,
-          showWhenUnlinked: false,
-          targetAnchor: Alignment.topCenter,
-          followerAnchor: Alignment.bottomCenter,
-          offset: const Offset(0, -4),
-          child: _sliderCard(overlayCtx),
-        );
-        return Stack(
-          children: [
-            if (_pinned)
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: _dismissPinned,
-                ),
-              ),
-            IgnorePointer(
-              ignoring: !_visible,
-              child: AnimatedOpacity(
-                opacity: _visible ? 1 : 0,
-                duration: _fade,
-                curve: EnjoyThemeTokens.ease,
-                child: popup,
-              ),
-            ),
-          ],
-        );
-      },
-      child: CompositedTransformTarget(
-        link: _link,
-        child: MouseRegion(
-          onEnter: (_) => _onPointerInside(true),
-          onExit: (_) => _onPointerInside(false),
-          child: IconButton(
-            tooltip: l10n.volume,
-            // Theme tint in the windowed dock; white on the dark fullscreen bar.
-            color: dark ? Colors.white : null,
-            icon: EnjoyChromeIcon(
-              muted ? EnjoyChromeGlyph.volumeOff : EnjoyChromeGlyph.volume,
-            ),
-            onPressed: _togglePopup,
+    return CompositedTransformTarget(
+      link: _link,
+      child: MouseRegion(
+        onEnter: (_) => _onPointerInside(true),
+        onExit: (_) => _onPointerInside(false),
+        child: IconButton(
+          tooltip: l10n.volume,
+          // Theme tint in the windowed dock; white on the dark fullscreen bar.
+          color: dark ? Colors.white : null,
+          icon: EnjoyChromeIcon(
+            muted ? EnjoyChromeGlyph.volumeOff : EnjoyChromeGlyph.volume,
           ),
+          onPressed: _togglePopup,
         ),
       ),
     );

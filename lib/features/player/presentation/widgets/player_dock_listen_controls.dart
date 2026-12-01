@@ -14,6 +14,8 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 class DockListenControls extends StatelessWidget {
   const DockListenControls({
     super.key,
+    this.showVideoTools = false,
+    this.supportsPip = false,
     required this.mediaId,
     required this.phone,
     required this.recording,
@@ -30,6 +32,8 @@ class DockListenControls extends StatelessWidget {
   });
 
   final String mediaId;
+  final bool showVideoTools;
+  final bool supportsPip;
   final bool phone;
   final bool recording;
   final bool showLineMeta;
@@ -46,91 +50,74 @@ class DockListenControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final left = Row(
-      children: [
-        Flexible(
-          child: DockReadout(
-            mediaId: mediaId,
-            recording: recording,
-            showHint: showLineMeta,
-          ),
-        ),
-      ],
+    final speed = DockSpeedButton(rate: playbackRate, onOpen: onSpeed);
+    final replay = DockIconButton(
+      icon: EnjoyIcons.replay,
+      tooltip: l10n.replayLine,
+      enabled: !buffering,
+      onTap: onReplay,
     );
-    final center = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (!phone)
-          DockIconButton(
-            icon: EnjoyIcons.replay,
-            tooltip: l10n.replayLine,
-            enabled: !buffering,
-            onTap: onReplay,
-          ),
-        DockIconButton(
-          icon: EnjoyIcons.skipBack,
-          tooltip: l10n.previousLine,
-          enabled: !buffering,
-          onTap: onPrev,
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: DockPlayButton(
-            playing: playing,
-            buffering: buffering,
-            phone: phone,
-            onToggle: onTogglePlay,
-          ),
-        ),
-        DockIconButton(
-          icon: EnjoyIcons.skipForward,
-          tooltip: l10n.nextLine,
-          enabled: !buffering,
-          onTap: onNext,
-        ),
-        if (!phone) const DockRepeatButton(),
-      ],
-    );
-    final right = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const DockCaptionsCycleButton(),
-        const SizedBox(width: 4),
-        DockSpeedButton(rate: playbackRate, onOpen: onSpeed),
-        if (!phone) ...[
-          const SizedBox(width: 4),
-          const TransportVolumeButton(),
-          const SizedBox(width: 2),
-          const DockPipButton(),
-        ],
-      ],
-    );
-
-    if (phone) {
-      return Row(
-        children: [
-          DockIconButton(
-            icon: EnjoyIcons.replay,
-            tooltip: l10n.replayLine,
-            enabled: !buffering,
-            onTap: onReplay,
-          ),
-          const Spacer(),
-          center,
-          const Spacer(),
-          DockSpeedButton(rate: playbackRate, onOpen: onSpeed),
-        ],
-      );
-    }
-
     return SizedBox(
       height: 52,
-      child: Row(
-        children: [
-          Expanded(child: left),
-          center,
-          Expanded(child: right),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 560;
+          final roomy = !phone && !narrow;
+          final center = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (roomy) replay,
+              DockIconButton(
+                icon: EnjoyIcons.skipBack,
+                tooltip: l10n.previousLine,
+                enabled: !buffering,
+                onTap: onPrev,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: DockPlayButton(
+                  playing: playing,
+                  buffering: buffering,
+                  phone: phone,
+                  onToggle: onTogglePlay,
+                ),
+              ),
+              DockIconButton(
+                icon: EnjoyIcons.skipForward,
+                tooltip: l10n.nextLine,
+                enabled: !buffering,
+                onTap: onNext,
+              ),
+              if (roomy) const DockRepeatButton(),
+            ],
+          );
+          return DockControlsRow(
+            center: center,
+            left: phone
+                ? replay
+                : narrow
+                ? null
+                : DockReadout(
+                    mediaId: mediaId,
+                    recording: recording,
+                    showHint: showLineMeta,
+                  ),
+            right: phone
+                ? speed
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showVideoTools) const DockCaptionsCycleButton(),
+                      speed,
+                      if (roomy) ...[
+                        const SizedBox(width: 4),
+                        const TransportVolumeButton(),
+                      ],
+                      if (supportsPip) const DockPipButton(),
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }

@@ -17,7 +17,7 @@ import 'package:enjoy_player/core/theme/typography.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_card.dart';
 import 'package:enjoy_player/features/craft/application/craft_controller.dart';
-import 'package:enjoy_player/features/craft/domain/azure_voice.dart';
+import 'package:enjoy_player/features/craft/application/craft_voice_provider.dart';
 import 'package:enjoy_player/features/craft/domain/craft_job_state.dart';
 import 'package:enjoy_player/features/craft/domain/craft_request.dart';
 import 'package:enjoy_player/features/craft/presentation/style_picker.dart';
@@ -56,11 +56,14 @@ class _RewriteStageState extends ConsumerState<RewriteStage> {
     _controllersInitialized = true;
   }
 
+  /// Seeds the engine's default voice once, when the learner has not picked
+  /// one. No-op on the local SAPI engine — it has no selectable voices, so
+  /// seeding would only manufacture a pick the engine ignores.
   void _seedVoiceIfNeeded(CraftJobState state) {
     if (state.selectedVoice != null) return;
-    final defaultVoice = defaultVoiceForLanguage(
-      state.targetLanguage.split('-').first.toLowerCase(),
-    );
+    final catalog = ref.read(craftVoiceCatalogProvider);
+    if (!catalog.supportsVoiceSelection) return;
+    final defaultVoice = catalog.defaultVoiceFor(state.targetLanguage);
     if (defaultVoice == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -69,7 +72,7 @@ class _RewriteStageState extends ConsumerState<RewriteStage> {
         ref
             .read(craftControllerProvider.notifier)
             .setSelectedVoice(
-              defaultVoice.id,
+              defaultVoice,
               forLanguage: current.targetLanguage,
             );
       }

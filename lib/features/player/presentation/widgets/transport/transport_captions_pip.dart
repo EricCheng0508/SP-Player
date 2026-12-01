@@ -13,12 +13,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
-import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
-import 'package:enjoy_player/core/window/desktop_window.dart';
+import 'package:flutter/foundation.dart';
 import 'package:enjoy_player/features/player/application/caption_overlay_settings.dart';
 import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
+import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
 
 /// Mode label shown in the CC tooltip.
 String captionOverlayModeLabel(
@@ -40,9 +40,11 @@ class DockCaptionsCycleButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final mode =
-        ref.watch(captionOverlaySettingsProvider).valueOrNull ??
-        CaptionOverlayMode.off;
+    final savedMode = ref.watch(captionOverlaySettingsProvider).valueOrNull;
+    final blurred = ref.watch(transcriptBlurModeProvider);
+    final mode = blurred
+        ? CaptionOverlayMode.off
+        : savedMode ?? CaptionOverlayMode.off;
     final next = nextCaptionOverlayMode(mode);
     final on = mode != CaptionOverlayMode.off;
     final tooltip = l10n.playerCaptionsCycleHint(
@@ -54,9 +56,11 @@ class DockCaptionsCycleButton extends ConsumerWidget {
       message: tooltip,
       child: EnjoyPressable(
         key: const ValueKey('dock-captions-cycle'),
-        onTap: () => unawaited(
-          ref.read(captionOverlaySettingsProvider.notifier).setMode(next),
-        ),
+        onTap: blurred || savedMode == null
+            ? null
+            : () => unawaited(
+                ref.read(captionOverlaySettingsProvider.notifier).setMode(next),
+              ),
         borderRadius: BorderRadius.circular(t.radiusControl),
         washColor: t.sunk,
         selected: on,
@@ -90,7 +94,9 @@ class DockPipButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!isDesktop) return const SizedBox.shrink();
+    if (defaultTargetPlatform != TargetPlatform.windows) {
+      return const SizedBox.shrink();
+    }
     final t = EnjoyThemeTokens.of(context);
     final l10n = AppLocalizations.of(context)!;
     final active = ref.watch(playerPipActiveProvider);
@@ -114,13 +120,44 @@ class DockPipButton extends ConsumerWidget {
               borderRadius: BorderRadius.circular(t.radiusControl),
             ),
           ),
-          child: Icon(
-            EnjoyIcons.sidebar,
-            size: 19,
-            color: active ? t.originalInk : t.ink2,
+          child: CustomPaint(
+            painter: _PipGlyph(active ? t.originalInk : t.ink2),
           ),
         ),
       ),
     );
   }
+}
+
+class _PipGlyph extends CustomPainter {
+  const _PipGlyph(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.translate((size.width - 18) / 2, (size.height - 14) / 2);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, 18, 14),
+        const Radius.circular(2),
+      ),
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(9, 6, 6, 5),
+        const Radius.circular(1),
+      ),
+      Paint()..color = color,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_PipGlyph oldDelegate) => oldDelegate.color != color;
 }

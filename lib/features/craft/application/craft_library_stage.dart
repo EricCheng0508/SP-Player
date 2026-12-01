@@ -32,6 +32,9 @@ mixin CraftLibraryMixin on CraftControllerCore {
       final truncated = normalized.length > craftMaxTextLength
           ? normalized.substring(0, craftMaxTextLength)
           : normalized;
+      // Persist the voice that actually synthesized this audio, not a stale
+      // pick the engine ignored — it is part of the dedup key below.
+      final voice = effectiveVoiceFor(state.synthLanguage);
 
       final timelineJson030 = await buildCraftPrimaryTimelineJsonGated(
         state.previewWordBoundaries,
@@ -64,7 +67,7 @@ mixin CraftLibraryMixin on CraftControllerCore {
           text: sourceTextForImport,
           normalizedText: truncated,
           primaryTimelineJson: timelineJson,
-          voice: state.selectedVoice,
+          voice: voice,
           sourceFlag: sourceFlag,
         );
         state = state.copyWith(isSaving: false, resultMediaId: mediaId);
@@ -78,7 +81,7 @@ mixin CraftLibraryMixin on CraftControllerCore {
         learningLanguage: state.synthLanguage,
         normalizedText: truncated,
         sourceFlag: sourceFlag,
-        voice: state.selectedVoice,
+        voice: voice,
       );
       if (existingId != null) {
         state = state.copyWith(isSaving: false, dedupedExistingId: existingId);
@@ -100,7 +103,7 @@ mixin CraftLibraryMixin on CraftControllerCore {
         sourceFlag: sourceFlag,
         signedInUserId: sessionUserId,
         primaryTimelineJson: timelineJson,
-        voice: state.selectedVoice,
+        voice: voice,
       );
 
       state = state.copyWith(isSaving: false, resultMediaId: mediaId);

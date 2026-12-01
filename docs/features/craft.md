@@ -54,7 +54,7 @@ Craft choices persist across sessions so learners don't re-pick them every time.
 | Last screen mode | Express / Advanced — reopening Craft restores it |
 | Translation style **per mode** | `expressStyle` (first-run default `auto`) and `advancedStyle` (first-run default `natural`) |
 | Custom prompt | Remembered alongside the style it belongs to |
-| Voice **per base language** | Map like `{'en': 'en-US-GuyNeural'}`; entries validate against `kAzureVoices` on load and are dropped if the catalog changed |
+| Voice **per base language** | Map like `{'en': 'en-US-GuyNeural'}`; entries validate against `isKnownCraftVoiceId` (Azure Neural **or** OpenAI speech) on load and are dropped if neither catalog knows them. The map is engine-agnostic on purpose — the *state* selection is what gets engine-filtered, so switching engines never destroys the learner's earlier pick |
 
 Deliberately **not** persisted: the language pair. It always re-seeds from the learner's app preferences on entry — `CraftController.build()` reads `AppPreferencesCtrl.effectiveNativeLanguage` / `effectiveLearningLanguage` synchronously (so the Express idle pill never renders the `—` placeholder), and the lazy per-widget seeding that used to live in `CaptureStage._startRecording` / `TranslateTool.initState` is gone.
 
@@ -92,7 +92,7 @@ A linear three-stage pipeline (`CraftStage` enum: `capture` → `rewrite` → `a
 
 - **Editable native transcript card** (labelled "Your words") — an `EnjoyCard` with a quote glyph header, a hairline Re-translate action, and a recessed `TextField` so learners can correct recognition errors; edits write to `rawTranscript` (+ synced `sourceText`). When the native text differs from the last successful rewrite input (`isRawTranscriptDirty`), a **Re-translate** action appears on the card (`craftReTranslateButton`)
 - **Editable target text card** (labelled "In [target]…") — a mono `accentInk`/`accentSoft` language badge plus `TextEditingController` that defers background state changes while focused; an explicit Re-translate or Regenerate unfocuses the field before replacing it with the new result. The field is height-capped (`maxLines: 10`) to avoid layout overflow
-- **Options panel** — an `EnjoyCard` holding the always-visible `StylePicker` + Azure Neural `VoicePicker`, split by a hairline divider; style starts from the remembered Express style (**Auto** on first run); voice from the remembered per-language pick, falling back via `defaultVoiceForLanguage` when unset
+- **Options panel** — an `EnjoyCard` holding the always-visible `StylePicker` + engine-aware `VoicePicker`, split by a hairline divider; style starts from the remembered Express style (**Auto** on first run); voice from the remembered per-language pick, falling back via `CraftVoiceCatalog.defaultVoiceFor` when unset. On the zero-config local Windows SAPI engine the voice row renders a plain localized "local" state instead of a dropdown (see [Voice picker](#voice-picker-engine-aware))
 - Re-translate / Regenerate keep the form visible with inline progress when a target already exists (full-screen "Crafting…" spinner only for the first rewrite)
 - Three action buttons (all `EnjoyButton`):
   - **Regenerate** → `controller.regenerate()` — re-runs the LLM rewrite on the current native transcript with the current style (same path as Re-translate; no-op if below `craftMinTextLength`)
@@ -148,28 +148,25 @@ Advanced source, translated result, and synthesis fields share the Express rewri
 
 - **Text** input (either the translated result or pasted learning-language text), with a ghost `EnjoyIconButton` paste affordance
 - **Target language** (pre-filled) shown as a mono code in a `CraftLangTile` with a chevron affordance
-- **Voice picker** (Azure Neural voices per language)
+- **Voice picker** — engine-aware: Azure Neural voices per language, OpenAI speech names, or no choice at all on the local SAPI engine (see [Voice picker](#voice-picker-engine-aware))
 - **Preview** to hear a sample before saving — the shared `CraftPreviewPlayer` (play/pause + seek bar), identical to the Express audio stage
 - **Save** generates the audio file and inserts the media row
 
-### Voice picker (v1)
+### Voice picker (engine-aware)
 
-Azure Neural voices grouped by language. Supported languages map to the subset of the lookup catalog that the Azure Neural voice catalog covers:
+Craft offers **only the voices the TTS engine that will actually run synthesis accepts**, resolved from the same speech BYOK config `resolveTtsCapability` reads (`craftVoiceCatalogProvider`, `lib/features/craft/application/craft_voice_provider.dart` → `CraftVoiceCatalog`, `lib/features/craft/domain/craft_voice.dart`):
 
-| Code | Language | Voices |
-|------|----------|--------|
-| en-US | English (US) | 15+ neural voices |
-| zh-CN | Chinese (Mandarin) | 8+ neural voices |
-| ja-JP | Japanese | 5+ neural voices |
-| ko-KR | Korean | 3+ neural voices |
-| es-ES / es-MX | Spanish | 6+ neural voices |
-| fr-FR / fr-CA | French | 6+ neural voices |
-| de-DE | German | 5+ neural voices |
-| pt-BR / pt-PT | Portuguese | 3+ neural voices |
-| it-IT | Italian | 3+ neural voices |
-| ru-RU | Russian | 2+ neural voices |
+| Effective engine | Config | Voice control |
+|------------------|--------|---------------|
+| `CraftTtsEngine.localSystem` | no speech BYOK config → `LocalTtsCapability` (Windows SAPI) | **No dropdown.** The `VoicePicker` row renders a plain, non-interactive state (`settingsAiEngineLocal`, "Local (default)"); the Audio-stage chip loses its disclosure chevron. `TtsRequest.voice` is sent as `null` and nothing is persisted — the engine picks the first installed system voice whose culture matches the request language |
+| `CraftTtsEngine.azureNeural` | `SpeechByokKind.azureSpeech` → `ByokTtsAzureCapability` | Azure Neural voices filtered by base language (`voicesForLanguage`), default = first female voice (`defaultVoiceForLanguage`) |
+| `CraftTtsEngine.openAiSpeech` | `SpeechByokKind.openAiCompatible` → `ByokTtsOpenAiCapability` | The six OpenAI `/audio/speech` voice names — `alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer` (`kOpenAiSpeechVoices`); default `alloy` |
 
-Per-call voice selection is v1 scope; the provider-default voice is used for initial creation. Voice names and gender labels come from `AzureVoice` (`lib/features/craft/domain/azure_voice.dart`).
+Why: the Azure catalog used to be offered unconditionally, which was a fake control on two of the three engines — the local SAPI path ignores `voice` entirely, and an OpenAI-compatible endpoint rejects Azure ids (`en-US-JennyNeural`). A remembered pick from another engine is therefore *replaced* by the current engine's default rather than forwarded (`CraftVoiceCatalog.effectiveVoice`), and a pick the engine does not know is never stored (`CraftVoiceCatalog.acceptsVoice` in `CraftController.setSelectedVoice`). `CraftPreferences.voices` still validates against every catalog (`isKnownCraftVoiceId`) so a pick survives an engine switch and a late AI-config hydration; the *state* selection, the synthesis request, and the saved `Audios.voice` all use the engine-resolved id, so a local-SAPI item stores `voice = null` instead of a voice that never spoke.
+
+`voiceDisplayLabel` / `craftVoiceLabelFor` label ids from **both** catalogs, because a library item remembers the engine that produced it.
+
+The `kAzureVoices` catalog itself is unchanged and still lists the Azure Neural voices per language (en 4+, zh 4+, ja 3+, ko 2+, es/fr/de/it 2 each, pt/ru 2 each) — it is simply gated behind the Azure engine.
 
 ### Text length gates
 
@@ -186,9 +183,27 @@ The scans must stay exactly equivalent to `normalizeCraftText` (which delegates 
 
 **TTS wiring** (`lib/features/craft/data/craft_tts_service_synthesizer.dart`): the synthesizer wraps `TtsService` → `ttsCapabilityProvider`, which resolves per the speech BYOK config:
 
-1. Unconfigured → `LocalTtsCapability` — Windows SAPI synthesis via PowerShell, zero-config; produces WAV bytes but no word boundaries.
-2. OpenAI-compatible BYOK → `ByokTtsOpenAiCapability` (`/audio/speech`).
-3. Azure Speech BYOK → `ByokTtsAzureCapability` → `AzureSpeech.instance.synthesize(text, voice, locale)` through the native plugin ([`packages/azure_speech`](../../packages/azure_speech/)) — WAV bytes plus `wordBoundary` events.
+1. Unconfigured → `LocalTtsCapability` — Windows SAPI synthesis via PowerShell, zero-config; produces WAV bytes but no word boundaries. `TtsRequest.voice` is ignored by the capability (it selects an installed voice by language), so Craft sends `null` (see [Voice picker](#voice-picker-engine-aware)).
+2. OpenAI-compatible BYOK → `ByokTtsOpenAiCapability` (`/audio/speech`), which posts the request `voice` or falls back to `alloy`.
+3. Azure Speech BYOK → `ByokTtsAzureCapability` → `AzureSpeech.instance.synthesize(text, voice, locale)` through the native plugin ([`packages/azure_speech`](../../packages/azure_speech/)) — WAV bytes plus `wordBoundary` events. The request `voice` wins, else `SpeechByokConfig.model`.
+
+`craftVoiceCatalogProvider` mirrors this resolution for the UI layer: `configs.tts.speechByok == null` → local, `azureSpeech` → Azure Neural, `openAiCompatible` → OpenAI speech. Because it `watch`es `aiModalityConfigsProvider`, changing the engine in Settings → AI immediately changes the Craft dropdown; because the controller *reads* it at call time, the same change applies to the very next synthesis without restarting Craft.
+
+## Text rewrite (what Craft actually asks the LLM to do)
+
+Craft's "translation" is an **LLM rewrite**, not a translation endpoint. There is no `/translations` worker call anywhere in the path.
+
+| Concern | Detail |
+|---------|--------|
+| Provider | `CraftTranslationServiceTranslator` (`lib/features/craft/data/craft_translation_service_translator.dart`) → `ChatService.complete` (`lib/features/ai/application/ai_services.dart`) → `llmCapabilityProvider` → `ByokLlmCapability` (`lib/features/ai/data/byok/byok_llm_capability.dart`) over an OpenAI-compatible `POST /chat/completions` (ai_sdk_dart), Anthropic, or Google endpoint |
+| Local default | `kLocalLlmBaseUrl = 'http://127.0.0.1:8760/v1'` + `kLocalLlmModelId = 'translategemma-4b-it-Q4_K_M'` (`lib/features/local_components/data/managed_llama_server.dart`), selected via `CloudLlmConfigActions.useLocal()`; `isLocalLlmEndpoint()` swaps in `kLocalLlmReceiveTimeout` (3 min, first call loads a 2.6 GB GGUF) and `ensureLocalLlmServer()` spawns `llama-server` hidden (`--no-jinja`) on demand |
+| Roles | Two messages only: `role: system` = the style prompt below, `role: user` = the learner's text verbatim (`ChatMessage.roleSystem` / `roleUser` in `craft_translation_service_translator.dart`). No assistant turn, no few-shot examples, no history. `ByokLlmCapability._run` then calls `generateText(system: …)` with `maxOutputTokens: 2048`, `temperature: 0.7`, and returns `result.text.trim()` |
+| Auto style (Express default) | `_autoStylePrompt(source, target)` — "You are a language partner… Read what they said, understand their real meaning and the way they naturally express themselves (their personal style, register, tone). Then rewrite it in $target the way they would actually say it if they were a fluent $target speaker — idiomatic, natural spoken form. Preserve their intent and personality. Do NOT translate literally or robotically. Reply with only the rewritten text…" This is a **rewrite**, deliberately not a translation |
+| Other styles | Literal / Natural / Casual / Formal / Simplified / Detailed — all **translation** prompts: `'You are a professional translator. Translate from $source to $target. ${style.promptSuffix} Reply with only the translated text — no quotes, labels, or explanation.'` The suffixes live in `TranslationStyle.promptSuffix` (`lib/features/craft/domain/translation_style.dart`) |
+| Custom style | `'$customPrompt\n\nTranslate from $source to $target. Reply with only the translated text.'` — the learner's prompt first, the target-language contract appended. Blank custom prompt falls back to the natural translation prompt |
+| Language codes | `workerLanguageBase()` reduces `en-US` → `en` in the prompt |
+| Triggers | Express `transcribeAndRewrite()` / `regenerate()` (`craft_capture_stage.dart`) and Advanced `translate()` (`craft_translate_stage.dart`), all through `runCraftAiCall` |
+| Not the same path | `ByokTranslationCapability` (`lib/features/ai/data/byok/byok_translation_capability.dart`, `buildTranslationSystemPrompt` in `lib/features/ai/domain/prompts/translation_prompt.dart`) is the transcript/player translator — Craft does **not** use it, precisely so learners keep the style control |
 
 ## Word-segmented transcript
 
@@ -250,9 +265,9 @@ All failures go through the `CraftFailure` sealed hierarchy (`lib/features/craft
 | Constraint | Detail |
 |------------|--------|
 | Text length | 5 000 characters (truncated with ellipsis) |
-| Voice picker | Catalog lists Azure Neural voices; the zero-config local TTS path (Windows SAPI) picks the closest installed system voice instead |
+| Voice picker | Only the effective engine's real choices — Azure Neural voices (Azure Speech), the six OpenAI `/audio/speech` names (OpenAI-compatible), or a non-interactive "local" state (zero-config Windows SAPI, which picks an installed system voice by language and ignores any id) |
 | Output format | Audio-only (no video generation) |
-| Per-call voice | Provider-default voice used; picker is v1 |
+| Per-call voice | The engine-resolved id is sent per call and saved as `Audios.voice`; `null` on the local SAPI engine |
 | Offline | Translation / synthesis need a configured endpoint — BYOK (or, for TTS, the local Windows SAPI engine) |
 | Transcript (no word boundaries) | OpenAI-compatible BYOK TTS and the local SAPI path do not produce Azure word boundaries — Craft items from those paths open without a timed transcript. Use the player ASR flow to generate cues. |
 
@@ -270,8 +285,8 @@ No `isWide` width calculations or ad-hoc max widths live in Craft widgets — al
 
 | Layer | Key files |
 |-------|----------|
-| **Domain** | `craft_mode.dart`, `craft_screen_mode.dart`, `craft_stage.dart`, `craft_transcriber.dart`, `craft_failure.dart`, `craft_request.dart`, `craft_job_state.dart`, `craft_job_status.dart`, `craft_preferences.dart`, `craft_translator.dart`, `craft_synthesizer.dart`, `azure_voice.dart`, `translation_style.dart`, `word_boundary_segmenter.dart`, `transcript_timestamp_estimator.dart`, `wav_duration.dart` |
-| **Application** | `craft_controller.dart` (+ `craft_controller_core.dart`, `craft_translate_stage.dart`, `craft_synthesize_stage.dart`, `craft_capture_stage.dart`, `craft_library_stage.dart`, `craft_service_providers.dart`), `craft_preview_controller.dart`, `craft_preferences_provider.dart`, `craft_history_provider.dart` |
+| **Domain** | `craft_mode.dart`, `craft_screen_mode.dart`, `craft_stage.dart`, `craft_transcriber.dart`, `craft_failure.dart`, `craft_request.dart`, `craft_job_state.dart`, `craft_job_status.dart`, `craft_preferences.dart`, `craft_translator.dart`, `craft_synthesizer.dart`, `craft_voice.dart` (`CraftTtsEngine`, `CraftVoiceCatalog`, `kOpenAiSpeechVoices`, `craftVoiceLabelFor`), `azure_voice.dart` (Azure Neural catalog), `translation_style.dart`, `word_boundary_segmenter.dart`, `transcript_timestamp_estimator.dart`, `wav_duration.dart` |
+| **Application** | `craft_controller.dart` (+ `craft_controller_core.dart`, `craft_translate_stage.dart`, `craft_synthesize_stage.dart`, `craft_capture_stage.dart`, `craft_library_stage.dart`, `craft_service_providers.dart`, `craft_voice_provider.dart` — `craftVoiceCatalogProvider` / `craftTtsEngineFor`), `craft_preview_controller.dart`, `craft_preferences_provider.dart`, `craft_history_provider.dart` |
 | **Data** | `craft_translation_service_translator.dart`, `craft_tts_service_synthesizer.dart`, `craft_asr_service_transcriber.dart` |
 | **Presentation** | `craft_screen.dart`, `craft_history_screen.dart`, `express_flow.dart`, `capture_stage.dart` (+ `capture_stage_idle_view.dart`, `capture_stage_recording_view.dart`, `capture_stage_text_fallback.dart`), `rewrite_stage.dart`, `audio_stage.dart` (+ `audio_stage_script_block.dart`, `audio_stage_preview_player.dart`, `audio_stage_voice_chip.dart`, `audio_stage_actions.dart`), `widgets/craft_preview_player.dart`, `advanced_tools.dart`, `translate_tool.dart`, `synthesize_tool.dart`, `voice_picker.dart`, `style_picker.dart` |
 | **Integration** | `LibraryRepository.importCraftedFromText()`, `getCraftEditSource()`, `updateCraftedFromText()` (library data layer); `CraftEditSource` (library domain layer) |
@@ -282,8 +297,8 @@ No `isWide` width calculations or ad-hoc max widths live in Craft widgets — al
 
 ## Test pointers
 
-- Unit tests: `test/features/craft/` — covers `CraftFailure` messages, `WordBoundarySegmenter` grouping, dedup hashing, `TranscriptTimestampEstimator` (retained for legacy non-Craft uses), Auto-style prompt, Express capture/rewrite/save/reset flow, ASR + empty-transcript failure mapping, `loadForEdit` mode inference + editing save path (`craft_controller_test.dart`), `craftHistoryProvider` filter/sort (`craft_history_provider_test.dart`), and the differential equivalence of the text-length gate scans against `normalizeCraftText` (`craft_text_gate_perf_test.dart`).
-- Widget tests: `test/features/craft/` — covers CraftScreen mode toggle, CaptureStage idle state, RewriteStage editable target + actions, AudioStage preview + actions, AdvancedTools responsive layout, TranslateTool / SynthesizeTool.
+- Unit tests: `test/features/craft/` — covers `CraftFailure` messages, `WordBoundarySegmenter` grouping, dedup hashing, `TranscriptTimestampEstimator` (retained for legacy non-Craft uses), Auto-style prompt, Express capture/rewrite/save/reset flow, ASR + empty-transcript failure mapping, `loadForEdit` mode inference + editing save path (`craft_controller_test.dart`), engine-aware voice resolution — local engine sends/stores no voice, Azure and OpenAI ids stay in their own engine (`craft_voice_test.dart` + the `engine-aware voice` group in `craft_controller_test.dart`), `craftHistoryProvider` filter/sort (`craft_history_provider_test.dart`), and the differential equivalence of the text-length gate scans against `normalizeCraftText` (`craft_text_gate_perf_test.dart`).
+- Widget tests: `test/features/craft/` — covers CraftScreen mode toggle, CaptureStage idle state, RewriteStage editable target + actions, AudioStage preview + actions, AdvancedTools responsive layout, TranslateTool / SynthesizeTool, and the voice picker per engine (`voice_picker_test.dart` — local hides the dropdown, Azure offers language-filtered voices, OpenAI offers the six names; `audio_stage_test.dart` — the local-engine chip drops its disclosure chevron).
 - Repository tests: `test/features/craft/data/craft_library_repository_test.dart` — `getCraftEditSource` timeline reconstruction, `updateCraftedFromText` same-id update + stale-file cleanup.
 - Home / hotkey tests: `test/features/library/home_screen_test.dart` (Craft header action navigation), `test/features/hotkeys/global_craft_hotkey_test.dart` (hotkey registration).
 - Integration test surface: Craft import flow is exercised in the import-chooser integration test suite.

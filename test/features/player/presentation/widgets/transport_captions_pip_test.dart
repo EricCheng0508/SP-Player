@@ -8,6 +8,8 @@ import 'package:enjoy_player/features/player/application/caption_overlay_setting
 import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_captions_pip.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
+import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
+import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
 
 /// In-memory caption mode: the real notifier writes to Drift.
 class _FakeCaptionSettings extends CaptionOverlaySettings {
@@ -109,6 +111,33 @@ void main() {
     await tester.pump();
 
     expect(settings.state.value, CaptionOverlayMode.both);
+  });
+
+  testWidgets('Dictate disables CC without writing the saved mode', (
+    tester,
+  ) async {
+    final settings = _FakeCaptionSettings(CaptionOverlayMode.both);
+    await tester.pumpWidget(
+      _harness(
+        overrides: [
+          captionOverlaySettingsProvider.overrideWith(() => settings),
+        ],
+        child: const DockCaptionsCycleButton(),
+      ),
+    );
+    await tester.pump();
+    final cc = find.byKey(const ValueKey('dock-captions-cycle'));
+    final blur = ProviderScope.containerOf(
+      tester.element(cc),
+    ).read(transcriptBlurModeProvider.notifier);
+    blur.activate();
+    await tester.pump();
+    expect(tester.widget<EnjoyPressable>(cc).onTap, isNull);
+    await tester.tap(cc);
+    expect(settings.state.value, CaptionOverlayMode.both);
+    blur.deactivate();
+    await tester.pump();
+    expect(tester.widget<EnjoyPressable>(cc).onTap, isNotNull);
   });
 
   testWidgets('PiP button toggles the floating card state', (tester) async {

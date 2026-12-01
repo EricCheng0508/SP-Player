@@ -20,10 +20,7 @@ import 'package:enjoy_player/features/transcript/application/transcript_fetch_co
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/domain/transcript_fetch_status.dart';
 import 'package:enjoy_player/features/transcript/application/video_row_for_media_provider.dart';
-import 'package:enjoy_player/features/transcript/application/transcript_blur_mode_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_search_controller.dart';
-import 'package:enjoy_player/features/transcript/presentation/dictate_hint_pill.dart';
-import 'package:enjoy_player/features/transcript/application/dictate_hint_visibility.dart';
 import 'package:enjoy_player/features/transcript/presentation/import_subtitle_file.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_empty_state.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_embedded_extract.dart';
@@ -105,13 +102,6 @@ class _TranscriptPanelState extends ConsumerState<TranscriptPanel> {
         AsrGenerationProgressBanner(mediaId: mediaId),
         if (linesAsync.value?.isNotEmpty == true)
           FullTranslateProgressBanner(mediaId: mediaId),
-        if (linesAsync.asData?.value.isNotEmpty == true &&
-            ref.watch(transcriptBlurModeProvider) &&
-            ref.watch(dictateHintVisibleProvider))
-          const Padding(
-            padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: DictateHintPill(),
-          ),
         // Ctrl+F：搜索栏常驻面板顶部；有查询词时结果列表替代常规字幕列表。
         if (searchOpen) TranscriptSearchBar(mediaId: mediaId),
         Expanded(

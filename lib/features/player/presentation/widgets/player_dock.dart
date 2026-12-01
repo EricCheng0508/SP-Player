@@ -23,6 +23,7 @@ import 'package:enjoy_player/features/shadow_reading/application/shadow_reading_
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock_echo_controls.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock_listen_controls.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_dock_primitives.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock_recording_controls.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/transport/sentence_ruler.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_playback_rate_sheet.dart';
@@ -35,19 +36,27 @@ import 'package:enjoy_player/features/player/presentation/widgets/transport/tran
 /// the slot at the tallest row keeps the picture size stable across modes.
 const double kDockControlsHeight = 64;
 
-/// Total desktop dock height, derived from the dock's own structure: top
-/// border 1 + ruler row (8 padding + 34 `rulerHitHeight`) + controls row
-/// (4 + `kDockControlsHeight` + 12). The root shell holds a placeholder of
-/// exactly this height while the session is still opening, so the video stage
-/// keeps one geometry from the first frame — a dock that appears late resizes
-/// a *playing* video (the "flash on open" report). Keep in sync with the
-/// paddings in [PlayerDock.build].
-const double kDockPlaceholderHeight = 1 + 8 + 34 + 4 + kDockControlsHeight + 12;
+double playerDockHeightFor(BuildContext context) =>
+    1 +
+    3 +
+    EnjoyThemeTokens.of(context).rulerHitHeight +
+    2 +
+    kDockControlsHeight +
+    8 +
+    MediaQuery.viewPaddingOf(context).bottom;
 
 /// The Duet dock. Mounted by [RootShell] on `/player/:id` while a session is
 /// active.
 class PlayerDock extends ConsumerStatefulWidget {
-  const PlayerDock({required this.chrome, super.key});
+  const PlayerDock({
+    required this.chrome,
+    this.inlineVideo = false,
+    this.supportsPip = false,
+    super.key,
+  });
+
+  final bool inlineVideo;
+  final bool supportsPip;
 
   final PlaybackChrome chrome;
 
@@ -109,7 +118,9 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
         right: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final phone = constraints.maxWidth < t.breakpointCompact;
+            final phone =
+                !widget.inlineVideo &&
+                constraints.maxWidth < t.breakpointCompact;
             final showLineMeta = constraints.maxWidth >= 980;
             return Column(
               mainAxisSize: MainAxisSize.min,
@@ -121,7 +132,12 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                 Padding(
                   padding: phone
                       ? const EdgeInsets.fromLTRB(12, 4, 12, 8)
-                      : const EdgeInsets.fromLTRB(20, 2, 20, 8),
+                      : EdgeInsets.fromLTRB(
+                          widget.inlineVideo ? 10 : 20,
+                          2,
+                          widget.inlineVideo ? 10 : 20,
+                          8,
+                        ),
                   // The three control rows are 60 px (listen) and 76 px
                   // (echo, recording). The video stage takes whatever height
                   // the dock leaves, and `BoxFit.contain` turns a 16 px taller
@@ -157,6 +173,11 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                               )
                             : echoActive
                             ? DockEchoControls(
+                                compactButtons:
+                                    widget.inlineVideo &&
+                                    constraints.maxWidth < 560,
+                                showVideoTools: widget.inlineVideo,
+                                supportsPip: widget.supportsPip,
                                 key: ValueKey<bool>(echoActive),
                                 mediaId: chrome.mediaId,
                                 phone: phone,
@@ -178,6 +199,8 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                                 onSpeed: _openPlaybackRatePicker,
                               )
                             : DockListenControls(
+                                showVideoTools: widget.inlineVideo,
+                                supportsPip: widget.supportsPip,
                                 key: ValueKey<bool>(echoActive),
                                 mediaId: chrome.mediaId,
                                 phone: phone,
@@ -235,7 +258,7 @@ class PlayerDockSkeleton extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            padding: const EdgeInsets.fromLTRB(20, 3, 20, 0),
             child: SizedBox(
               height: t.rulerHitHeight,
               child: Row(
@@ -250,33 +273,21 @@ class PlayerDockSkeleton extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
             child: SizedBox(
               height: kDockControlsHeight,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Skeleton.line(width: 110, height: 12),
-                    ),
-                  ),
-                  Skeleton.circle(diameter: 52),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 12,
-                        children: [
-                          Skeleton.circle(diameter: 28),
-                          Skeleton.circle(diameter: 28),
-                          Skeleton.circle(diameter: 28),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+              child: DockControlsRow(
+                left: Skeleton.line(width: 110, height: 12),
+                center: Skeleton.circle(diameter: 52),
+                right: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 12,
+                  children: [
+                    Skeleton.circle(diameter: 28),
+                    Skeleton.circle(diameter: 28),
+                    Skeleton.circle(diameter: 28),
+                  ],
+                ),
               ),
             ),
           ),

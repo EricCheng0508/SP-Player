@@ -28,7 +28,6 @@ import 'package:enjoy_player/features/craft/application/craft_library_stage.dart
 import 'package:enjoy_player/features/craft/application/craft_preferences_provider.dart';
 import 'package:enjoy_player/features/craft/application/craft_synthesize_stage.dart';
 import 'package:enjoy_player/features/craft/application/craft_translate_stage.dart';
-import 'package:enjoy_player/features/craft/domain/azure_voice.dart';
 import 'package:enjoy_player/features/craft/domain/craft_job_state.dart';
 import 'package:enjoy_player/features/craft/domain/craft_save_result.dart';
 import 'package:enjoy_player/features/craft/domain/craft_screen_mode.dart';
@@ -77,9 +76,13 @@ class CraftController extends Notifier<CraftJobState>
 
     final base = baseLanguage(state.targetLanguage);
     final remembered = prefs.voices[base];
-    final rememberedValid =
-        remembered != null &&
-        voicesForLanguage(base).any((v) => v.id == remembered);
+    // Engine-aware: a remembered Azure id is not a valid selection while the
+    // local SAPI or an OpenAI-compatible endpoint is configured, and the
+    // voice UI must never show a pick that engine ignores.
+    final rememberedValid = voiceCatalog.isSelectable(
+      remembered,
+      state.targetLanguage,
+    );
 
     state = state.copyWith(
       screenMode: prefs.screenMode,

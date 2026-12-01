@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:enjoy_player/features/player/application/engines/media_kit/media_kit_player_engine.dart';
+import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
+import 'package:enjoy_player/features/player/application/caption_overlay_settings.dart';
+import 'package:enjoy_player/features/player/application/player_engine.dart';
 
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/application/player_engine_test_double_provider.dart';
-import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/presentation/layouts/video_player_layout.dart';
 import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
@@ -17,6 +21,40 @@ import 'package:enjoy_player/features/player/presentation/widgets/player_surface
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 import '../../support/fake_player_engine.dart';
+
+class _TextureController implements VideoController {
+  @override
+  final id = ValueNotifier<int?>(4242);
+
+  @override
+  final rect = ValueNotifier<Rect?>(const Rect.fromLTWH(0, 0, 1920, 1080));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PipEngine extends MediaKitPlayerEngine {
+  final texture = _TextureController();
+  final surfaceKey = GlobalKey();
+
+  @override
+  bool get nativeBackendAllowed => true;
+
+  @override
+  VideoController get videoController => texture;
+
+  @override
+  Future<void> dispose() async {
+    texture.id.dispose();
+    texture.rect.dispose();
+    await super.dispose();
+  }
+}
+
+class _OffCaptions extends CaptionOverlaySettings {
+  @override
+  Future<CaptionOverlayMode> build() async => CaptionOverlayMode.off;
+}
 
 class _SessionPlayerController extends PlayerController {
   _SessionPlayerController(this._session);
@@ -49,10 +87,12 @@ void main() {
     required Size size,
     Widget? header,
     Widget? transport,
+    Widget? pipTransport,
     Widget? rail,
-    List<Override> overrides = const [],
+    ValueChanged<double>? onWidthCommitted,
+    PlayerEngine? engine,
   }) async {
-    final fake = FakePlayerEngine();
+    final fake = engine ?? FakePlayerEngine();
     addTearDown(fake.dispose);
     final view = tester.view;
     view.physicalSize = size * 3;
@@ -65,10 +105,10 @@ void main() {
       ProviderScope(
         overrides: [
           playerEngineTestDoubleProvider.overrideWithValue(fake),
+          captionOverlaySettingsProvider.overrideWith(_OffCaptions.new),
           playerControllerProvider.overrideWith(
             () => _SessionPlayerController(_session()),
           ),
-          ...overrides,
         ],
         child: MaterialApp(
           theme: ThemeData(
@@ -85,9 +125,20 @@ void main() {
                   transcript: const Text('TR_STUB'),
                   header: header,
                   transport: transport,
+                  pipTransport: pipTransport,
                   rail: rail,
+                  onTranscriptSplitWidthCommitted: onWidthCommitted,
                 ),
-                const PlayerSurfaceHost(),
+                PlayerSurfaceHost(
+                  stageBuilder:
+                      (engine, {required maxWidth, required maxHeight}) =>
+                          engine is _PipEngine
+                          ? Texture(
+                              key: engine.surfaceKey,
+                              textureId: engine.texture.id.value!,
+                            )
+                          : const SizedBox.shrink(),
+                ),
               ],
             ),
           ),
@@ -133,59 +184,117 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.windows}),
   );
 
-  testWidgets('rail hidden: page falls back to the single-column layout', (
+  testWidgets('tall desktop keeps the rail and commits a drag once', (
     tester,
   ) async {
+    final commits = <double>[];
     await pump(
       tester,
-      size: const Size(1440, 900),
+      size: const Size(880, 980),
+      header: const SizedBox(key: ValueKey('hdr'), height: 44),
+      transport: const SizedBox(key: ValueKey('dock'), height: 100),
       rail: const SizedBox(key: ValueKey('rail')),
-      overrides: [playerRailVisibleProvider.overrideWith((ref) => false)],
+      onWidthCommitted: commits.add,
     );
-
-    expect(find.byKey(const ValueKey('rail')), findsNothing);
-    expect(find.text('TR_STUB'), findsOneWidget);
+    final rail = find.byKey(const ValueKey('rail'));
+    final stage = find.byType(PlayerSurfaceTarget).first;
+    final before = tester.getRect(rail);
+    expect(before.height, 980);
+    expect(tester.getRect(stage).top, 44);
+    expect(tester.getRect(stage).bottom, 880);
+    final l10n = AppLocalizations.of(tester.element(rail))!;
+    final handle = find.byTooltip(l10n.playerPanelResizeHandle);
+    await tester.drag(handle, const Offset(-96, 0));
+    await tester.pump();
+    final after = tester.getRect(rail);
+    expect(after.width, greaterThan(before.width));
+    expect(commits, [after.width]);
+    expect(tester.getRect(stage).right, lessThan(after.left));
+    expect(tester.takeException(), isNull);
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
-  group('playerUsesInlineTransport', () {
-    setUp(() {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    });
-    tearDown(() => debugDefaultTargetPlatformOverride = null);
-
-    test('is on for desktop video with a visible rail in landscape', () {
-      expect(
-        playerUsesInlineTransport(
-          fullscreen: false,
-          mediaType: 'video',
-          railVisible: true,
-          width: 1440,
-          height: 900,
+  testWidgets(
+    'Native PiP hides the main picture after opening and restores it on close',
+    (tester) async {
+      const channel = MethodChannel('sp_player/video_pip');
+      final methods = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        methods.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
         ),
-        isTrue,
       );
-    });
-
-    test('is off for audio, portrait, fullscreen and a hidden rail', () {
-      bool at({
-        bool fullscreen = false,
-        String? mediaType = 'video',
-        bool railVisible = true,
-        double width = 1440,
-        double height = 900,
-      }) => playerUsesInlineTransport(
-        fullscreen: fullscreen,
-        mediaType: mediaType,
-        railVisible: railVisible,
-        width: width,
-        height: height,
+      final engine = _PipEngine();
+      await pump(
+        tester,
+        size: const Size(1040, 630),
+        engine: engine,
+        pipTransport: const SizedBox(
+          height: 40,
+          key: ValueKey('pip-transport'),
+        ),
+        rail: const SizedBox(key: ValueKey('rail')),
       );
+      final target = find.byType(PlayerSurfaceTarget);
+      final targetElement = tester.element(target);
 
-      expect(at(mediaType: 'audio'), isFalse);
-      expect(at(mediaType: null), isFalse);
-      expect(at(width: 600, height: 900), isFalse);
-      expect(at(fullscreen: true), isFalse);
-      expect(at(railVisible: false), isFalse);
-    });
+      final stage = tester.getRect(target);
+      final rail = tester.getRect(find.byKey(const ValueKey('rail')));
+      final provider = ProviderScope.containerOf(
+        targetElement,
+      ).read(playerPipActiveProvider.notifier);
+      provider.state = true;
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(methods.first.method, 'show');
+      expect(methods.first.arguments, [4242, 16 / 9]);
+      expect(methods.any((call) => call.method == 'caption'), isTrue);
+      expect(target, findsNothing);
+      expect(find.byType(Texture), findsNothing);
+      expect(find.byKey(const ValueKey('pip-transport')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const ValueKey('rail'))), rail);
+      final closed = const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('closed'),
+      );
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        closed,
+        (_) {},
+      );
+      await tester.pump();
+      expect(provider.state, isFalse);
+      expect(methods.last.method, 'close');
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(Texture), findsOneWidget);
+      expect(find.byKey(const ValueKey('pip-transport')), findsNothing);
+      expect(tester.getRect(target), stage);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  test('only windowed desktop video places the transport inline', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(
+      playerUsesInlineTransport(fullscreen: false, mediaType: 'video'),
+      isTrue,
+    );
+    expect(
+      playerUsesInlineTransport(fullscreen: false, mediaType: 'audio'),
+      isFalse,
+    );
+    expect(
+      playerUsesInlineTransport(fullscreen: true, mediaType: 'video'),
+      isFalse,
+    );
   });
 }

@@ -15,10 +15,12 @@ import 'package:enjoy_player/core/theme/widgets/skeleton.dart';
 import 'package:enjoy_player/core/window/desktop_window.dart' show isDesktop;
 import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/player_engine_provider.dart';
+import 'package:enjoy_player/features/player/application/engines/media_kit/media_kit_player_engine.dart';
 import 'package:enjoy_player/features/player/application/player_preferences_provider.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/presentation/layouts/audio_player_layout.dart';
 import 'package:enjoy_player/features/player/presentation/layouts/video_player_layout.dart';
+import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/youtube_unavailable_message.dart';
 import 'package:enjoy_player/features/transcript/application/video_row_for_media_provider.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
@@ -29,8 +31,9 @@ import 'package:enjoy_player/features/player/application/youtube_open_preview_pr
 import 'package:enjoy_player/features/player/presentation/widgets/player_margin.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_surface_target.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_top_bar.dart';
-import 'package:enjoy_player/features/player/application/player_state_providers.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_dock.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/transport/sentence_ruler.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/transport/transport_captions_pip.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/subtitle_rail.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/youtube_loading_video_stage.dart';
 
@@ -100,7 +103,7 @@ class _LoadingTopBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = EnjoyThemeTokens.of(context);
     return Container(
-      height: t.playerTopBarHeight,
+      height: isDesktop ? kPlayerPageHeaderHeight : t.playerTopBarHeight,
       decoration: BoxDecoration(
         color: t.paper,
         border: Border(bottom: BorderSide(color: t.line)),
@@ -129,7 +132,7 @@ class _LocalLoadingSplitBody extends ConsumerWidget {
 
   /// Width of the invisible splitter strip — must match
   /// `VideoPlayerLayout._kSplitterHitWidth`.
-  static const double _splitterHitWidth = 12;
+  static const double _splitterHitWidth = kPlayerSplitterHitWidth;
 
   /// No poster and no skeleton here on purpose: the poster read as a "fake
   /// frame flashing away" and the big centered skeleton as a ghost (user
@@ -156,7 +159,8 @@ class _LocalLoadingSplitBody extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final useSideBySide = constraints.maxWidth > constraints.maxHeight;
+        final useSideBySide =
+            isDesktop || constraints.maxWidth > constraints.maxHeight;
         if (!useSideBySide) {
           // Narrow: keep the historical 16:9 portal.
           return Align(
@@ -327,26 +331,42 @@ class ExpandedPlayerChromeBody extends ConsumerWidget {
     // stage owns the screen. The transport dock keeps the exit control.
     final fullscreen = isVideo && ref.watch(windowFullscreenProvider);
 
-    final railVisible = ref.watch(playerRailVisibleProvider);
-    final rail = isVideo && isDesktop
-        ? SubtitleRail(
-            mediaId: mediaId,
-            onToggleRail: () =>
-                ref.read(playerRailVisibleProvider.notifier).state = false,
-          )
-        : null;
+    final inlineTransport = playerUsesInlineTransport(
+      fullscreen: fullscreen,
+      mediaType: chrome.mediaType,
+    );
+    final rail = inlineTransport ? SubtitleRail(mediaId: mediaId) : null;
 
     final mediaBody = isVideo
         ? VideoPlayerLayout(
+            key: ValueKey(mediaId),
             engine: engine,
             transcript: transcript,
             initialTranscriptSplitWidthPx: splitPx,
             onTranscriptSplitWidthCommitted: (w) => ref
                 .read(playerPreferencesCtrlProvider.notifier)
                 .setVideoTranscriptSplitWidthPx(w),
-            header: fullscreen ? null : PlayerTopBar(mediaId: mediaId),
-            transport: railVisible && !fullscreen
-                ? PlayerDock(chrome: chrome)
+            header: inlineTransport
+                ? PlayerTopBar(mediaId: mediaId, inVideoColumn: true)
+                : null,
+            transport: inlineTransport
+                ? PlayerDock(
+                    chrome: chrome,
+                    inlineVideo: true,
+                    supportsPip: engine is MediaKitPlayerEngine,
+                  )
+                : null,
+            pipTransport: inlineTransport && engine is MediaKitPlayerEngine
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        Expanded(child: SentenceRuler(chrome: chrome)),
+                        const DockCaptionsCycleButton(),
+                        const DockPipButton(),
+                      ],
+                    ),
+                  )
                 : null,
             rail: rail,
           )
@@ -359,8 +379,7 @@ class ExpandedPlayerChromeBody extends ConsumerWidget {
         children: [
           // Stacked / fullscreen layouts still own their own top bar; the
           // two-column desktop layout draws it inside the left column.
-          if (!fullscreen && !(isVideo && isDesktop))
-            PlayerTopBar(mediaId: mediaId),
+          if (!fullscreen && !inlineTransport) PlayerTopBar(mediaId: mediaId),
           Expanded(child: PlayerMarginLayout(child: mediaBody)),
         ],
       ),

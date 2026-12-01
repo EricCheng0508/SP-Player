@@ -6,6 +6,12 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:enjoy_player/core/application/app_preferences_provider.dart';
+import 'package:enjoy_player/features/ai/application/ai_capability_providers.dart';
+import 'package:enjoy_player/features/ai/application/ai_modality_configs.dart';
+import 'package:enjoy_player/features/ai/domain/ai_provider.dart';
+import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';
+import 'package:enjoy_player/features/ai/domain/modality_byok_config.dart';
+import 'package:enjoy_player/features/ai/domain/speech_byok_kind.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
 import 'package:enjoy_player/features/craft/application/craft_controller.dart';
 import 'package:enjoy_player/features/craft/domain/craft_synthesizer.dart';
@@ -81,7 +87,34 @@ List<Override> _baseOverrides() => [
   craftSynthesizerProvider.overrideWithValue(_FakeSynthesizer()),
   craftTranscriberProvider.overrideWithValue(_FakeTranscriber()),
   craftLibraryRepositoryProvider.overrideWithValue(_FakeLibraryRepository()),
+  // Azure Speech so the voice picker offers the Azure Neural catalog these
+  // tests assert on; the zero-config local SAPI engine has no voice choice.
+  aiModalityConfigsProvider.overrideWithValue(
+    _configsFor(SpeechByokKind.azureSpeech),
+  ),
 ];
+
+/// Modality configs whose TTS modality resolves to [kind] (null = local SAPI).
+AiModalityConfigs _configsFor(SpeechByokKind? kind) => AiModalityConfigs(
+  asr: AiModalityConfigs.defaults.asr,
+  llm: AiModalityConfigs.defaults.llm,
+  translation: AiModalityConfigs.defaults.translation,
+  dictionary: AiModalityConfigs.defaults.dictionary,
+  assessment: AiModalityConfigs.defaults.assessment,
+  tts: AIServiceConfig(
+    provider: AIProvider.byok,
+    speechByok: kind == null
+        ? null
+        : SpeechByokConfig(
+            kind: kind,
+            baseUrl: kind == SpeechByokKind.openAiCompatible
+                ? 'https://api.openai.com/v1'
+                : null,
+            model: kind == SpeechByokKind.openAiCompatible ? 'tts-1' : null,
+            region: kind == SpeechByokKind.azureSpeech ? 'eastus' : null,
+          ),
+  ),
+);
 
 void main() {
   testWidgets(

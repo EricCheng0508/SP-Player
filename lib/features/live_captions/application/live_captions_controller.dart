@@ -62,9 +62,8 @@ abstract interface class LiveCaptionCapture {
   LiveCaptionSource get source;
   Future<void> start(String exePath);
 
-  /// [releaseStreaming] false keeps the shared engine session alive for the
-  /// other capture sources still feeding it.
-  Future<void> stop({bool releaseStreaming = true});
+  /// Stops the audio capture and releases the recognizer stream this run owns.
+  Future<void> stop();
 }
 
 typedef LiveCaptionCaptureFactory =
@@ -82,16 +81,23 @@ final liveCaptionCaptureFactoryProvider = Provider<LiveCaptionCaptureFactory>(
 );
 
 final liveStreamingAsrFactoryProvider = Provider<LiveStreamingAsrFactory>(
-  (ref) => ({required onPartial, required onFinal, required onFatal}) async {
-    final langTag = await ref.read(liveCaptionsLanguageProvider.future);
-    return QwenLiveAsr.tryCreate(
-      store: ref.read(componentStoreProvider),
-      langTag: langTag,
-      onPartial: onPartial,
-      onFinal: onFinal,
-      onFatal: onFatal,
-    );
-  },
+  (ref) =>
+      ({
+        required sessionId,
+        required onPartial,
+        required onFinal,
+        required onFatal,
+      }) async {
+        final langTag = await ref.read(liveCaptionsLanguageProvider.future);
+        return QwenLiveAsr.tryCreate(
+          sessionId: sessionId,
+          store: ref.read(componentStoreProvider),
+          langTag: langTag,
+          onPartial: onPartial,
+          onFinal: onFinal,
+          onFatal: onFatal,
+        );
+      },
 );
 
 final liveCaptionCapturePathProvider = Provider<String?>(
@@ -183,7 +189,9 @@ class LiveCaptionsController extends _$LiveCaptionsController {
   final _deletingSessions = <String>{};
   final _tokens = <Object>{};
   final _runTokens = <LiveCaptionCapture, Object>{};
-  LiveStreamingAsr? _sharedStreaming;
+
+  /// Recognizer stream of each running capture, keyed by its audio source.
+  final _streams = <LiveCaptionSource, LiveStreamingAsr>{};
 
   Future<void> _saveSession(LiveCaptionSession session) {
     final store = ref.read(liveCaptionsStoreProvider);
@@ -677,19 +685,15 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   Future<void> _stopAll() async {
     final runs = List<LiveCaptionCapture>.from(_active);
-    for (var i = 0; i < runs.length; i++) {
-      final run = runs[i];
-      // Only the last capture to stop may flush and close the shared engine
-      // session; the others just detach their audio source.
-      final release = i == runs.length - 1;
+    for (final run in runs) {
       try {
-        await run.stop(releaseStreaming: release);
+        await run.stop();
       } finally {
         _active.remove(run);
         _tokens.remove(_runTokens.remove(run));
       }
     }
-    _sharedStreaming = null;
+    _streams.clear();
     systemLevel.value = 0;
     micLevel.value = 0;
     _syncActive();
@@ -697,17 +701,16 @@ class LiveCaptionsController extends _$LiveCaptionsController {
 
   Future<void> _stopSource(LiveCaptionSource source) async {
     final runs = _active.where((run) => run.source == source).toList();
-    final remaining = _active.length - runs.length;
     for (final run in runs) {
       try {
-        await run.stop(releaseStreaming: remaining == 0);
+        await run.stop();
       } finally {
         _active.remove(run);
         _tokens.remove(_runTokens.remove(run));
       }
     }
-    if (remaining == 0) _sharedStreaming = null;
     (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
+    _setPartial(source, '');
     _syncActive();
   }
 
@@ -743,82 +746,69 @@ class LiveCaptionsController extends _$LiveCaptionsController {
         _tokens.contains(token) &&
         identical(state.session, session) &&
         !_deletingSessions.contains(session.id);
-    // The engine session outlives any single capture source, so the callbacks
-    // it owns must not be gated on the token of the source that created it —
-    // stopping one source while the other keeps listening must not mute them.
+    // This stream belongs to [source] alone, so its callbacks can be attributed
+    // without guessing. They stay live while the session lives even after this
+    // token is dropped, so a stop that races the flush still commits its tail.
     bool sessionAlive() =>
         ref.mounted &&
         identical(state.session, session) &&
         !_deletingSessions.contains(session.id);
-    // Streaming output (partials + endpointed finals) is pushed by the
-    // engine isolate; opening the stream loads the model off the UI thread.
     LiveCaptionCapture? run;
     LiveStreamingAsr? streaming;
-    var ownsStreaming = false;
     try {
-      // One engine session shared by every capture source. The sidecar serves
-      // a single `/v1/live` stream: a second `/live/start` answers 409, and the
-      // 409 recovery path stops the session the first source is already using.
-      // That marked the engine failed and left two pollers reading the same
-      // monotonic text, so each line repeated the whole paragraph.
-      LiveCaptionSource? attributedSource() =>
-          _active.isEmpty ? null : _active.first.source;
-      final existing = _sharedStreaming;
-      streaming =
-          existing ??
-          await ref.read(liveStreamingAsrFactoryProvider)(
-            onPartial: (text) {
-              if (!sessionAlive()) return;
-              final src = attributedSource();
-              if (src == null) return;
-              _setPartial(src, text);
-            },
-            onFinal: (text) {
-              if (!sessionAlive()) return;
-              final src = attributedSource();
-              if (src == null) return;
-              _setPartial(src, '');
-              if (text.isEmpty) return;
-              final line = LiveCaptionLine(
-                offsetSeconds:
-                    DateTime.now()
-                        .difference(session.startedAt)
-                        .inMilliseconds /
-                    1000.0,
-                source: src,
-                text: text,
-              );
-              _appendLine(line);
-              queueTranslation(line);
-            },
-            onFatal: (error) {
-              if (!sessionAlive()) return;
-              ref
-                  .read(liveEngineReadinessProvider.notifier)
-                  .markFailed(engine, error);
-              unawaited(
-                _serialize(() async {
-                  if (!sessionAlive()) return;
-                  await _stop();
-                  if (ref.mounted) {
-                    state = state.copyWith(
-                      phase: LiveCaptionsPhase.error,
-                      clearError: true,
-                    );
-                  }
-                }),
-              );
-            },
+      // One recognizer stream per capture source. The sidecar keeps one text
+      // state per named session, so loopback and mic never share `stable` /
+      // `partial`; the previous shared stream stamped every callback with the
+      // first active source and re-emitted the same paragraph per poll.
+      streaming = await ref.read(liveStreamingAsrFactoryProvider)(
+        sessionId: source.name,
+        onPartial: (text) {
+          if (!sessionAlive()) return;
+          _setPartial(source, text);
+        },
+        onFinal: (text) {
+          if (!sessionAlive()) return;
+          _setPartial(source, '');
+          if (text.isEmpty) return;
+          final line = LiveCaptionLine(
+            offsetSeconds:
+                DateTime.now().difference(session.startedAt).inMilliseconds /
+                1000.0,
+            source: source,
+            text: text,
           );
+          _appendLine(line);
+          queueTranslation(line);
+        },
+        onFatal: (error) {
+          if (!sessionAlive()) return;
+          ref
+              .read(liveEngineReadinessProvider.notifier)
+              .markFailed(engine, error);
+          unawaited(
+            _serialize(() async {
+              if (!sessionAlive()) return;
+              await _stop();
+              if (ref.mounted) {
+                state = state.copyWith(
+                  phase: LiveCaptionsPhase.error,
+                  clearError: true,
+                );
+              }
+            }),
+          );
+        },
+      );
       if (streaming == null) {
-        final error = StateError('Qwen live recognizer failed to start');
+        final error = StateError(
+          'Qwen live recognizer failed to start for $source',
+        );
         ref
             .read(liveEngineReadinessProvider.notifier)
             .markFailed(engine, error);
         throw error;
       }
-      _sharedStreaming = streaming;
-      ownsStreaming = existing == null;
+      _streams[source] = streaming;
       run = ref.read(liveCaptionCaptureFactoryProvider)(
         ref: ref,
         source: source,
@@ -851,8 +841,8 @@ class LiveCaptionsController extends _$LiveCaptionsController {
       );
       await run.start(exePath);
       if (!current()) {
-        await run.stop(releaseStreaming: ownsStreaming);
-        if (ownsStreaming) _sharedStreaming = null;
+        await run.stop();
+        _streams.remove(source);
         _tokens.remove(token);
         (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
         return;
@@ -863,35 +853,41 @@ class LiveCaptionsController extends _$LiveCaptionsController {
       _syncActive();
     } on Object {
       _tokens.remove(token);
+      _streams.remove(source);
       (source == LiveCaptionSource.system ? systemLevel : micLevel).value = 0;
       if (run != null) {
-        await run.stop(releaseStreaming: ownsStreaming);
+        await run.stop();
       } else {
         _setPartial(source, '');
-        if (ownsStreaming) streaming?.close();
+        streaming?.close();
       }
-      if (ownsStreaming) _sharedStreaming = null;
       rethrow;
     }
   }
 
+  /// Appends one committed caption line.
+  ///
+  /// Duplicate suppression here is deliberately *not* global text dedupe: with
+  /// both sources on, the mic re-captures whatever the speakers play, so the
+  /// same utterance legitimately arrives twice from two pipelines. Only a
+  /// cross-source twin that lands within [kLiveEchoWindow] of the other source's
+  /// line is treated as the same audio. A repeat inside one source is a real
+  /// utterance (the speaker said it again) and is always kept — the line
+  /// splitter, not this method, is what stops the engine's own text revisions
+  /// from re-emitting a growing prefix.
   void _appendLine(LiveCaptionLine line) {
     final session = state.session;
     if (session == null) return;
-    // Cross-source dedupe: with mic + loopback both on, the mic re-captures
-    // whatever the speakers play, so the same utterance arrives twice (once
-    // per pipeline, racing each other). Compare normalized text against the
-    // last few lines; close in time and identical in content = same audio.
-    // Same-source repeats are only deduped when the capture offsets also
-    // overlap, so a speaker genuinely repeating a word keeps every line.
     final normalized = _normalizeForDedupe(line.text);
-    for (final existing in session.lines.reversed.take(4)) {
-      final sameSource = existing.source == line.source;
-      final offsetsOverlap =
-          (existing.offsetSeconds - line.offsetSeconds).abs() <=
-          _kDedupeMaxOffsetDeltaSeconds;
-      if (sameSource && !offsetsOverlap) continue;
-      if (_normalizeForDedupe(existing.text) == normalized) {
+    if (normalized.isNotEmpty) {
+      for (final existing in session.lines.reversed.take(4)) {
+        if (existing.source == line.source) continue;
+        if (existing.event != null) continue;
+        if ((existing.offsetSeconds - line.offsetSeconds).abs() >
+            kLiveEchoWindowSeconds) {
+          continue;
+        }
+        if (_normalizeForDedupe(existing.text) != normalized) continue;
         // Merge: if the older twin already has a translation, keep it.
         if (existing.translation == null && line.translation != null) {
           existing.translation = line.translation;
@@ -907,10 +903,13 @@ class LiveCaptionsController extends _$LiveCaptionsController {
     state = state.copyWith();
   }
 
+  /// Echo window: how far apart a loopback line and its mic re-capture land.
+  /// Both pipelines decode the same audio at slightly different offsets, so a
+  /// twin outside this window is a genuine second utterance.
+  static const double kLiveEchoWindowSeconds = 2.0;
+
   static String _normalizeForDedupe(String text) =>
       text.toLowerCase().replaceAll(RegExp(r'[\s\p{P}]', unicode: true), '');
-
-  static const double _kDedupeMaxOffsetDeltaSeconds = 2.0;
 
   static String? _captureExePath() {
     final exe = Platform.resolvedExecutable;
@@ -995,15 +994,14 @@ final class _CaptureRun implements LiveCaptionCapture {
   }
 
   @override
-  Future<void> stop({bool releaseStreaming = true}) async {
+  Future<void> stop() async {
     if (_stopping) return;
     _stopping = true;
     _process?.kill();
     _process = null;
-    // A source that is not the last one simply detaches: the shared session
-    // keeps running for the capture still feeding it.
-    if (!releaseStreaming) return;
-    // Flush the decoder; the remaining text arrives via onFinal.
+    // This run owns its recognizer stream outright, so stopping the capture
+    // always flushes and releases it: the other source has its own session and
+    // is unaffected.
     try {
       await streaming.finish();
     } on Object catch (e, st) {

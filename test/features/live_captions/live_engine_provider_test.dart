@@ -35,7 +35,7 @@ class _Capture implements LiveCaptionCapture {
   }
 
   @override
-  Future<void> stop({bool releaseStreaming = true}) async {
+  Future<void> stop() async {
     if (stopped) return;
     events.add('stopping');
     await stopGate?.future;
@@ -64,6 +64,7 @@ void main() {
   late Set<ComponentKind> installed;
   late List<_Capture> captures;
   late List<_Streaming> streams;
+  late List<String> sessionIds;
   late List<String> events;
   var engineLoaded = false;
   var sourceLoads = true;
@@ -73,6 +74,7 @@ void main() {
     installed = {};
     captures = [];
     streams = [];
+    sessionIds = [];
     events = [];
     engineLoaded = false;
     sourceLoads = true;
@@ -94,6 +96,7 @@ void main() {
           ),
         ),
         liveStreamingAsrFactoryProvider.overrideWithValue(({
+          required sessionId,
           required onPartial,
           required onFinal,
           required onFatal,
@@ -103,6 +106,7 @@ void main() {
             ..onFinal = onFinal
             ..onFatal = onFatal;
           streams.add(fake);
+          sessionIds.add(sessionId);
           return fake;
         }),
         liveCaptionCaptureFactoryProvider.overrideWithValue(({

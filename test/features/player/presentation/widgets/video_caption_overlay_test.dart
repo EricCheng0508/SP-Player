@@ -49,6 +49,38 @@ class _PanelTranslation extends SubtitleTranslationVisibility {
 }
 
 void main() {
+  testWidgets('overlay shrinks a fitting caption and wraps a longer one', (
+    tester,
+  ) async {
+    Future<Text> render(String text) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                child: VideoCaptionText(
+                  text: text,
+                  fontSize: 25,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.widgetList<Text>(find.text(text)).last;
+    }
+
+    final single = await render('one two three');
+    expect(single.maxLines, 1);
+    expect(single.style!.fontSize, lessThan(25));
+    final wrapped = await render(
+      'a long caption that really ought to wrap rather than shrink below a readable size',
+    );
+    expect(wrapped.maxLines, 3);
+    expect(wrapped.style!.fontSize, 25);
+  });
   for (final brightness in Brightness.values) {
     testWidgets(
       'captions use a real stroke with original typography in $brightness',
@@ -147,7 +179,7 @@ void main() {
       final captionSizes = tester
           .widgetList<VideoCaptionText>(find.byType(VideoCaptionText))
           .map((caption) => caption.fontSize);
-      expect(captionSizes, [30, 23]);
+      expect(captionSizes, [25, 19]);
       container.read(_cueProvider.notifier).selectCue(1);
       await tester.pump();
       expect(find.text('Original one'), findsNothing);

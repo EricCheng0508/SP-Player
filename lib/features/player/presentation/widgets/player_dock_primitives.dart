@@ -523,3 +523,37 @@ class DockSpeedButton extends StatelessWidget {
     );
   }
 }
+
+class DockControlsRow extends StatelessWidget {
+  const DockControlsRow({
+    required this.center,
+    this.left,
+    this.right,
+    super.key,
+  });
+
+  final Widget center;
+  final Widget? left;
+  final Widget? right;
+
+  Widget _flank(Widget? child, Alignment alignment) => Align(
+    alignment: alignment,
+    child: switch (child) {
+      null => const SizedBox.shrink(),
+      final child => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: alignment,
+        child: child,
+      ),
+    },
+  );
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: _flank(left, Alignment.centerLeft)),
+      KeyedSubtree(key: const ValueKey('dock-controls-center'), child: center),
+      Expanded(child: _flank(right, Alignment.centerRight)),
+    ],
+  );
+}

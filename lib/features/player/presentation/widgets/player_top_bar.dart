@@ -17,12 +17,10 @@ import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/enjoy_avatar.dart';
 import 'package:enjoy_player/core/utils/time_format.dart';
 import 'package:enjoy_player/core/window/desktop_window.dart';
-import 'package:enjoy_player/core/window/window_fullscreen_provider.dart';
 import 'package:enjoy_player/features/player/application/echo_mode_provider.dart';
 import 'package:enjoy_player/features/player/application/player_collapse.dart';
 import 'package:enjoy_player/features/player/application/player_controller.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
-import 'package:enjoy_player/features/player/application/player_pip_provider.dart';
 import 'package:enjoy_player/features/player/application/player_interactions.dart';
 import 'package:enjoy_player/features/player/application/player_lens_provider.dart';
 import 'package:enjoy_player/features/player/domain/player_lens.dart';
@@ -32,18 +30,21 @@ import 'package:enjoy_player/features/onboarding/presentation/onboarding_target.
 import 'package:enjoy_player/features/share_poster/presentation/share_practice_poster_button.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/presentation/subtitle_track_picker_sheet.dart';
+import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
 import 'player_more_menu.dart';
+import 'player_window_chrome.dart';
+import 'package:window_manager/window_manager.dart';
 import 'player_top_bar_chip.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
-/// Height of the player page header — the prototype's merged window strip.
-///
-/// One row holds the collapse chevron, title, lens switch and the window
-/// controls; the old layout stacked a 60 px bar under the OS title bar.
-const double kPlayerHeaderHeight = 44;
-
 class PlayerTopBar extends ConsumerWidget {
-  const PlayerTopBar({required this.mediaId, super.key});
+  const PlayerTopBar({
+    required this.mediaId,
+    this.inVideoColumn = false,
+    super.key,
+  });
+
+  final bool inVideoColumn;
 
   final String mediaId;
 
@@ -63,21 +64,82 @@ class PlayerTopBar extends ConsumerWidget {
       l10n.hotkeysDescToggleExpand,
     );
 
-    final phone = MediaQuery.sizeOf(context).width < t.breakpointCompact;
-    // Prototype (play page v2): the top bar is the window header — one 44 px
-    // strip holding the collapse chevron, title, lens switch, captions and the
-    // window controls. It used to be a 60 px band *under* the OS title bar,
-    // which spent two rows of height on chrome.
-    final barHeight = phone ? null : kPlayerHeaderHeight;
+    final phone =
+        !inVideoColumn &&
+        MediaQuery.sizeOf(context).width < t.breakpointCompact;
+    final barHeight = phone
+        ? null
+        : inVideoColumn
+        ? kPlayerPageHeaderHeight
+        : t.playerTopBarHeight;
+    final leadingPad = phone || inVideoColumn ? 6.0 : 10.0;
+    final trailingPad = phone ? 8.0 : 6.0;
     return Container(
       height: barHeight,
       decoration: BoxDecoration(
         color: t.paper,
         border: Border(bottom: BorderSide(color: t.line)),
       ),
-      padding: EdgeInsets.fromLTRB(phone ? 6 : 10, 0, phone ? 8 : 6, 0),
+      padding: EdgeInsets.fromLTRB(leadingPad, 0, trailingPad, 0),
       child: LayoutBuilder(
         builder: (context, constraints) {
+          if (inVideoColumn) {
+            final title = Text(
+              chrome?.mediaTitle ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: tt.labelLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: t.ink,
+              ),
+            );
+            return Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: collapseTooltip,
+                        icon: const Icon(EnjoyIcons.chevronDown, size: 18),
+                        color: t.ink2,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            unawaited(collapseExpandedPlayer(ref, context)),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: PlayerWindowChrome.of(context)
+                            ? DragToMoveArea(
+                                child: SizedBox(
+                                  height: kPlayerPageHeaderHeight,
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: title,
+                                  ),
+                                ),
+                              )
+                            : title,
+                      ),
+                    ],
+                  ),
+                ),
+                _ModeSegmented(
+                  lens: lens,
+                  lensesEnabled: hasLines,
+                  compact: true,
+                  iconsOnly: constraints.maxWidth < 640,
+                ),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      _ShareAction(mediaId: mediaId, echoActive: echoActive),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          }
           if (constraints.maxWidth < t.breakpointCompact) {
             return _PhoneTopBar(
               mediaId: mediaId,
@@ -150,8 +212,6 @@ class PlayerTopBar extends ConsumerWidget {
                     ),
                     const SizedBox(width: 4),
                     _MoreAction(mediaId: mediaId),
-                    const SizedBox(width: 2),
-                    const _HeaderWindowControls(),
                   ],
                 ),
               ),
@@ -193,6 +253,7 @@ class _ModeSegmented extends ConsumerWidget {
     required this.lens,
     required this.lensesEnabled,
     this.compact = false,
+    this.iconsOnly = false,
   });
 
   final PlayerLens lens;
@@ -202,6 +263,7 @@ class _ModeSegmented extends ConsumerWidget {
 
   /// Phone: label-only segments, no keycaps.
   final bool compact;
+  final bool iconsOnly;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -255,18 +317,17 @@ class _ModeSegmented extends ConsumerWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (!compact) ...[
-                  Icon(icon, size: 17, color: fg),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  label,
-                  style: tt.labelMedium?.copyWith(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
+                if (!compact || iconsOnly) Icon(icon, size: 17, color: fg),
+                if (!compact) const SizedBox(width: 8),
+                if (!iconsOnly)
+                  Text(
+                    label,
+                    style: tt.labelMedium?.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
                   ),
-                ),
                 if (keycap != null && keycaps) ...[
                   const SizedBox(width: 8),
                   EnjoyKeycap(label: keycap),
@@ -279,6 +340,7 @@ class _ModeSegmented extends ConsumerWidget {
     }
 
     return Container(
+      key: const ValueKey('player-lens-switch'),
       padding: const EdgeInsets.all(3),
       decoration: ShapeDecoration(
         color: t.sunk,
@@ -480,66 +542,6 @@ class _PhoneTopBar extends ConsumerWidget {
               ),
             ],
           ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Window-level actions on the header's right edge: fullscreen and the
-/// picture-in-picture card.
-///
-/// The prototype puts fullscreen in the top-right corner instead of the
-/// transport row, so the dock keeps only playback controls. Desktop video
-/// only — phones have neither.
-class _HeaderWindowControls extends ConsumerWidget {
-  const _HeaderWindowControls();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (!isDesktop) return const SizedBox.shrink();
-    final t = EnjoyThemeTokens.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    final fullscreen = ref.watch(windowFullscreenProvider);
-    final pipActive = ref.watch(playerPipActiveProvider);
-    final fullscreenTooltip = fullscreen
-        ? l10n.transportExitFullscreen
-        : l10n.transportFullscreen;
-    final pipTooltip = pipActive ? l10n.playerPipExit : l10n.playerPipEnter;
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          key: const ValueKey('player-header-pip'),
-          tooltip: pipTooltip,
-          icon: Icon(EnjoyIcons.sidebar, size: 18),
-          color: pipActive ? t.originalInk : t.ink2,
-          style: IconButton.styleFrom(
-            fixedSize: const Size(32, 32),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(t.radiusControl),
-            ),
-          ),
-          onPressed: () =>
-              ref.read(playerPipActiveProvider.notifier).state = !pipActive,
-        ),
-        IconButton(
-          key: const ValueKey('player-header-fullscreen'),
-          tooltip: fullscreenTooltip,
-          icon: Icon(
-            fullscreen ? EnjoyIcons.fullscreenExit : EnjoyIcons.fullscreen,
-            size: 18,
-          ),
-          color: t.ink2,
-          style: IconButton.styleFrom(
-            fixedSize: const Size(32, 32),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(t.radiusControl),
-            ),
-          ),
-          onPressed: () =>
-              unawaited(ref.read(windowFullscreenProvider.notifier).toggle()),
         ),
       ],
     );

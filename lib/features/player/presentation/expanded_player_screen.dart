@@ -13,6 +13,7 @@ import 'package:enjoy_player/features/player/domain/youtube_playback_unavailable
 
 import 'expanded_player_widgets.dart';
 import 'locate_media_screen.dart';
+import 'widgets/player_window_chrome.dart';
 
 class ExpandedPlayerScreen extends ConsumerStatefulWidget {
   const ExpandedPlayerScreen({required this.launch, super.key});
@@ -39,7 +40,10 @@ class _ExpandedPlayerScreenState extends ConsumerState<ExpandedPlayerScreen> {
     // report). Geometry is identical between the two bodies, so the single-
     // frame swap reads as the skeleton simply becoming the real content.
     if (chrome != null && chrome.mediaId == mediaId) {
-      return ExpandedPlayerChromeBody(mediaId: mediaId, chrome: chrome);
+      final body = ExpandedPlayerChromeBody(mediaId: mediaId, chrome: chrome);
+      return chrome.mediaType == 'video'
+          ? PlayerWindowChrome(child: body)
+          : body;
     }
 
     if (open.hasError) {

@@ -268,3 +268,5 @@ flipped every install onto Clean through a one-shot migration
 (`transcript.typeface_clean_reset_v1`); that marker now restores Book once
 instead, so the persisted preference matches the documented default. Later
 explicit Book/Clean choices are still honoured.
+
+The shipped local Whisper large-v3-turbo service returns timed segments without word timestamps. The subtitle builder keeps gaps and sentence boundaries between those segments, and splits long cues at punctuation or word boundaries. Timing inside a split segment is estimated within the original time span; punctuation and speaker labels are not fabricated. Existing tracks are unchanged until regenerated.

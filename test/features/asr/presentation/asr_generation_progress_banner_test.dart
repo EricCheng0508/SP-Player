@@ -60,13 +60,15 @@ void main() {
       expect(find.text('Align'), findsNothing);
       expect(find.textContaining('Whisper large-v3-turbo'), findsNothing);
       expect(find.byIcon(EnjoyIcons.close), findsOneWidget);
+      // A run whose engine cannot report a real stage percentage shows an
+      // indeterminate bar instead of a fake one that stalls near 20%.
       expect(
         tester
             .widget<LinearProgressIndicator>(
               find.byType(LinearProgressIndicator),
             )
             .value,
-        0.42,
+        isNull,
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -99,6 +101,7 @@ void main() {
       phase: AsrGenerationPhase.aligning,
       startedAt: DateTime.now(),
       progress: 0.67,
+      engineName: 'Qwen3-ASR',
     );
     final container = _container(job, qwen: true);
     addTearDown(container.dispose);

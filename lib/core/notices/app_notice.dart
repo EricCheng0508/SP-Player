@@ -103,6 +103,10 @@ abstract final class AppNotice {
     AppNoticeAction? action,
   }) {
     if (!context.mounted) return;
+    // An empty message still reserves padding and paints a blank dark pill,
+    // which reads as an unexplained black bar over the subtitle panel. Never
+    // show a notice that has nothing to say.
+    if (message.trim().isEmpty) return;
     if (appScaffoldMessengerKey.currentState == null &&
         ScaffoldMessenger.maybeOf(context) == null) {
       _log.warning(

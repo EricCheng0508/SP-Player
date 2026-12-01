@@ -163,7 +163,12 @@ class _AsrGenerationProgressBannerState
       _qwenTask = engine == 'Qwen3-ASR';
     }
     final progress = job.progress;
+    // Only the Qwen sidecar reports a real stage percentage. The local Whisper
+    // service answers in one shot after the whole clip, so its "progress" is a
+    // time estimate that stalls around 20% and then vanishes when the real
+    // result lands — it reads as a failure. Show an indeterminate bar there.
     final determinate =
+        _qwenTask &&
         progress != null &&
         (phase == AsrGenerationPhase.recognizing ||
             phase == AsrGenerationPhase.aligning);

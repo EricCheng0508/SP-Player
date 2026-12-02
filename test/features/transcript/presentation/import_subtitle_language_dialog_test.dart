@@ -80,7 +80,7 @@ void main() {
     expect(find.text('OK'), findsNothing);
   });
 
-  Widget buildAsrHost() {
+  Widget buildAsrHost({ValueChanged<AsrLanguageSelection?>? onResult}) {
     return MaterialApp(
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -93,8 +93,13 @@ void main() {
         builder: (ctx) => Scaffold(
           body: Center(
             child: ElevatedButton(
-              onPressed: () =>
-                  showAsrLanguageDialog(ctx, initialLanguage: 'en-US'),
+              onPressed: () async {
+                final result = await showAsrLanguageDialog(
+                  ctx,
+                  initialLanguage: 'en-US',
+                );
+                onResult?.call(result);
+              },
               child: const Text('open-asr'),
             ),
           ),
@@ -110,7 +115,12 @@ void main() {
     await tester.tap(find.text('open-asr'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(CheckboxListTile), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNWidgets(2));
+    final translation = find.widgetWithText(
+      CheckboxListTile,
+      'Translate after recognition',
+    );
+    expect(tester.widget<CheckboxListTile>(translation).value, isFalse);
     expect(find.byType(TextField), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(find.text('OK'), findsOneWidget);
@@ -135,13 +145,37 @@ void main() {
     await tester.tap(find.text('open-asr'));
     await tester.pumpAndSettle();
 
-    final checkbox = find.byType(CheckboxListTile);
+    final checkbox = find.widgetWithText(
+      CheckboxListTile,
+      'Auto-detect language',
+    );
     expect(checkbox, findsOneWidget);
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
 
     final textField = tester.widget<TextField>(find.byType(TextField));
     expect(textField.enabled, isFalse);
+  });
+
+  testWidgets('automatic language detection and translation can be combined', (
+    tester,
+  ) async {
+    AsrLanguageSelection? selection;
+    await tester.pumpWidget(
+      buildAsrHost(onResult: (value) => selection = value),
+    );
+    await tester.tap(find.text('open-asr'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Auto-detect language'));
+    await tester.pump();
+    await tester.tap(find.text('Translate after recognition'));
+    await tester.pump();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    expect(selection, isNotNull);
+    expect(selection!.language, isNull);
+    expect(selection!.translateAfterRecognition, isTrue);
   });
 
   testWidgets(

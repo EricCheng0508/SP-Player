@@ -1,16 +1,22 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
+import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/ai/application/ai_capability_providers.dart';
 import 'package:enjoy_player/features/ai/domain/capabilities/asr_capability.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_request.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_result.dart';
 import 'package:enjoy_player/features/asr/application/asr_generation_controller.dart';
+import 'package:enjoy_player/features/asr/application/asr_generation_job.dart';
+import 'package:enjoy_player/features/asr/data/asr_audio_extractor.dart';
 import 'package:enjoy_player/features/asr/presentation/asr_generation_launcher.dart';
+import 'package:enjoy_player/features/transcript/application/full_translate_ctrl.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_repository_provider.dart';
+import 'package:enjoy_player/features/transcript/domain/auto_translate.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -103,6 +109,34 @@ final class _ResultAsrCapability implements AsrCapability {
   Future<AsrResult> transcribe(AsrRequest request) async {
     lastRequest = request;
     return result;
+  }
+}
+
+class _ControlledGeneration extends AsrGenerationController {
+  final result = Completer<AsrGenerationJob?>();
+  bool started = false;
+
+  @override
+  Future<AsrGenerationJob?> generateTranscript({
+    String? language,
+    bool autoDetect = false,
+    String? mediaSourceUri,
+    MediaKind kind = MediaKind.video,
+  }) {
+    started = true;
+    return result.future;
+  }
+}
+
+class _TranslationSpy extends FullTranslateCtrl {
+  int calls = 0;
+
+  @override
+  FullTranslateUiState build(String mediaId) => const FullTranslateUiState();
+
+  @override
+  Future<void> translateAll({bool force = false}) async {
+    calls++;
   }
 }
 
@@ -297,6 +331,90 @@ void main() {
       },
     );
   });
+
+  for (final (label, checked, phase, isPrimary, shouldTranslate) in [
+    ('checked success', true, AsrGenerationPhase.success, true, true),
+    ('unchecked success', false, AsrGenerationPhase.success, true, false),
+    ('checked failure', true, AsrGenerationPhase.error, false, false),
+    ('checked cancel', true, AsrGenerationPhase.cancelled, false, false),
+    ('changed primary track', true, AsrGenerationPhase.success, false, false),
+  ]) {
+    testWidgets('translate after recognition: $label', (tester) async {
+      const mediaId = 'auto-translate';
+      final path = '${tempDir.path}/translate.mp4';
+      await tester.runAsync(() async {
+        await File(path).writeAsBytes(const [0, 1, 2, 3]);
+        await _insertVideo(
+          db,
+          id: mediaId,
+          vid: 'local-fingerprint-deadbeefcafebabe1234567890abcdef',
+          localUri: path,
+        );
+      });
+      final generation = _ControlledGeneration();
+      final translation = _TranslationSpy();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          transcriptRepositoryProvider.overrideWithValue(repo),
+          asrGenerationControllerProvider(
+            mediaId,
+          ).overrideWith(() => generation),
+          fullTranslateCtrlProvider(mediaId).overrideWith(() => translation),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        _wrap(container: container, child: const SizedBox(), mediaId: mediaId),
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('launch'));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await tester.pumpAndSettle();
+      if (checked) {
+        await tester.tap(find.text('Translate after recognition'));
+        await tester.pump();
+      }
+      await tester.runAsync(() async {
+        await tester.tap(find.text('OK'));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await tester.pumpAndSettle();
+      expect(generation.started, isTrue);
+      expect(translation.calls, isZero);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final trackId = await tester.runAsync(() async {
+        return phase == AsrGenerationPhase.success
+            ? await repo.upsertAsrGeneratedTrack(
+                mediaId: mediaId,
+                language: 'en',
+                lines: const [
+                  TranscriptLine(text: 'Hello.', startMs: 0, durationMs: 1000),
+                ],
+                activateAsPrimary: isPrimary,
+              )
+            : null;
+      });
+      generation.result.complete(
+        AsrGenerationJob(
+          mediaId: mediaId,
+          language: 'en',
+          phase: phase,
+          trackId: trackId,
+        ),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      expect(translation.calls, shouldTranslate ? 1 : 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
 
 const AsrResult _emptyResult = AsrResult(text: '');

@@ -502,7 +502,7 @@ producer builds a fresh list).
 
 ## Auto-translate source key
 
-Full-video translation starts from the transcript toolbar, beside the display mode. The same action pauses or resumes the job. A short first batch can return sooner, and explicitly numbered translations are kept even when the response misses some lines. Only missing lines are re-requested after the batch pass; a selected translation track is not replaced.
+Full-video translation starts from the transcript toolbar or after successful subtitle generation when **Translate after recognition** is selected. Managed local TranslateGemma receives one cue per request: joining the first two cues in a numbered batch could shift every following translation by one row. Cloud translation keeps numbered batches and retries missing lines separately. **Translate again** refreshes a completed AI track without modifying the original subtitles or imported translation tracks. Pausing a refresh preserves the new results already received; continuing translates the remaining cues.
 
 [`autoTranslateSourceKey`](../../lib/features/transcript/domain/auto_translate.dart)
 hashes the normalized primary cue text together with the language pair into

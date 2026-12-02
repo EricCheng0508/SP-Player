@@ -377,6 +377,25 @@ abstract final class SettingsKeys {
     defaultValue: false,
   );
 
+  /// Per-AI-track stamp naming the translation path that produced its cache
+  /// (`translation.cache_version.{aiTranscriptId}`).
+  ///
+  /// Written when a run finishes, read to decide whether a cached translation
+  /// was produced by a path now known to be broken (the managed local
+  /// TranslateGemma numbered batches, which shifted every line onto the next
+  /// cue). A missing stamp means "not proven affected" and is never rewritten
+  /// behind the user's back.
+  static const translationCacheVersions = SettingKeyFamily<String?>(
+    prefix: 'translation.cache_version.',
+    scope: SettingsScope.user,
+    codec: StringSettingCodec(),
+    defaultValue: null,
+  );
+
+  /// Cache-version stamp key for [aiTranscriptId].
+  static String translationCacheVersion(String aiTranscriptId) =>
+      translationCacheVersions.keyFor(aiTranscriptId).name;
+
   /// Per-media empty-transcript tip resolution (`completed`|`skipped`) —
   /// `onboarding.empty_transcript.{mediaId}`. The only family whose rows may
   /// be bulk-deleted (onboarding reset).
@@ -462,6 +481,7 @@ abstract final class SettingsKeys {
     asrLongFormAttempts,
     onboardingEmptyTranscripts,
     deletedSidecarSubtitleTracks,
+    translationCacheVersions,
   ];
 
   static final Set<String> _declaredKeyNames = {

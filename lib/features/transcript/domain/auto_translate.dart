@@ -169,6 +169,33 @@ const kFullTranslateBatchSize = 20;
 /// 344-line episode over a cloud LLM.
 const kFullTranslateConcurrency = 6;
 
+/// Cues per request for the managed local TranslateGemma server.
+///
+/// The numbered-batch protocol cannot be trusted there: llama-server runs the
+/// GGUF with `--no-jinja`, so the numbered contract is a plain-text request the
+/// model answers with syntactically valid but *shifted* numbering, which
+/// persisted each Chinese line under the NEXT English cue. One cue per request
+/// removes the numbering contract entirely.
+const kLocalFullTranslateBatchSize = 1;
+
+/// In-flight requests for the local per-cue path. llama-server serializes
+/// generation anyway; two keeps a reply decoding while the next is queued.
+const kLocalFullTranslateConcurrency = 2;
+
+/// Cache version stamped on an AI track translated by the local per-cue path.
+const kLocalFullTranslateCacheVersion = 'local-native-cue-v2';
+
+/// Whether [stamp] marks a local cache the per-cue path must rewrite.
+///
+/// Only stamps written by a local path are eligible, and only when they are not
+/// the current [kLocalFullTranslateCacheVersion] — an absent stamp (cloud runs,
+/// manual imports, pre-stamp installs) is never rewritten behind the user's
+/// back. `translateAll(force: true)` remains the explicit repair.
+bool isAffectedLocalTranslateCache(String? stamp) {
+  if (stamp == null || stamp.isEmpty) return false;
+  return stamp.startsWith('local-') && stamp != kLocalFullTranslateCacheVersion;
+}
+
 /// Phases of the manual full-video translation job (banner drives off this).
 enum FullTranslatePhase {
   /// No run yet for this media (banner shows the call-to-action).

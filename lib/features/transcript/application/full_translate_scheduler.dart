@@ -32,11 +32,16 @@ class FullTranslateScheduler {
     required this.onBatchFailed,
     this.shouldCancel,
     this.onMissing,
+    this.concurrency = kFullTranslateConcurrency,
   });
 
   /// Untranslated line indexes grouped into consecutive batches.
   final List<List<int>> batches;
 
+  /// Requests in flight at once. The managed local TranslateGemma path asks
+  /// one cue per request and runs shallower ([kLocalFullTranslateConcurrency])
+  /// because llama-server serializes generation.
+  final int concurrency;
   final Future<List<String?>?> Function(List<int> indexes, List<String> texts)
   translateBatch;
 
@@ -92,7 +97,7 @@ class FullTranslateScheduler {
     }
 
     final workers = List.generate(
-      batches.length.clamp(0, kFullTranslateConcurrency),
+      batches.length.clamp(0, concurrency),
       (_) => worker(),
     );
     await Future.wait(workers);

@@ -16,7 +16,12 @@
 ///    likely speaker turn, then the nearest word gap), then the pieces are
 ///    coalesced until the char/duration budget, a terminator, or a meaningful
 ///    gap (`pauseThresholdMs`) is reached. Splitting never edits the text and
-///    never moves a timestamp outside the original segment span.
+///    never moves a timestamp outside the original segment span. A segment
+///    that stops on a terminator and leaves only a word or two behind has lost
+///    the opening of the next sentence: that run is handed to the following
+///    segment when the recognizer's own punctuation and capitalisation say they
+///    are one utterance and the merged cue still fits the budget, so the short
+///    cue is regrouped at the boundary the recognizer already wrote.
 /// 3. **Plain-text** fallback when no timings are available — distribute
 ///    evenly across [mediaDurationMs] with one line per terminator or
 ///    `maxLineChars`.
@@ -74,6 +79,39 @@ const int _kMinSplitChars = 12;
 /// decide whether a reported cue duration carries pause information at all.
 const int _kPlausibleMsBase = 400;
 const int _kPlausibleMsPerChar = 120;
+
+/// Longest run of words a segment may leave *after* its last sentence
+/// terminator and still be treated as the opening of the next sentence rather
+/// than as speech of its own.
+const int _kMaxTailFragmentTokens = 3;
+const int _kMaxTailFragmentChars = 24;
+
+/// Tokens whose trailing period ends an abbreviation, not a sentence. A short
+/// run after one of these ("… Mr. Smith") is part of the same sentence and must
+/// never be handed to the following segment.
+const _abbreviations = <String>{
+  'mr.',
+  'mrs.',
+  'ms.',
+  'dr.',
+  'prof.',
+  'st.',
+  'jr.',
+  'sr.',
+  'vs.',
+  'etc.',
+  'mt.',
+  'ft.',
+  'no.',
+  'fig.',
+  'inc.',
+  'ltd.',
+  'ave.',
+  'blvd.',
+  'u.s.',
+  'a.m.',
+  'p.m.',
+};
 
 List<TranscriptLine> buildAsrTranscriptLines({
   required AsrResult result,
@@ -233,6 +271,14 @@ List<TranscriptLine> _groupFromSegments({
       out: atoms,
     );
   }
+  if (localWhisper) {
+    _rejoinSplitSentenceOpenings(
+      atoms: atoms,
+      maxLineChars: charBudget,
+      maxLineDurationMs: maxLineDurationMs,
+      pauseThresholdMs: pauseThresholdMs,
+    );
+  }
   if (atoms.isEmpty) return const <TranscriptLine>[];
 
   final lines = <_Line>[];
@@ -244,15 +290,27 @@ List<TranscriptLine> _groupFromSegments({
     final candidateDuration = next.endMs - current.words.first.startMs;
     final candidateTextLength = currentTextLength + 1 + next.text.length;
 
+    final previousText = current.words.last.text;
+    final closesPrevious =
+        localWhisper &&
+        gapMs <= pauseThresholdMs &&
+        candidateDuration <= maxLineDurationMs + 400 &&
+        candidateTextLength <= charBudget + _kMaxTailFragmentChars + 1 &&
+        !_endsWithAny(previousText, _clauseCodeUnits) &&
+        !previousText.endsWith('…') &&
+        _startsLower(next.text) &&
+        next.text.length <= _kMaxTailFragmentChars &&
+        next.text.split(' ').length <= _kMaxTailFragmentTokens &&
+        _endsWithTerminator(next.text);
     final shouldBreak =
-        _endsWithTerminator(current.words.last.text) ||
-        (localWhisper &&
-            (gapMs > pauseThresholdMs ||
-                current.words.last.text.endsWith('…'))) ||
-        (localWhisper
-            ? candidateDuration > maxLineDurationMs
-            : candidateDuration >= maxLineDurationMs) ||
-        candidateTextLength > charBudget;
+        !closesPrevious &&
+        (_endsWithTerminator(previousText) ||
+            (localWhisper &&
+                (gapMs > pauseThresholdMs || previousText.endsWith('…'))) ||
+            (localWhisper
+                ? candidateDuration > maxLineDurationMs
+                : candidateDuration >= maxLineDurationMs) ||
+            candidateTextLength > charBudget);
 
     if (shouldBreak) {
       lines.add(current);
@@ -267,6 +325,67 @@ List<TranscriptLine> _groupFromSegments({
 
   return lines.map(_lineToTranscriptLine).toList(growable: false);
 }
+
+/// Rejoins short sentence openings only within the configured pause threshold.
+void _rejoinSplitSentenceOpenings({
+  required List<_Word> atoms,
+  required int maxLineChars,
+  required int maxLineDurationMs,
+  required int pauseThresholdMs,
+}) {
+  for (var i = 0; i < atoms.length - 1; i++) {
+    final previous = atoms[i];
+    final next = atoms[i + 1];
+    if (next.startMs - previous.endMs > pauseThresholdMs) continue;
+    if (_hasIrregularWhitespace(previous.text) ||
+        _hasIrregularWhitespace(next.text)) {
+      continue;
+    }
+    final tokens = previous.text.split(' ');
+    final terminatorIndex = tokens.lastIndexWhere(_endsWithTerminator);
+    if (terminatorIndex < 0 || terminatorIndex == tokens.length - 1) continue;
+    final tail = tokens.sublist(terminatorIndex + 1);
+    if (tail.length > _kMaxTailFragmentTokens) continue;
+    final tailText = tail.join(' ');
+    if (tailText.length > _kMaxTailFragmentChars) continue;
+    if (_abbreviations.contains(tokens[terminatorIndex].toLowerCase())) {
+      continue;
+    }
+    if (!_startsUpper(tail.first) || !_startsLower(next.text)) continue;
+    final head = tokens.sublist(0, terminatorIndex + 1).join(' ');
+    if (tailText.length + 1 + next.text.length > maxLineChars) continue;
+    final span = previous.endMs - previous.startMs;
+    if (span < 2) continue;
+    final boundaryMs =
+        (previous.startMs +
+                span * head.length / (head.length + tailText.length))
+            .round()
+            .clamp(previous.startMs + 1, previous.endMs - 1);
+    final mergedDurationMs = next.endMs - boundaryMs;
+    if (mergedDurationMs <= 0 || mergedDurationMs > maxLineDurationMs) continue;
+    atoms[i] = _Word(text: head, startMs: previous.startMs, endMs: boundaryMs);
+    atoms[i + 1] = _Word(
+      text: '$tailText ${next.text}',
+      startMs: boundaryMs,
+      endMs: next.endMs,
+    );
+  }
+}
+
+bool _startsUpper(String text) {
+  if (text.isEmpty) return false;
+  final first = text.codeUnitAt(0);
+  return first >= 0x41 && first <= 0x5A;
+}
+
+bool _startsLower(String text) {
+  if (text.isEmpty) return false;
+  final first = text.codeUnitAt(0);
+  return first >= 0x61 && first <= 0x7A;
+}
+
+bool _hasIrregularWhitespace(String text) =>
+    text.contains(RegExp(r'\s{2,}|^\s|\s$'));
 
 /// Splits one word-less segment into readable pieces, appending them in
 /// reading order.
@@ -303,7 +422,7 @@ void _splitIntoCueAtoms({
     // Only single spaces are split on, so the tokens always rejoin into the
     // exact text the recognizer produced — no character is added, dropped, or
     // re-spaced. Any other whitespace shape is left untouched.
-    if (atom.text.contains(RegExp(r'\s{2,}|^\s|\s$'))) {
+    if (_hasIrregularWhitespace(atom.text)) {
       out.add(atom);
       continue;
     }

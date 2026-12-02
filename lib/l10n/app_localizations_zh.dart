@@ -185,6 +185,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get asrLanguageAutoDetect => 'Auto-detect language';
 
   @override
+  String get asrTranslateAfterRecognition => '识别完成后翻译';
+
+  @override
   String get asrStatusRecognizing => 'Recognizing…';
 
   @override
@@ -2811,6 +2814,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerMoreTranslateAll => '翻译全片';
 
   @override
+  String get fullTranslateBannerRetranslate => '重新翻译';
+
+  @override
   String get fullTranslateBannerCta => '翻译全片';
 
   @override
@@ -3784,6 +3790,9 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get asrLanguageAutoDetect => '自动检测语言';
+
+  @override
+  String get asrTranslateAfterRecognition => '识别完成后翻译';
 
   @override
   String get asrStatusRecognizing => '正在识别…';
@@ -6141,6 +6150,9 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get playerMoreTranslateAll => '翻译全片';
+
+  @override
+  String get fullTranslateBannerRetranslate => '重新翻译';
 
   @override
   String get fullTranslateBannerCta => '翻译全片';

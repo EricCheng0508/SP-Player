@@ -11,11 +11,17 @@ export 'package:enjoy_player/data/subtitle/subtitle_filename.dart';
 
 /// Language choice for ASR generation. A null [language] requests auto-detect.
 final class AsrLanguageSelection {
-  const AsrLanguageSelection.autoDetect() : language = null;
+  const AsrLanguageSelection.autoDetect({
+    this.translateAfterRecognition = false,
+  }) : language = null;
 
-  const AsrLanguageSelection.explicit(this.language);
+  const AsrLanguageSelection.explicit(
+    this.language, {
+    this.translateAfterRecognition = false,
+  });
 
   final String? language;
+  final bool translateAfterRecognition;
 }
 
 /// Returns trimmed language code, or null if cancelled.
@@ -71,6 +77,7 @@ Future<AsrLanguageSelection?> showAsrLanguageDialog(
   final l10n = AppLocalizations.of(context)!;
   final ctrl = TextEditingController(text: initialLanguage);
   var autoDetect = false;
+  var translateAfterRecognition = false;
   return showEnjoyAlertDialog<AsrLanguageSelection>(
     context: context,
     title: Text(l10n.asrLanguageTitle),
@@ -94,6 +101,13 @@ Future<AsrLanguageSelection?> showAsrLanguageDialog(
               border: const OutlineInputBorder(),
             ),
           ),
+          CheckboxListTile(
+            value: translateAfterRecognition,
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.asrTranslateAfterRecognition),
+            onChanged: (value) =>
+                setState(() => translateAfterRecognition = value ?? false),
+          ),
         ],
       ),
     ),
@@ -109,8 +123,13 @@ Future<AsrLanguageSelection?> showAsrLanguageDialog(
           Navigator.pop(
             ctx,
             autoDetect
-                ? const AsrLanguageSelection.autoDetect()
-                : AsrLanguageSelection.explicit(language),
+                ? AsrLanguageSelection.autoDetect(
+                    translateAfterRecognition: translateAfterRecognition,
+                  )
+                : AsrLanguageSelection.explicit(
+                    language,
+                    translateAfterRecognition: translateAfterRecognition,
+                  ),
           );
         },
         child: Text(MaterialLocalizations.of(ctx).okButtonLabel),

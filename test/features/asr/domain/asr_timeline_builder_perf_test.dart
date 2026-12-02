@@ -748,7 +748,7 @@ void main() {
   );
 
   test(
-    'incremental grouping matches the legacy derivation over fuzz cases',
+    'fuzz grouping preserves text and timing across Whisper boundary repairs',
     () {
       for (var seed = 0; seed < _kFuzzCases; seed++) {
         final rnd = math.Random(seed * 17 + 3);
@@ -770,7 +770,33 @@ void main() {
           maxLineChars: maxChars,
           pauseThresholdMs: pause,
         );
-        expect(got, legacy, reason: 'fuzz mismatch (seed $seed)');
+        final segments = result.segments;
+        final wordlessWhisper =
+            segments != null &&
+            segments.isNotEmpty &&
+            segments.every((segment) => segment.words?.isNotEmpty != true);
+        if (!wordlessWhisper) {
+          expect(got, legacy, reason: 'fuzz mismatch (seed $seed)');
+          continue;
+        }
+        expect(
+          got.map((line) => line.text).join(' '),
+          legacy.map((line) => line.text).join(' '),
+          reason: 'text (seed $seed)',
+        );
+        for (var i = 0; i < got.length; i++) {
+          final line = got[i];
+          expect(line.durationMs, greaterThanOrEqualTo(0));
+          expect(line.timeline, isNull);
+          if (i > 0) {
+            final before = got[i - 1];
+            expect(
+              line.startMs,
+              greaterThanOrEqualTo(before.startMs + before.durationMs),
+              reason: 'overlapping lines (seed $seed)',
+            );
+          }
+        }
       }
     },
   );

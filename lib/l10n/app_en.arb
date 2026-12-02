@@ -85,6 +85,7 @@
   "asrStatusUploading": "Uploading audio…",
   "asrLanguageTitle": "Spoken language",
   "asrLanguageAutoDetect": "Auto-detect language",
+  "asrTranslateAfterRecognition": "Translate after recognition",
   "asrStatusRecognizing": "Recognizing…",
   "asrStatusPolling": "Transcribing…",
   "asrStatusSaving": "Saving…",
@@ -1860,6 +1861,7 @@
   "@playerMoreTranslateAll": {
     "description": "More menu: translate every line of the active transcript in merged batches (ADR-0106)."
   },
+  "fullTranslateBannerRetranslate": "Translate again",
   "fullTranslateBannerCta": "Translate full video",
   "@fullTranslateBannerCta": {
     "description": "Translation banner call-to-action when nothing is translated yet."

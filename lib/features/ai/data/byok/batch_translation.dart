@@ -3,6 +3,7 @@ library;
 
 import 'package:enjoy_player/core/application/app_language_catalog.dart';
 import 'package:enjoy_player/features/ai/domain/capabilities/llm_capability.dart';
+import 'package:enjoy_player/features/ai/domain/prompts/translation_prompt.dart';
 
 /// Builds the system prompt for numbered multi-line translation.
 String buildBatchTranslationSystemPrompt({
@@ -126,6 +127,36 @@ Future<String?> translateLineAlone({
         'no labels, no commentary.',
     userPrompt: text,
     temperature: 0.3,
+    maxTokens: 512,
+  );
+  final cleaned = cleanSingleLineReply(reply);
+  return cleaned.isEmpty ? null : cleaned;
+}
+
+/// Translates ONE cue through the native translation prompt route.
+///
+/// The managed local TranslateGemma server is a translation model, not a chat
+/// model: it is served with `--no-jinja`, so the numbered batch contract
+/// degenerates into a plain-text request the model answers with syntactically
+/// valid but shifted numbering — every Chinese line then landed on the NEXT
+/// English cue. Asking one cue at a time through [buildTranslationSystemPrompt]
+/// (the same prompt the per-line translation capability uses) removes the
+/// numbering contract, so a reply can only be this cue's translation.
+Future<String?> translateLineNative({
+  required LlmCapability llm,
+  required String line,
+  required String sourceLanguage,
+  required String targetLanguage,
+}) async {
+  final text = line.trim();
+  if (text.isEmpty) return null;
+  final reply = await llm.generateText(
+    systemPrompt: buildTranslationSystemPrompt(
+      sourceLanguage: sourceLanguage,
+      targetLanguage: targetLanguage,
+    ),
+    userPrompt: buildTranslationUserPrompt(text),
+    temperature: 0.1,
     maxTokens: 512,
   );
   final cleaned = cleanSingleLineReply(reply);

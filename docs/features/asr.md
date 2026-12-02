@@ -261,3 +261,20 @@ instead, so the persisted preference matches the documented default. Later
 explicit Book/Clean choices are still honoured.
 
 The shipped local Whisper large-v3-turbo service returns timed segments without word timestamps. The subtitle builder keeps gaps and sentence boundaries between those segments, and splits long cues at punctuation or word boundaries. Timing inside a split segment is estimated within the original time span; punctuation and speaker labels are not fabricated. Existing tracks are unchanged until regenerated.
+
+### Sentence fragments
+
+For local Whisper segments without word timings, a short dangling sentence
+opening after a real terminator may join a lowercase continuation. Abbreviations
+such as `Dr.` do not count as sentence endings. The merge must fit the cue budget
+and stay within the pause threshold. A short lowercase ending with terminal
+punctuation can also complete an unfinished cue across a nearby segment boundary,
+with a small budget allowance so the last word is not stranded by a hard limit.
+Long pauses retain the recognizer's boundaries. Other engines are unchanged.
+
+### Translate after recognition
+
+The spoken-language dialog can request full-video translation after subtitle
+generation. The option is off by default and independent of language detection.
+It starts the existing translation job only after the generated track is saved
+and selected as primary. Failed or cancelled recognition does not start translation.

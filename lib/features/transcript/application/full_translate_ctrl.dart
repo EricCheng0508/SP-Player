@@ -23,6 +23,8 @@ import '../../../core/logging/log.dart';
 import '../../../core/riverpod/async_value_x.dart';
 import '../../../data/api/byok_secret_store.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/db/app_database_provider.dart';
+import '../../../data/db/settings_keys.dart';
 import '../../../data/subtitle/subtitle_markup_parser.dart';
 import '../../../data/subtitle/transcript_line.dart';
 import '../../ai/application/ai_capability_providers.dart';
@@ -127,6 +129,43 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
     throw StateError('Translation capability is not BYOK-backed');
   }
 
+  /// Whether the persisted translation endpoint is the managed local server.
+  ///
+  /// Read from the already-hydrated config the blocker judged, so the batch
+  /// strategy can never disagree with the endpoint that will actually be called.
+  bool _isLocalTranslationEndpoint() {
+    final config = translationConfigOf(ref.read(aiModalityConfigCtrlProvider));
+    return isLocalTranslationConfig(config);
+  }
+
+  /// Per-track stamp naming the translation path that produced the cached text
+  /// of AI track [aiTranscriptId], or null when no stamp was ever written.
+  Future<String?> _readCacheStamp(String aiTranscriptId) async {
+    try {
+      final db = ref.read(appDatabaseProvider);
+      return await db.settingsDao.readSetting(
+        SettingsKeys.translationCacheVersions.keyFor(aiTranscriptId),
+      );
+    } on Object catch (e, st) {
+      _log.warning('read translation cache stamp failed: $e', e, st);
+      return null;
+    }
+  }
+
+  Future<void> _writeCacheStamp(String aiTranscriptId, String? stamp) async {
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final key = SettingsKeys.translationCacheVersions.keyFor(aiTranscriptId);
+      if (stamp == null) {
+        await db.settingsDao.deleteSetting(key);
+      } else {
+        await db.settingsDao.writeSetting(key, stamp);
+      }
+    } on Object catch (e, st) {
+      _log.warning('write translation cache stamp failed: $e', e, st);
+    }
+  }
+
   @override
   FullTranslateUiState build(String mediaId) {
     ref.onDispose(_signalCancellation);
@@ -191,12 +230,23 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
         state = const FullTranslateUiState();
         return;
       }
-      state = _progressFrom(
+      final progress = _progressFrom(
         primaryLines,
         aiLines,
         primaryRow.language,
         aiRow.language,
       );
+      // A cache proven to come from the broken local numbered path is not
+      // "done": keeping it would hide the repair behind「翻译完成」. The counts
+      // stay truthful (the stale text is still on screen); only the phase drops
+      // back to idle so the banner offers the retranslate.
+      final affected = isAffectedLocalTranslateCache(
+        await _readCacheStamp(aiRow.id),
+      );
+      if (!current()) return;
+      state = affected && progress.phase == FullTranslatePhase.done
+          ? progress.copyWith(phase: FullTranslatePhase.idle)
+          : progress;
     } on Object catch (e, st) {
       _log.warning('hydrate progress failed: $e', e, st);
     }
@@ -364,6 +414,26 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
     await repo.selectTranslationIfAbsent(mediaId, primaryRow.id, aiId);
     if (_shouldStop) return;
 
+    final localEndpoint = _isLocalTranslationEndpoint();
+    final affectedCache = isAffectedLocalTranslateCache(
+      await _readCacheStamp(aiId),
+    );
+    if (_shouldStop) return;
+    final replaceCached = force || affectedCache;
+    if (replaceCached) {
+      for (var i = 0; i < aiLines.length; i++) {
+        if (aiLines[i].sourceKey == null) continue;
+        await repo.updateAutoTranslateLineText(
+          aiTranscriptId: aiId,
+          lineIndex: i,
+          text: aiLines[i].text,
+        );
+      }
+      await repo.flushAutoTranslateWrites();
+      await _writeCacheStamp(aiId, null);
+      if (_shouldStop) return;
+    }
+
     // Untranslated indexes derive from the track itself (resume semantics).
     final untranslated = <int>[];
     var translatedCount = 0;
@@ -378,7 +448,7 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
             targetLanguage: native,
           ) !=
           null;
-      if (!hasText || force) {
+      if (!hasText || replaceCached) {
         untranslated.add(i);
       } else {
         translatedCount++;
@@ -450,30 +520,38 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
         plainTextFromSubtitleMarkup(primaryLines[i].text).trim(),
     ];
 
-    final firstBatchSize = math.min(6, untranslated.length);
+    final firstBatchSize = localEndpoint ? 0 : math.min(6, untranslated.length);
     final batches = [
-      untranslated.take(firstBatchSize).toList(),
+      if (firstBatchSize > 0) untranslated.take(firstBatchSize).toList(),
       ...chunkTranslateBatches(
         untranslated.sublist(firstBatchSize),
-        kFullTranslateBatchSize,
+        localEndpoint ? kLocalFullTranslateBatchSize : kFullTranslateBatchSize,
       ),
     ];
+
+    Future<String?> translateOne(String text) => localEndpoint
+        ? translateLineNative(
+            llm: engine,
+            line: text,
+            sourceLanguage: sourceLanguage,
+            targetLanguage: native,
+          )
+        : translateLineAlone(
+            llm: engine,
+            line: text,
+            sourceLanguage: sourceLanguage,
+            targetLanguage: native,
+          );
     await FullTranslateScheduler(
       batches: batches,
+      concurrency: localEndpoint
+          ? kLocalFullTranslateConcurrency
+          : kFullTranslateConcurrency,
       shouldCancel: () => _shouldStop,
       translateBatch: (_, texts) async {
         if (_shouldStop) return null;
         if (texts.length == 1) {
-          return [
-            await raceCancel<String?>(
-              translateLineAlone(
-                llm: engine,
-                line: texts.single,
-                sourceLanguage: sourceLanguage,
-                targetLanguage: native,
-              ),
-            ),
-          ];
+          return [await raceCancel<String?>(translateOne(texts.single))];
         }
         return raceCancel(
           translateLinesBatch(
@@ -494,17 +572,13 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       _log.info('Filling ${missing.length} missing subtitle translations');
       await FullTranslateScheduler(
         batches: chunkTranslateBatches(missing, 1),
+        concurrency: localEndpoint
+            ? kLocalFullTranslateConcurrency
+            : kFullTranslateConcurrency,
         shouldCancel: () => _shouldStop,
         translateBatch: (indexes, texts) async {
           if (_shouldStop) return null;
-          final reply = await raceCancel(
-            translateLineAlone(
-              llm: engine,
-              line: texts.single,
-              sourceLanguage: sourceLanguage,
-              targetLanguage: native,
-            ),
-          );
+          final reply = await raceCancel(translateOne(texts.single));
           return [reply];
         },
         onBatchTranslated: applyBatch,
@@ -512,6 +586,15 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
       ).run(textsFor: textsFor);
     }
     await repo.flushAutoTranslateWrites();
+    // Stamp only a run that finished: a paused run's cache is a mix of the old
+    // and the new path, so it keeps the previous stamp (and stays eligible for
+    // the same repair) instead of claiming the new version.
+    if (!_shouldStop && translatedCount >= aiLines.length) {
+      await _writeCacheStamp(
+        aiId,
+        localEndpoint ? kLocalFullTranslateCacheVersion : null,
+      );
+    }
 
     if (!ref.mounted) return;
     final complete = translatedCount >= aiLines.length;

@@ -190,6 +190,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get asrLanguageAutoDetect => 'Auto-detect language';
 
   @override
+  String get asrTranslateAfterRecognition => 'Translate after recognition';
+
+  @override
   String get asrStatusRecognizing => 'Recognizing…';
 
   @override
@@ -2953,6 +2956,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerMoreTranslateAll => 'Translate full video';
+
+  @override
+  String get fullTranslateBannerRetranslate => 'Translate again';
 
   @override
   String get fullTranslateBannerCta => 'Translate full video';

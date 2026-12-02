@@ -423,6 +423,12 @@ abstract class AppLocalizations {
   /// **'Auto-detect language'**
   String get asrLanguageAutoDetect;
 
+  /// No description provided for @asrTranslateAfterRecognition.
+  ///
+  /// In en, this message translates to:
+  /// **'Translate after recognition'**
+  String get asrTranslateAfterRecognition;
+
   /// No description provided for @asrStatusRecognizing.
   ///
   /// In en, this message translates to:
@@ -5414,6 +5420,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Translate full video'**
   String get playerMoreTranslateAll;
+
+  /// No description provided for @fullTranslateBannerRetranslate.
+  ///
+  /// In en, this message translates to:
+  /// **'Translate again'**
+  String get fullTranslateBannerRetranslate;
 
   /// Translation banner call-to-action when nothing is translated yet.
   ///

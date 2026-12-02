@@ -76,6 +76,7 @@ void main() {
         'asr.long_form.attempt.': SettingsScope.user,
         'onboarding.empty_transcript.': SettingsScope.user,
         'transcript.deleted_sidecar.': SettingsScope.user,
+        'translation.cache_version.': SettingsScope.user,
       };
       expect(
         SettingsKeys.declaredFamilies.map((f) => f.prefix).toSet(),

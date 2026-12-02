@@ -16,6 +16,8 @@ import 'package:enjoy_player/features/asr/data/asr_audio_extractor.dart';
 import 'package:enjoy_player/features/library/domain/media.dart'
     as library_media;
 import 'package:enjoy_player/features/player/domain/playable_source.dart';
+import 'package:enjoy_player/features/transcript/application/full_translate_ctrl.dart';
+import 'package:enjoy_player/features/transcript/application/transcript_repository_provider.dart';
 import 'package:enjoy_player/features/transcript/presentation/import_subtitle_language_dialog.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
@@ -36,6 +38,7 @@ Future<void> launchAsrGeneration(
 }) async {
   final l10n = AppLocalizations.of(context)!;
   final db = ref.read(appDatabaseProvider);
+  final container = ProviderScope.containerOf(ref.context, listen: false);
   final registry = ref.read(mediaRegistryProvider);
   final controller = ref.read(
     asrGenerationControllerProvider(mediaId).notifier,
@@ -76,18 +79,36 @@ Future<void> launchAsrGeneration(
   );
   if (confirmed != true) return;
 
-  // Terminal outcome: returned by the controller above — no `ref` access
-  // needed, the sheet that started this is unmounted by now.
-  final job = await controller.generateTranscript(
-    mediaSourceUri: source.uri,
-    kind: kind,
-    language: language.language,
-    autoDetect: language.language == null,
-  );
+  final generation = language.translateAfterRecognition
+      ? container.listen(asrGenerationControllerProvider(mediaId), (_, _) {})
+      : null;
+  try {
+    final job = await controller.generateTranscript(
+      mediaSourceUri: source.uri,
+      kind: kind,
+      language: language.language,
+      autoDetect: language.language == null,
+    );
 
-  if (job?.phase == AsrGenerationPhase.success) {
-    AppNotice.successGlobal(l10n.asrStatusSuccess);
-  } else if (job?.phase == AsrGenerationPhase.error) {
-    AppNotice.errorGlobal(asrMessageForKey(l10n, job!.errorMessage));
+    if (job == null) return;
+    if (job.phase == AsrGenerationPhase.success) {
+      AppNotice.successGlobal(l10n.asrStatusSuccess);
+      final trackId = job.trackId;
+      if (generation == null || generation.closed || trackId == null) return;
+      final repo = container.read(transcriptRepositoryProvider);
+      final primary = await repo.primaryTranscriptRowForMedia(mediaId);
+      if (generation.closed || primary?.id != trackId) return;
+      final provider = fullTranslateCtrlProvider(mediaId);
+      final translation = container.listen(provider, (_, _) {});
+      try {
+        await container.read(provider.notifier).translateAll();
+      } finally {
+        translation.close();
+      }
+    } else if (job.phase == AsrGenerationPhase.error) {
+      AppNotice.errorGlobal(asrMessageForKey(l10n, job.errorMessage));
+    }
+  } finally {
+    generation?.close();
   }
 }

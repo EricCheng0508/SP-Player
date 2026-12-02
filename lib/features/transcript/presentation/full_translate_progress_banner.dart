@@ -22,6 +22,7 @@ class FullTranslateProgressBanner extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final running = state.phase == FullTranslatePhase.running;
+    final done = state.phase == FullTranslatePhase.done;
     final message = switch (state.blockReason) {
       FullTranslateBlockReason.noLlm => l10n.fullTranslateBannerErrorConfig,
       // Local TranslateGemma profile is set but the offline components are not
@@ -44,6 +45,8 @@ class FullTranslateProgressBanner extends ConsumerWidget {
         : (count / total).clamp(0.0, 1.0);
     final actionLabel = running
         ? l10n.pause
+        : done
+        ? l10n.fullTranslateBannerRetranslate
         : state.phase == FullTranslatePhase.paused || count > 0
         ? l10n.fullTranslateBannerContinue
         : l10n.fullTranslateBannerCta;
@@ -52,31 +55,29 @@ class FullTranslateProgressBanner extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SubtitleDisplayControls(
-          translationAction: state.phase == FullTranslatePhase.done
-              ? null
-              : TextButton.icon(
-                  key: const ValueKey('subtitle-translate-action'),
-                  icon: Icon(
-                    running ? EnjoyIcons.pause : EnjoyIcons.translate,
-                    size: 16,
-                  ),
-                  label: Text(actionLabel),
-                  onPressed: () {
-                    final ctrl = ref.read(provider.notifier);
-                    if (running) {
-                      ctrl.cancel();
-                    } else {
-                      if (!ref.read(subtitleTranslationVisibleProvider)) {
-                        unawaited(
-                          ref
-                              .read(transcriptPanelTranslationProvider.notifier)
-                              .setVisible(true),
-                        );
-                      }
-                      unawaited(ctrl.translateAll());
-                    }
-                  },
-                ),
+          translationAction: TextButton.icon(
+            key: const ValueKey('subtitle-translate-action'),
+            icon: Icon(
+              running ? EnjoyIcons.pause : EnjoyIcons.translate,
+              size: 16,
+            ),
+            label: Text(actionLabel),
+            onPressed: () {
+              final ctrl = ref.read(provider.notifier);
+              if (running) {
+                ctrl.cancel();
+              } else {
+                if (!ref.read(subtitleTranslationVisibleProvider)) {
+                  unawaited(
+                    ref
+                        .read(transcriptPanelTranslationProvider.notifier)
+                        .setVisible(true),
+                  );
+                }
+                unawaited(ctrl.translateAll(force: done));
+              }
+            },
+          ),
         ),
         if (running || message != null || (count > 0 && !state.isComplete))
           Padding(

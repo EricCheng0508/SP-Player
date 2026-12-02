@@ -9,11 +9,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Job extends FullTranslateCtrl {
+  bool lastForce = false;
   @override
   FullTranslateUiState build(String mediaId) => const FullTranslateUiState();
 
   @override
   Future<void> translateAll({bool force = false}) async {
+    lastForce = force;
     state = state.copyWith(phase: FullTranslatePhase.running, totalCount: 309);
   }
 
@@ -86,8 +88,11 @@ void main() {
       expect(find.text('Pause'), findsOneWidget);
       job.receive(309);
       await tester.pump();
-      expect(action, findsNothing);
+      expect(find.text('Translate again'), findsOneWidget);
       expect(bar, findsNothing);
+      await tester.tap(action);
+      await tester.pump();
+      expect(job.lastForce, isTrue);
       expect(tester.takeException(), isNull);
     },
   );

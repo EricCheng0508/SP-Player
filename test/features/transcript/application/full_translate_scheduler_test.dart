@@ -150,6 +150,46 @@ void main() {
       expect(started.length, lessThan(12));
       expect(failed, isEmpty);
     });
+
+    test('concurrency override bounds the local per-cue pool', () async {
+      var inFlight = 0;
+      var maxInFlight = 0;
+      final persisted = <int>[];
+      final scheduler = FullTranslateScheduler(
+        batches: [
+          for (var i = 0; i < 12; i++) [i],
+        ],
+        concurrency: kLocalFullTranslateConcurrency,
+        translateBatch: (indexes, texts) async {
+          inFlight++;
+          maxInFlight = maxInFlight > inFlight ? maxInFlight : inFlight;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          inFlight--;
+          return [for (final _ in indexes) '译文'];
+        },
+        onBatchTranslated: (indexes, _) => persisted.addAll(indexes),
+        onBatchFailed: (_) => fail('no batch should fail'),
+      );
+
+      await scheduler.run(textsFor: (indexes) async => ['text']);
+
+      expect(persisted.length, 12);
+      expect(maxInFlight, kLocalFullTranslateConcurrency);
+      expect(maxInFlight, lessThan(kFullTranslateConcurrency));
+    });
+
+    test('a zero concurrency override starts no work', () async {
+      final scheduler = FullTranslateScheduler(
+        batches: [
+          [0],
+        ],
+        concurrency: 0,
+        translateBatch: (_, _) async => fail('must not run'),
+        onBatchTranslated: (_, _) => fail('must not run'),
+        onBatchFailed: (_) => fail('must not run'),
+      );
+      await scheduler.run(textsFor: (_) async => ['x']);
+    });
   });
 
   group('FullTranslateUiState', () {

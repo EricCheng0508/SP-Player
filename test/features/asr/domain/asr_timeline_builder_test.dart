@@ -421,6 +421,209 @@ void main() {
     });
   });
 
+  group('AsrTimelineBuilder — split sentence openings', () {
+    test(
+      'moves a dangling sentence opening onto the cue that continues it',
+      () {
+        final lines = buildAsrTranscriptLines(
+          result: const AsrResult(
+            engine: AsrResult.localWhisperEngine,
+            text: 'So fucking funny! All right, everyone, listen up.',
+            segments: [
+              AsrSegment(
+                start: 81.09,
+                end: 82.75,
+                text: 'So fucking funny! All',
+                words: null,
+              ),
+              AsrSegment(
+                start: 82.9,
+                end: 83.74,
+                text: 'right, everyone, listen up.',
+                words: null,
+              ),
+            ],
+          ),
+          mediaDurationMs: 1343125,
+        );
+
+        expect(lines, hasLength(2));
+        expect(lines.first.text, 'So fucking funny!');
+        expect(lines.last.text, 'All right, everyone, listen up.');
+        expect(
+          lines.map((l) => l.text).join(' '),
+          'So fucking funny! All right, everyone, listen up.',
+        );
+        expect(lines.first.startMs, 81090);
+        expect(lines.first.startMs + lines.first.durationMs, lines[1].startMs);
+        expect(lines[1].startMs + lines[1].durationMs, 83740);
+      },
+    );
+
+    test('joins a short lowercase ending instead of leaving it on its own', () {
+      const first =
+          "Look, Stan, I know it's been really hard for you this month without having a";
+      final lines = buildAsrTranscriptLines(
+        result: const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: '$first home.',
+          segments: [
+            AsrSegment(start: 10, end: 15.9, text: first, words: null),
+            AsrSegment(start: 15.95, end: 16.23, text: 'home.', words: null),
+          ],
+        ),
+        mediaDurationMs: 60000,
+      );
+
+      expect(lines.single.text, '$first home.');
+      expect(lines.single.startMs, 10000);
+      expect(lines.single.durationMs, 6230);
+    });
+
+    test('does not pull a sentence forward over a multi-second silence', () {
+      final lines = buildAsrTranscriptLines(
+        result: const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: 'So funny! All right, everyone, listen up.',
+          segments: [
+            AsrSegment(
+              start: 81.09,
+              end: 82.75,
+              text: 'So funny! All',
+              words: null,
+            ),
+            AsrSegment(
+              start: 86.4,
+              end: 87.24,
+              text: 'right, everyone, listen up.',
+              words: null,
+            ),
+          ],
+        ),
+        mediaDurationMs: 1343125,
+      );
+
+      expect(lines.last.startMs, 86400);
+      expect(
+        lines.map((line) => line.text).join(' '),
+        'So funny! All right, everyone, listen up.',
+      );
+    });
+
+    test('leaves a dangling run across a real silence alone', () {
+      final lines = buildAsrTranscriptLines(
+        result: const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: "I'll kick your heated ass, bro! Just try to be still, Eric.",
+          segments: [
+            AsrSegment(
+              start: 688.52,
+              end: 690.64,
+              text: "I'll kick your heated ass, bro! Just",
+              words: null,
+            ),
+            AsrSegment(
+              start: 703.6,
+              end: 704.52,
+              text: 'try to be still, Eric.',
+              words: null,
+            ),
+          ],
+        ),
+        mediaDurationMs: 1343125,
+      );
+
+      expect(lines.first.text, "I'll kick your heated ass, bro! Just");
+      expect(lines.last.text, 'try to be still, Eric.');
+      expect(
+        lines.first.startMs + lines.first.durationMs,
+        lessThanOrEqualTo(lines[1].startMs),
+      );
+    });
+
+    test('never moves a run after an abbreviation', () {
+      final lines = buildAsrTranscriptLines(
+        result: const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: 'He shook hands with Dr. Smith and then left.',
+          segments: [
+            AsrSegment(
+              start: 10,
+              end: 11.2,
+              text: 'He shook hands with Dr. Smith',
+              words: null,
+            ),
+            AsrSegment(
+              start: 11.9,
+              end: 13,
+              text: 'and then left.',
+              words: null,
+            ),
+          ],
+        ),
+        mediaDurationMs: 60000,
+      );
+
+      expect(lines, hasLength(2));
+      expect(lines.first.text, 'He shook hands with Dr. Smith');
+      expect(lines.last.text, 'and then left.');
+    });
+
+    test('never moves a run that the next segment capitalises', () {
+      final lines = buildAsrTranscriptLines(
+        result: const AsrResult(
+          engine: AsrResult.localWhisperEngine,
+          text: 'Nobody laughed! Everyone stayed quiet.',
+          segments: [
+            AsrSegment(
+              start: 10,
+              end: 11.4,
+              text: 'Nobody laughed! Everyone',
+              words: null,
+            ),
+            AsrSegment(
+              start: 11.9,
+              end: 13,
+              text: 'Stayed quiet.',
+              words: null,
+            ),
+          ],
+        ),
+        mediaDurationMs: 60000,
+      );
+
+      expect(lines, hasLength(2));
+      expect(lines.first.text, 'Nobody laughed! Everyone');
+      expect(lines.last.text, 'Stayed quiet.');
+    });
+
+    test('leaves word-less cues of other engines untouched', () {
+      final lines = buildAsrTranscriptLines(
+        result: const AsrResult(
+          text: 'So fucking funny! All right, everyone, listen up.',
+          segments: [
+            AsrSegment(
+              start: 81.09,
+              end: 82.75,
+              text: 'So fucking funny! All',
+              words: null,
+            ),
+            AsrSegment(
+              start: 86.4,
+              end: 87.24,
+              text: 'right, everyone, listen up.',
+              words: null,
+            ),
+          ],
+        ),
+        mediaDurationMs: 1343125,
+      );
+
+      expect(lines.first.text, 'So fucking funny! All');
+      expect(lines.last.text, 'right, everyone, listen up.');
+    });
+  });
+
   test('unmarked timed transcription keeps the legacy segment boundaries', () {
     const text =
         'Now we are walking toward the other building and I would like to know when we are going to reach it';

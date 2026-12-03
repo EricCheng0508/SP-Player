@@ -64,6 +64,13 @@ void main() {
       .toSet();
 
   group('kSettingsRegistry <-> kSettingsSectionSpecs', () {
+    test('legacy component string resolves to the combined AI section', () {
+      expect(
+        settingsSectionSpecById('localComponents'),
+        same(settingsSectionSpecById(SettingsSectionIds.aiProviders)),
+      );
+    });
+
     test('spec section ids exactly cover the registry section headers', () {
       final specIds = kSettingsSectionSpecs.map((s) => s.sectionId).toSet();
       expect(
@@ -95,10 +102,11 @@ void main() {
     });
 
     test('every SettingsSectionIds constant is a registered section', () {
+      // `localComponents` is a legacy alias of `aiProviders` (one merged
+      // category), so the declared ids resolve to the registered set.
       const declaredIds = <String>{
         SettingsSectionIds.appearanceLanguage,
         SettingsSectionIds.aiProviders,
-        SettingsSectionIds.localComponents,
         SettingsSectionIds.network,
         SettingsSectionIds.recording,
         SettingsSectionIds.keyboardShortcuts,
@@ -111,6 +119,13 @@ void main() {
         reason:
             'a SettingsSectionIds constant that is neither registered nor '
             'specced is dead code — register it or delete it',
+      );
+      expect(
+        registeredSectionIds,
+        isNot(contains('localComponents')),
+        reason:
+            'the standalone Local components category must not come back; '
+            'component management lives inside AI & components',
       );
     });
 

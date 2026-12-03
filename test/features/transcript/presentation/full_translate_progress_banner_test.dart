@@ -30,40 +30,54 @@ class _Job extends FullTranslateCtrl {
           : FullTranslatePhase.running,
     );
   }
+
+  void pausePartial(int count) {
+    state = state.copyWith(
+      translatedCount: count,
+      phase: FullTranslatePhase.paused,
+      blockReason: FullTranslateBlockReason.partialFailure,
+      failedCount: 2,
+    );
+  }
+}
+
+Future<_Job> _pumpBanner(WidgetTester tester) async {
+  final provider = fullTranslateCtrlProvider('video');
+  final job = _Job();
+  final colors = ColorScheme.fromSeed(seedColor: Colors.indigo);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        provider.overrideWith(() => job),
+        subtitleTranslationVisibleProvider.overrideWithValue(true),
+      ],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: ThemeData(
+          colorScheme: colors,
+          extensions: [EnjoyThemeTokens.build(colors)],
+        ),
+        home: const Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 290,
+              child: FullTranslateProgressBanner(mediaId: 'video'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  return job;
 }
 
 void main() {
   testWidgets(
     'one toolbar action starts, pauses and resumes on a narrow panel',
     (tester) async {
-      final provider = fullTranslateCtrlProvider('video');
-      final job = _Job();
-      final colors = ColorScheme.fromSeed(seedColor: Colors.indigo);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            provider.overrideWith(() => job),
-            subtitleTranslationVisibleProvider.overrideWithValue(true),
-          ],
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            theme: ThemeData(
-              colorScheme: colors,
-              extensions: [EnjoyThemeTokens.build(colors)],
-            ),
-            home: const Scaffold(
-              body: Center(
-                child: SizedBox(
-                  width: 290,
-                  child: FullTranslateProgressBanner(mediaId: 'video'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      final job = await _pumpBanner(tester);
       final action = find.byKey(const ValueKey('subtitle-translate-action'));
       final bar = find.byType(LinearProgressIndicator);
       expect(action, findsOneWidget);
@@ -91,7 +105,30 @@ void main() {
       expect(action, findsNothing);
       expect(find.text('Translate again'), findsNothing);
       expect(bar, findsNothing);
+      expect(find.text('Done · 309 / 309 lines'), findsOneWidget);
+      expect(find.textContaining('Cached'), findsNothing);
+      // Completion is reported in place: no success toast, no extra overlay.
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a paused partial run is never labelled complete', (
+    tester,
+  ) async {
+    final job = await _pumpBanner(tester);
+    await tester.tap(find.byKey(const ValueKey('subtitle-translate-action')));
+    await tester.pump();
+    job.receive(6);
+    await tester.pump();
+    job.pausePartial(6);
+    await tester.pump();
+
+    expect(find.textContaining('Done ·'), findsNothing);
+    expect(find.text('Continue translation'), findsOneWidget);
+    expect(find.textContaining('Cached 6 / 309'), findsOneWidget);
+    expect(find.textContaining('lines failed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

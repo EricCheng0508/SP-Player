@@ -1,5 +1,8 @@
 /// Duet player top bar (ADR-0093, canvas v30) — collapse + title/meta, the
-/// centered mode switch, then Share, the Subtitles chip and ⋯ More.
+/// centered mode switch, then Share and the Subtitles chip. The former ⋯
+/// More entry is gone: its actions live in their own surfaces (subtitle
+/// sheet, library Edit details, Settings → keyboard shortcuts) and the
+/// loop-clip export rides the Echo loop's own action menu.
 library;
 
 import 'dart:async' show unawaited;
@@ -28,10 +31,10 @@ import 'package:enjoy_player/features/hotkeys/presentation/hotkey_tooltip_label.
 import 'package:enjoy_player/features/onboarding/domain/onboarding_tip_id.dart';
 import 'package:enjoy_player/features/onboarding/presentation/onboarding_target.dart';
 import 'package:enjoy_player/features/share_poster/presentation/share_practice_poster_button.dart';
+import 'package:enjoy_player/features/library/presentation/edit_media_details.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/presentation/subtitle_track_picker_sheet.dart';
 import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
-import 'player_more_menu.dart';
 import 'player_window_chrome.dart';
 import 'player_top_bar_chip.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
@@ -66,11 +69,7 @@ class PlayerTopBar extends ConsumerWidget {
     final phone =
         !inVideoColumn &&
         MediaQuery.sizeOf(context).width < t.breakpointCompact;
-    final barHeight = phone
-        ? null
-        : inVideoColumn
-        ? kPlayerPageHeaderHeight
-        : t.playerTopBarHeight;
+    final barHeight = phone ? null : kPlayerPageHeaderHeight;
     final leadingPad = phone || inVideoColumn ? 6.0 : 10.0;
     final trailingPad = phone ? 8.0 : 6.0;
     return Container(
@@ -85,13 +84,24 @@ class PlayerTopBar extends ConsumerWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               if (inVideoColumn) {
-                final title = Text(
-                  chrome?.mediaTitle ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tt.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: t.ink,
+                final title = Tooltip(
+                  message: l10n.mediaEditDetails,
+                  child: EnjoyPressable(
+                    key: const ValueKey('player-top-bar-edit-details'),
+                    onTap: () =>
+                        unawaited(editMediaDetailsForId(context, ref, mediaId)),
+                    borderRadius: BorderRadius.circular(8),
+                    pressedScale: 1,
+                    semanticsLabel: l10n.mediaEditDetails,
+                    child: Text(
+                      chrome?.mediaTitle ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tt.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: t.ink,
+                      ),
+                    ),
                   ),
                 );
                 return Row(
@@ -107,8 +117,10 @@ class PlayerTopBar extends ConsumerWidget {
                             onPressed: () =>
                                 unawaited(collapseExpandedPlayer(ref, context)),
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(child: IgnorePointer(child: title)),
+                          if (constraints.maxWidth >= 560) ...[
+                            const SizedBox(width: 6),
+                            Expanded(child: IgnorePointer(child: title)),
+                          ],
                         ],
                       ),
                     ),
@@ -116,17 +128,17 @@ class PlayerTopBar extends ConsumerWidget {
                       lens: lens,
                       lensesEnabled: hasLines,
                       compact: true,
-                      iconsOnly: constraints.maxWidth < 640,
-                      compactHeight: 28,
+                      dense: constraints.maxWidth < 560,
                     ),
                     Expanded(
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          _ShareAction(
-                            mediaId: mediaId,
-                            echoActive: echoActive,
-                          ),
+                          if (constraints.maxWidth >= 560)
+                            _ShareAction(
+                              mediaId: mediaId,
+                              echoActive: echoActive,
+                            ),
                         ],
                       ),
                     ),
@@ -161,14 +173,25 @@ class PlayerTopBar extends ConsumerWidget {
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                chrome?.mediaTitle ?? '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tt.labelLarge?.copyWith(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: t.ink,
+                              EnjoyPressable(
+                                key: const ValueKey(
+                                  'player-top-bar-edit-details',
+                                ),
+                                onTap: () => unawaited(
+                                  editMediaDetailsForId(context, ref, mediaId),
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                                pressedScale: 1,
+                                semanticsLabel: l10n.mediaEditDetails,
+                                child: Text(
+                                  chrome?.mediaTitle ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.labelLarge?.copyWith(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: t.ink,
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 3),
@@ -203,8 +226,6 @@ class PlayerTopBar extends ConsumerWidget {
                           mediaId: mediaId,
                           showLabel: showSubtitleLabel,
                         ),
-                        const SizedBox(width: 4),
-                        _MoreAction(mediaId: mediaId),
                       ],
                     ),
                   ),
@@ -248,8 +269,7 @@ class _ModeSegmented extends ConsumerWidget {
     required this.lens,
     required this.lensesEnabled,
     this.compact = false,
-    this.iconsOnly = false,
-    this.compactHeight = 36,
+    this.dense = false,
   });
 
   final PlayerLens lens;
@@ -257,10 +277,9 @@ class _ModeSegmented extends ConsumerWidget {
   /// Echo and Dictate need transcript lines; leaving them never does.
   final bool lensesEnabled;
 
-  /// Phone: label-only segments, no keycaps.
   final bool compact;
-  final bool iconsOnly;
-  final double compactHeight;
+
+  final bool dense;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -286,7 +305,7 @@ class _ModeSegmented extends ConsumerWidget {
       final selected = lens == value;
       final enabled = value == PlayerLens.listen || lensesEnabled || selected;
       final fg = selected ? selectedFg : (enabled ? t.ink2 : t.ink3);
-      final radius = compact ? 11.0 : 10.0;
+      const radius = 12.0;
       return Tooltip(
         message: tooltip ?? label,
         child: EnjoyPressable(
@@ -299,11 +318,9 @@ class _ModeSegmented extends ConsumerWidget {
           child: AnimatedContainer(
             duration: t.motionFast,
             curve: Curves.easeOutCubic,
-            height: compact ? compactHeight : 34,
-            padding: EdgeInsets.only(
-              left: compact ? 13 : 12,
-              right: compact ? 13 : (keycap != null && keycaps ? 10 : 16),
-            ),
+            height: 40,
+            constraints: BoxConstraints(minWidth: dense ? 0 : 104),
+            padding: EdgeInsets.symmetric(horizontal: dense ? 4 : 14),
             decoration: ShapeDecoration(
               color: selected ? t.raised : Colors.transparent,
               shape: RoundedSuperellipseBorder(
@@ -314,17 +331,16 @@ class _ModeSegmented extends ConsumerWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (!compact || iconsOnly) Icon(icon, size: 17, color: fg),
-                if (!compact) const SizedBox(width: 8),
-                if (!iconsOnly)
-                  Text(
-                    label,
-                    style: tt.labelMedium?.copyWith(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
-                    ),
+                Icon(icon, size: 18, color: fg),
+                SizedBox(width: dense ? 4 : 8),
+                Text(
+                  label,
+                  style: tt.labelMedium?.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
                   ),
+                ),
                 if (keycap != null && keycaps) ...[
                   const SizedBox(width: 8),
                   EnjoyKeycap(label: keycap),
@@ -342,7 +358,7 @@ class _ModeSegmented extends ConsumerWidget {
       decoration: ShapeDecoration(
         color: t.sunk,
         shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(compact ? 14 : 13),
+          borderRadius: BorderRadius.circular(compact ? 15 : 15),
         ),
       ),
       child: Row(
@@ -425,31 +441,6 @@ class _SubtitlesActionState extends ConsumerState<_SubtitlesAction> {
   }
 }
 
-class _MoreAction extends StatelessWidget {
-  const _MoreAction({required this.mediaId});
-
-  final String mediaId;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EnjoyThemeTokens.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    return IconButton(
-      key: const ValueKey('player-top-bar-more'),
-      tooltip: l10n.playerMore,
-      icon: const Icon(EnjoyIcons.more, size: 20),
-      color: t.ink2,
-      style: IconButton.styleFrom(
-        fixedSize: const Size(40, 40),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(t.radiusControl),
-        ),
-      ),
-      onPressed: () => openPlayerMoreMenu(context, mediaId),
-    );
-  }
-}
-
 class _ShareAction extends StatelessWidget {
   const _ShareAction({
     required this.mediaId,
@@ -507,13 +498,11 @@ class _PhoneTopBar extends ConsumerWidget {
             ),
             Expanded(
               child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: _ModeSegmented(
-                    lens: lens,
-                    lensesEnabled: echoEnabled,
-                    compact: true,
-                  ),
+                child: _ModeSegmented(
+                  lens: lens,
+                  lensesEnabled: echoEnabled,
+                  compact: true,
+                  dense: true,
                 ),
               ),
             ),

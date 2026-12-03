@@ -65,7 +65,6 @@ void main() {
       const knownSectionIds = {
         SettingsSectionIds.appearanceLanguage,
         SettingsSectionIds.aiProviders,
-        SettingsSectionIds.localComponents,
         SettingsSectionIds.network,
         SettingsSectionIds.recording,
         SettingsSectionIds.keyboardShortcuts,
@@ -82,6 +81,22 @@ void main() {
               'registry entry',
         );
       }
+    });
+
+    test('the removed local-components category aliases AI & components', () {
+      expect(
+        SettingsSectionIds.localComponents,
+        SettingsSectionIds.aiProviders,
+        reason:
+            'the standalone Local components category is gone; its legacy id '
+            'must resolve to the merged AI & components category so old deep '
+            'links and saved selections still land somewhere',
+      );
+      final componentRows = kSettingsRegistry
+          .where((d) => d.rowId == 'componentList')
+          .toList();
+      expect(componentRows, hasLength(1));
+      expect(componentRows.single.sectionId, SettingsSectionIds.aiProviders);
     });
   });
 }

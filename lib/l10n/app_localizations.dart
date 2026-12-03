@@ -1773,6 +1773,18 @@ abstract class AppLocalizations {
   /// **'Configure your own API keys per feature; speech recognition and translation use local components by default.'**
   String get settingsSectionAiHint;
 
+  /// Header of the single merged AI configuration and local components section.
+  ///
+  /// In en, this message translates to:
+  /// **'AI & components'**
+  String get settingsSectionAiComponents;
+
+  /// Subtitle under the merged AI & components section header.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud translation profiles and the local Whisper / Qwen / translation runtimes and models, in one place.'**
+  String get settingsSectionAiComponentsHint;
+
   /// Settings tile title for AI provider configuration.
   ///
   /// In en, this message translates to:
@@ -5696,6 +5708,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cached {translated} / {total} lines'**
   String fullTranslateBannerCachedProgress(int translated, int total);
+
+  /// Translation banner in-place completion readout; no toast is shown.
+  ///
+  /// In en, this message translates to:
+  /// **'Done · {translated} / {total} lines'**
+  String fullTranslateBannerDoneProgress(int translated, int total);
 
   /// Translation banner meta: furthest translated playback minute.
   ///

@@ -15,7 +15,11 @@ import 'package:enjoy_player/core/window/desktop_window.dart';
 
 /// Width of the drag strip between the video column and the rail.
 const double kPlayerSplitterHitWidth = 12;
-const double kPlayerPageHeaderHeight = 44;
+
+/// Height of the player's single desktop header row — the top bar, the
+/// subtitle rail header and the drag band above the splitter all use it so
+/// the 40 px lens switch fits on one row without a second band.
+const double kPlayerPageHeaderHeight = 54;
 const double kMinDesktopVideoColumnWidth = 428;
 
 /// True when the player body draws the dock itself, inside the left column.

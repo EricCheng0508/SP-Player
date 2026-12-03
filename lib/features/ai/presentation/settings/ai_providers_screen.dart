@@ -167,22 +167,12 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
                 ? Text(l10n.loading)
                 : cloudState.hasError
                 ? Text(l10n.errorGenericLoadFailed)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        l10n.aiLocalTranslationDescription,
-                        style: tt.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          height: 1.35,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const AsrLocalComponents(
-                        kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
-                        allowArchiveImport: true,
-                      ),
-                    ],
+                : Text(
+                    l10n.aiLocalTranslationDescription,
+                    style: tt.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      height: 1.35,
+                    ),
                   ),
             cloudBody: _CloudBox(
               title: l10n.aiCloudLlmTitle,
@@ -216,15 +206,19 @@ class _AiEnginesBodyState extends ConsumerState<AiEnginesBody> {
               children: [
                 const AsrLocalComponents(
                   kinds: [
+                    ComponentKind.asrRuntime,
+                    ComponentKind.asrModel,
                     ComponentKind.qwenAsrRuntime,
                     ComponentKind.qwenAsrModel,
                     ComponentKind.qwenAlignerModel,
-                    ComponentKind.asrRuntime,
-                    ComponentKind.asrModel,
                   ],
                   allowArchiveImport: true,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
+                const AsrLocalComponents(
+                  kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+                  allowArchiveImport: true,
+                ),
                 const LiveEngineSelector(),
                 const SizedBox(height: 6),
                 Text(

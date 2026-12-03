@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.14]
+
+### Changed
+
+- Keep AI configuration and local component management in one category inside Settings, without a separate main-navigation entry or duplicate component page.
+- Enlarge the Listen / Echo / Dictate mode controls while retaining their labels, keyboard shortcuts and a single desktop player header.
+- Remove the player's top-level more menu; retain dedicated subtitle/display/window controls and existing media-editing, shortcut and loop-export capabilities in their appropriate locations.
+
+### Fixed
+
+- In-app notices use the active theme's surface, text and border colors instead of a dark success box on light pages.
+- Subtitle translation completion is shown in place; partial failures retain their retry and cached-progress states instead of looking complete.
+
 ## [0.10.13]
 
 ### Added

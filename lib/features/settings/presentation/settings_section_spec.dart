@@ -21,7 +21,6 @@ import 'package:enjoy_player/features/settings/presentation/widgets/sections/abo
 import 'package:enjoy_player/features/settings/presentation/widgets/sections/ai_providers_section.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/sections/appearance_language_section.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/sections/developer_section.dart';
-import 'package:enjoy_player/features/local_components/presentation/local_components_section.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/sections/keyboard_shortcuts_section.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/sections/network_section.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/sections/recording_section.dart';
@@ -156,30 +155,28 @@ final List<SettingsSectionSpec> kSettingsSectionSpecs = [
   SettingsSectionSpec(
     sectionId: SettingsSectionIds.aiProviders,
     icon: EnjoyIcons.sparkle,
-    title: (l10n) => l10n.settingsSectionAi,
-    hint: (l10n) => l10n.settingsSectionAiHint,
+    title: (l10n) => l10n.settingsSectionAiComponents,
+    hint: (l10n) => l10n.settingsSectionAiComponentsHint,
     rows: [
       SettingsRowSpec(
         rowId: 'aiProviders',
-        title: (l10n) => l10n.settingsSectionAi,
+        title: (l10n) => l10n.settingsSectionAiComponents,
       ),
-    ],
-    body: () => const AiProvidersSectionBody(),
-    wrapInCard: false,
-    collapsedByDefault: true,
-  ),
-  SettingsSectionSpec(
-    sectionId: SettingsSectionIds.localComponents,
-    icon: EnjoyIcons.download,
-    title: (l10n) => l10n.settingsSectionLocalComponents,
-    hint: (l10n) => l10n.settingsSectionLocalComponentsHint,
-    rows: [
       SettingsRowSpec(
         rowId: 'componentList',
         title: (l10n) => l10n.settingsSectionLocalComponents,
+        searchableText: (l10n) => [
+          l10n.settingsSectionLocalComponentsHint,
+          'whisper',
+          'qwen',
+          'model',
+          'runtime',
+          '模型',
+          '组件',
+        ],
       ),
     ],
-    body: () => const LocalComponentsSectionBody(),
+    body: () => const AiProvidersSectionBody(),
     wrapInCard: false,
     collapsedByDefault: true,
   ),
@@ -293,7 +290,9 @@ final Map<String, SettingsSectionSpec> _specsById = {
 /// Resolves a section id (e.g. a route argument) to its spec; `null` when the
 /// id matches no section.
 SettingsSectionSpec? settingsSectionSpecById(String sectionId) =>
-    _specsById[sectionId];
+    _specsById[sectionId == 'localComponents'
+        ? SettingsSectionIds.aiProviders
+        : sectionId];
 
 /// Resolves `kSettingsRegistry` descriptors into localized, searchable
 /// [SettingsSearchEntry] values (section headers and rows alike) by looking

@@ -1,5 +1,6 @@
 /// In-app notices (Aurora toasts over SnackBars) with semantic glyphs and
-/// shell-aware margins.
+/// shell-aware margins. The surface is the current theme's raised layer with
+/// its own ink and hairline, so a light page no longer shows a dark box.
 library;
 
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
@@ -13,16 +14,12 @@ import 'package:enjoy_player/core/interaction/haptics.dart';
 import 'package:enjoy_player/core/logging/log.dart';
 import 'package:enjoy_player/core/notices/root_shell_bottom_inset.dart';
 import 'package:enjoy_player/core/player/player_surface_overlay_coordinator.dart';
-import 'package:enjoy_player/core/theme/colors.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 
 final _log = logNamed('AppNotice');
 
-/// Toast surface color for [AppNotice] in [brightness].
-Color appNoticeBackground(Brightness brightness) =>
-    brightness == Brightness.light
-    ? const Color(0xF516161D)
-    : const Color(0xFF2A2A33);
+/// Toast surface color for [AppNotice] — the active theme's raised layer.
+Color appNoticeBackground(EnjoyThemeTokens tokens) => tokens.raised;
 
 /// Root [ScaffoldMessenger] so notices work from any [BuildContext] (e.g. hotkeys).
 final GlobalKey<ScaffoldMessengerState> appScaffoldMessengerKey =
@@ -137,35 +134,27 @@ abstract final class AppNotice {
       final theme = Theme.of(context);
       final tokens = EnjoyThemeTokens.of(context);
 
-      final backgroundColor = appNoticeBackground(theme.brightness);
-      const foregroundColor = Color(0xFFF4F4F7);
-      late final Color iconColor;
-      late final IconData icon;
-      late final Duration duration;
-      late final bool wantsDismiss;
-
-      switch (kind) {
-        case _AppNoticeKind.success:
-          iconColor = const Color(0xFFF4F4F7);
-          icon = EnjoyIcons.checkCircleFill;
-          duration = const Duration(seconds: 3);
-          wantsDismiss = false;
-        case _AppNoticeKind.error:
-          iconColor = AppColors.dangerDark;
-          icon = EnjoyIcons.errorFill;
-          duration = const Duration(seconds: 5);
-          wantsDismiss = true;
-        case _AppNoticeKind.info:
-          iconColor = AppColors.brandOnDark;
-          icon = EnjoyIcons.infoFill;
-          duration = const Duration(seconds: 3);
-          wantsDismiss = false;
-        case _AppNoticeKind.warning:
-          iconColor = const Color(0xFFF4F4F7);
-          icon = EnjoyIcons.warning;
-          duration = const Duration(seconds: 4);
-          wantsDismiss = true;
-      }
+      final backgroundColor = appNoticeBackground(tokens);
+      final foregroundColor = tokens.ink;
+      final iconColor = switch (kind) {
+        _AppNoticeKind.success => tokens.scoreGood,
+        _AppNoticeKind.error => tokens.danger,
+        _AppNoticeKind.info => tokens.originalInk,
+        _AppNoticeKind.warning => tokens.scoreWarn,
+      };
+      final icon = switch (kind) {
+        _AppNoticeKind.success => EnjoyIcons.checkCircleFill,
+        _AppNoticeKind.error => EnjoyIcons.errorFill,
+        _AppNoticeKind.info => EnjoyIcons.infoFill,
+        _AppNoticeKind.warning => EnjoyIcons.warning,
+      };
+      final duration = switch (kind) {
+        _AppNoticeKind.error => const Duration(seconds: 5),
+        _AppNoticeKind.warning => const Duration(seconds: 4),
+        _ => const Duration(seconds: 3),
+      };
+      final wantsDismiss =
+          kind == _AppNoticeKind.error || kind == _AppNoticeKind.warning;
 
       if (kind == _AppNoticeKind.error || kind == _AppNoticeKind.warning) {
         m.clearSnackBars();
@@ -213,7 +202,7 @@ abstract final class AppNotice {
           elevation: elevation,
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(radius),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+            side: BorderSide(color: tokens.line),
           ),
           backgroundColor: backgroundColor,
           duration: duration,
@@ -315,7 +304,7 @@ class _AppNoticeBody extends StatelessWidget {
                 Flexible(
                   child: TextButton(
                     style: TextButton.styleFrom(
-                      foregroundColor: AppColors.brandOnDark,
+                      foregroundColor: tokens.accentInk,
                       padding: EdgeInsets.symmetric(horizontal: tokens.space8),
                     ),
                     onPressed: action.onPressed,

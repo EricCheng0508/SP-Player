@@ -14,8 +14,16 @@ library;
 abstract final class SettingsSectionIds {
   // 本地版：账号分区已下线，id 一并移除。
   static const appearanceLanguage = 'appearanceLanguage';
+
+  /// The single "AI & components" category: cloud translation profiles and
+  /// every local speech / translation component share one page.
   static const aiProviders = 'aiProviders';
-  static const localComponents = 'localComponents';
+
+  /// Legacy id of the removed standalone "Local components" category. It
+  /// aliases [aiProviders] so an old deep link, saved rail selection or setup
+  /// wizard target lands on the merged category instead of a blank page.
+  static const localComponents = aiProviders;
+
   static const network = 'network';
   static const recording = 'recording';
   static const keyboardShortcuts = 'keyboardShortcuts';
@@ -122,11 +130,7 @@ const List<SettingsEntryDescriptor> kSettingsRegistry = [
     rowId: 'aiProviders',
   ),
   SettingsEntryDescriptor(
-    sectionId: SettingsSectionIds.localComponents,
-    collapsedByDefault: true,
-  ),
-  SettingsEntryDescriptor(
-    sectionId: SettingsSectionIds.localComponents,
+    sectionId: SettingsSectionIds.aiProviders,
     rowId: 'componentList',
   ),
   SettingsEntryDescriptor(

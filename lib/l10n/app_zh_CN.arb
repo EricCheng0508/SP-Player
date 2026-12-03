@@ -618,6 +618,8 @@
   "@settingsSectionAiHint": {
     "description": "Subtitle under the AI settings section header."
   },
+  "settingsSectionAiComponents": "AI 与组件",
+  "settingsSectionAiComponentsHint": "云端翻译配置与本地的 Whisper / Qwen / 翻译运行时和模型，都在这一页。",
   "settingsAiProvidersSpeechKindHintOpenAi": "OpenAI 兼容：用于语音转文字（生成字幕、听写、跟读复述）。",
   "settingsAiProvidersSpeechKindHintAzure": "Azure 语音：音素级发音诊断；也支持语音转文字。不配置则跟读打分自动走本地评估。",
   "settingsAiProvidersTileTitle": "AI 提供商",
@@ -1164,6 +1166,7 @@
   "fullTranslateBannerContinue": "继续翻译",
   "fullTranslateBannerRunningTitle": "翻译中 {translated} / {total} 句",
   "fullTranslateBannerCachedProgress": "已缓存 {translated} / {total} 句",
+  "fullTranslateBannerDoneProgress": "已完成 · {translated} / {total} 句",
   "fullTranslateBannerReachedMinute": "已翻译到视频第 {minutes} 分钟",
   "fullTranslateBannerPausedFailure": "有 {failed} 句翻译失败，可点「继续翻译」重试",
   "fullTranslateBannerPausedStopped": "已停止，可点「继续翻译」接着翻",

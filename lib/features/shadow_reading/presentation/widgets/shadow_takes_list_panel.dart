@@ -1,6 +1,8 @@
 /// The full list of the loop's takes (canvas v30, D6.3): the player margin
 /// on desktop, a bottom sheet on phones. Play, score or open the assessment,
-/// delete (decision R2), and the pitch contour toggle.
+/// delete (decision R2), the pitch contour toggle, and — while the loop is
+/// exportable — the loop-clip export that used to sit in the removed player
+/// ⋯ menu.
 library;
 
 import 'dart:async';
@@ -21,7 +23,10 @@ import 'package:enjoy_player/features/shadow_reading/application/shadow_take_pro
 import 'package:enjoy_player/features/shadow_reading/application/shadow_takes_ui_state.dart';
 import 'package:enjoy_player/features/shadow_reading/presentation/recording_assessment_button.dart';
 import 'package:enjoy_player/features/shadow_reading/presentation/recording_assessment_flow.dart';
+import 'package:enjoy_player/features/player/application/loop_clip_export_availability.dart';
+import 'package:enjoy_player/features/player/presentation/loop_clip_export_flow.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
+
 import 'shadow_take_bits.dart';
 import 'shadow_takes_toolbar_actions.dart';
 
@@ -98,8 +103,63 @@ class ShadowTakesListPanel extends ConsumerWidget {
             },
           ),
         ),
+        _LoopExportRow(mediaId: query.targetId),
         SizedBox(height: t.space4),
       ],
+    );
+  }
+}
+
+class _LoopExportRow extends ConsumerWidget {
+  const _LoopExportRow({required this.mediaId});
+
+  final String mediaId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = EnjoyThemeTokens.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final available =
+        ref.watch(loopClipExportAvailableProvider(mediaId)).value ?? false;
+    if (!available) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+      child: EnjoyPressable(
+        key: const ValueKey('takes-loop-export'),
+        onTap: () => unawaited(exportLoopAsClip(context, ref, mediaId)),
+        borderRadius: BorderRadius.circular(12),
+        pressedScale: 0.99,
+        washColor: t.sunk,
+        semanticsLabel: l10n.playerMoreExportLoopClip,
+        child: Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: ShapeDecoration(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: t.line),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(EnjoyIcons.download, size: 18, color: t.ink2),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  l10n.playerMoreExportLoopClip,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: t.ink2,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -112,7 +172,6 @@ class _TakeListRow extends ConsumerWidget {
     required this.onPlay,
     required this.onDelete,
   });
-
   final RecordingRow row;
   final int number;
   final bool selected;

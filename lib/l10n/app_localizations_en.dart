@@ -947,6 +947,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Configure your own API keys per feature; speech recognition and translation use local components by default.';
 
   @override
+  String get settingsSectionAiComponents => 'AI & components';
+
+  @override
+  String get settingsSectionAiComponentsHint =>
+      'Cloud translation profiles and the local Whisper / Qwen / translation runtimes and models, in one place.';
+
+  @override
   String get settingsAiProvidersTileTitle => 'AI providers';
 
   @override
@@ -3115,6 +3122,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String fullTranslateBannerCachedProgress(int translated, int total) {
     return 'Cached $translated / $total lines';
+  }
+
+  @override
+  String fullTranslateBannerDoneProgress(int translated, int total) {
+    return 'Done · $translated / $total lines';
   }
 
   @override

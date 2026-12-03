@@ -19,7 +19,7 @@ Section content lives in one file per section under `lib/features/settings/prese
 | `/settings/keyboard` | Keyboard shortcuts editor (sub-screen; desktop only) |
 | `/settings/ai-playground` | AI playground (sub-screen; non-release builds only) |
 
-Network and Local components have no drill-in route — their bodies render inline in the two-pane detail pane and the single-column stack.
+Network has no drill-in route — its body renders inline in the two-pane detail pane and the single-column stack. **AI & components** also renders inline; `/settings/ai-providers` stays as a deep-link alias.
 
 ## Search
 
@@ -45,8 +45,7 @@ Every settings row is a `SettingsRow` (icon, title, subtitle, value badge, optio
 ## Sections
 
 - **Appearance & Language** (`sections/appearance_language_section.dart`) — an inline **System / Light / Dark** `EnjoySegmentedControl` on the Theme row (one tap, no sheet; the row stacks the control under its title below 460 px × text scale via `SettingsRow.stackBelowWidth`), then display, learning, and native language pickers (`language_choice_sheet.dart`). Each pick updates its row's value badge immediately with no need to leave the hub. Native language is capability-gated to the choices that remain after excluding the current learning language. All preferences persist locally in the single session database.
-- **AI providers** (`sections/ai_providers_section.dart`) — the AI engines screen embedded inline (language model / translation and speech services; BYOK endpoints, preset cloud profiles, and managed local components), also reachable at `/settings/ai-providers`. See [`ai.md`](ai.md).
-- **Local components** ([`lib/features/local_components/presentation/local_components_section.dart`](../../lib/features/local_components/presentation/local_components_section.dart)) — managed local components: install status, download / delete actions, and the storage root for the local ASR / LLM / TTS runtimes; also referenced by the setup wizard's "download later" guidance.
+- **AI & components** (`sections/ai_providers_section.dart`) — the one category for AI configuration and local components, embedded inline and also reachable at `/settings/ai-providers` (the legacy `localComponents` id aliases it, so old deep links and the setup wizard still land here). It holds the cloud translation profile (BYOK endpoints, saved profiles, keys) next to every local runtime and model: Whisper runtime + model (offline subtitles / dictation), the Qwen built-in runtime + ASR model (live captions) with the optional aligner model (local scoring), and the translation runtime + model. Each component keeps its own install / verify / ZIP import / update progress / delete actions; opening the page loads no model. See [`ai.md`](ai.md).
 - **Network** (`sections/network_section.dart`) — proxy mode selector (**System** / **Manual** / **Direct**), the effective proxy (endpoint + source), and a **Test connection** button that re-resolves the proxy and probes YouTube, reporting each route's latency; when InnerTube caption profiles fail at the transport level, caption errors gain a `Hint:` naming the mode. Settings persist device-scope as `network.proxyMode` / `network.proxyUrl`. Default-collapsed. See [`network-proxy.md`](network-proxy.md).
 - **Recording** (`sections/recording_section.dart`) — microphone picker dialog (auto + every input device returned by `AudioRecorder.listInputDevices()`; see [`echo-mode.md`](echo-mode.md) for the virtual-device skip list). An empty device list still renders an explanatory subtitle rather than a blank row.
 - **Keyboard shortcuts** (`sections/keyboard_shortcuts_section.dart`) — link to `/settings/keyboard` (full editor); desktop-only.
@@ -89,7 +88,6 @@ Debug AI playground — active provider per modality plus exercise forms for ASR
 | Collapsible section | [`lib/features/settings/presentation/widgets/settings_collapsible_section.dart`](../../lib/features/settings/presentation/widgets/settings_collapsible_section.dart) |
 | Section card | [`lib/features/settings/presentation/widgets/settings_section_card.dart`](../../lib/features/settings/presentation/widgets/settings_section_card.dart) |
 | Section content | [`lib/features/settings/presentation/widgets/sections/`](../../lib/features/settings/presentation/widgets/sections/) |
-| Local components section body | [`lib/features/local_components/presentation/local_components_section.dart`](../../lib/features/local_components/presentation/local_components_section.dart) |
 | Search registry + filter | [`lib/features/settings/domain/settings_search_entry.dart`](../../lib/features/settings/domain/settings_search_entry.dart) |
 | Section specs (icon/l10n/visibility/body per section) + shared visible-section helper | [`lib/features/settings/presentation/settings_section_spec.dart`](../../lib/features/settings/presentation/settings_section_spec.dart) |
 | Search/selection/collapse providers | [`lib/features/settings/application/`](../../lib/features/settings/application/) |

@@ -17,6 +17,7 @@ import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/typography.dart';
 import 'package:enjoy_player/features/settings/application/settings_search_query_provider.dart';
 import 'package:enjoy_player/features/settings/application/settings_selected_section_provider.dart';
+import 'package:enjoy_player/features/settings/domain/settings_search_entry.dart';
 import 'package:enjoy_player/features/settings/presentation/settings_section_spec.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/settings_no_results.dart';
 import 'package:enjoy_player/features/settings/presentation/widgets/settings_section_card.dart';
@@ -33,7 +34,10 @@ class SettingsLayoutTwoPane extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final t = EnjoyThemeTokens.of(context);
     final query = ref.watch(settingsSearchQueryProvider);
-    final selected = ref.watch(settingsSelectedSectionProvider);
+    final selectedId = ref.watch(settingsSelectedSectionProvider);
+    final selected = selectedId == 'localComponents'
+        ? SettingsSectionIds.aiProviders
+        : selectedId;
 
     final sections = visibleSettingsSections(l10n, query);
     if (sections.isEmpty) {

@@ -13,12 +13,13 @@ import 'package:enjoy_player/features/transcript/presentation/subtitle_track_pic
 import 'package:enjoy_player/features/transcript/presentation/transcript_panel.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
-import 'player_more_menu.dart';
 import 'player_window_chrome.dart';
 
-/// The right-hand column: a header with the track / more / fullscreen actions
-/// over the transcript list. The list owns the rest of the column edge to edge
-/// and floats its own translation glyph, so no footer band is reserved.
+/// The right-hand column: a header with the track / fullscreen / window
+/// actions over the transcript list. The list owns the rest of the column edge
+/// to edge and floats its own translation glyph, so no footer band is reserved.
+/// The header ⋯ entry is gone with the top bar's: the loop-clip export now
+/// lives in the Echo loop's own takes panel.
 class SubtitleRail extends ConsumerStatefulWidget {
   const SubtitleRail({required this.mediaId, super.key});
 
@@ -50,7 +51,6 @@ class _SubtitleRailState extends ConsumerState<SubtitleRail> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _RailHeader(
-            mediaId: widget.mediaId,
             pickerOpen: _pickerOpen,
             onSubtitles: () => unawaited(_openSubtitles()),
           ),
@@ -63,13 +63,7 @@ class _SubtitleRailState extends ConsumerState<SubtitleRail> {
 
 /// Header: an empty draggable band on the left, the rail actions on the right.
 class _RailHeader extends ConsumerWidget {
-  const _RailHeader({
-    required this.mediaId,
-    required this.pickerOpen,
-    required this.onSubtitles,
-  });
-
-  final String mediaId;
+  const _RailHeader({required this.pickerOpen, required this.onSubtitles});
 
   final bool pickerOpen;
   final VoidCallback onSubtitles;
@@ -97,18 +91,6 @@ class _RailHeader extends ConsumerWidget {
                 tooltip: l10n.subtitlesPanelTitle,
                 busy: pickerOpen,
                 onTap: pickerOpen ? null : onSubtitles,
-              ),
-              _RailIcon(
-                key: const ValueKey('subtitle-rail-more'),
-                icon: EnjoyIcons.more,
-                tooltip: l10n.playerMore,
-                // The rail already owns the dedicated subtitles button on
-                // its left, so ⋯ keeps only the media / shortcuts actions.
-                onTap: () => openPlayerMoreMenu(
-                  context,
-                  mediaId,
-                  showSubtitleEntry: false,
-                ),
               ),
               if (isDesktop)
                 _RailIcon(

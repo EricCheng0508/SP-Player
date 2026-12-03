@@ -8,13 +8,12 @@ import 'package:enjoy_player/features/player/application/player_controller.dart'
 import 'package:enjoy_player/features/player/application/player_interactions.dart';
 import 'package:enjoy_player/features/player/domain/playback_session.dart';
 import 'package:enjoy_player/features/player/domain/player_lens.dart';
-import 'package:enjoy_player/features/player/presentation/widgets/player_more_menu.dart';
+import 'package:enjoy_player/core/theme/enjoy_icons.dart';
+import 'package:enjoy_player/features/player/presentation/player_page_split.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_top_bar.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/player_window_chrome.dart';
-import 'package:enjoy_player/features/transcript/application/all_transcripts_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_playback_highlight_provider.dart';
-import 'package:enjoy_player/features/transcript/domain/transcript_track.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,16 +23,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _mediaId = 'bar-media';
 final _epoch = DateTime.fromMillisecondsSinceEpoch(0);
-
-const _menuTrack = TranscriptTrack(
-  id: 'bar-transcript',
-  targetType: 'Video',
-  targetId: _mediaId,
-  language: 'en',
-  source: 'user',
-  label: 'EN',
-  trackIndex: null,
-);
 
 class _SessionPlayerController extends PlayerController {
   @override
@@ -102,7 +91,7 @@ Future<void> _pumpBar(
 }) async {
   tester.view.physicalSize = width > 600
       ? const Size(1440, 900)
-      : const Size(1080, 2400);
+      : Size(width * 3, 2400);
   tester.view.devicePixelRatio = width > 600 ? 1.0 : 3.0;
   addTearDown(tester.view.reset);
   final bar = PlayerTopBar(mediaId: _mediaId, inVideoColumn: inVideoColumn);
@@ -113,6 +102,7 @@ Future<void> _pumpBar(
         ...overrides,
       ],
       child: MaterialApp(
+        theme: ThemeData(fontFamily: 'Geist'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         scaffoldMessengerKey: appScaffoldMessengerKey,
@@ -132,6 +122,18 @@ Future<void> _pumpBar(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await (FontLoader('Geist')
+          ..addFont(
+            rootBundle.load('assets/fonts/google_fonts/Geist-Regular.ttf'),
+          )
+          ..addFont(
+            rootBundle.load('assets/fonts/google_fonts/Geist-SemiBold.ttf'),
+          ))
+        .load();
+  });
+
   test('echo shortcut chip renders only on desktop platforms', () {
     expect(echoModeShortcutVisible(), isDesktop);
   });
@@ -145,95 +147,79 @@ void main() {
     expect(find.textContaining('Line 3 of 5'), findsNothing);
   });
 
-  testWidgets('phone header has no ⋯ More (actions live in the sheet)', (
-    tester,
-  ) async {
+  testWidgets('phone header has no ⋯ More entry', (tester) async {
     await _pumpBar(tester);
 
     expect(find.byKey(const ValueKey('player-top-bar-more')), findsNothing);
   });
 
-  testWidgets('desktop bar ends with the Subtitles chip and ⋯ More', (
+  testWidgets('desktop bar ends with the Subtitles chip and no ⋯ More', (
     tester,
   ) async {
     await _pumpBar(tester, width: 1200);
 
     expect(find.byKey(const ValueKey('player-top-bar-subtitles')), findsOne);
-    expect(find.byKey(const ValueKey('player-top-bar-more')), findsOne);
-    expect(
-      tester.getCenter(find.byKey(const ValueKey('player-top-bar-more'))).dx,
-      greaterThan(
-        tester
-            .getCenter(find.byKey(const ValueKey('player-top-bar-subtitles')))
-            .dx,
-      ),
-    );
+    expect(find.byKey(const ValueKey('player-top-bar-more')), findsNothing);
+    expect(find.text('Keyboard shortcuts'), findsNothing);
   });
 
-  testWidgets('⋯ More opens the transcript menu and closes on outside tap', (
+  testWidgets('the A lens switch keeps full labels and icons at 1200 wide', (
     tester,
   ) async {
     await _pumpBar(tester, width: 1200);
 
-    await tester.tap(find.byKey(const ValueKey('player-top-bar-more')));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(PlayerMoreMenuPanel), findsOneWidget);
-    expect(find.text('TRANSCRIPT'), findsOneWidget);
-    expect(find.byKey(const ValueKey('player-more-subtitles')), findsOneWidget);
-    expect(find.byKey(const ValueKey('transcript-action-edit')), findsNothing);
+    for (final label in ['Listen', 'Echo', 'Dictate']) {
+      expect(find.text(label), findsOneWidget);
+    }
     expect(
-      find.byKey(const ValueKey('player-more-edit-details')),
+      find.descendant(
+        of: find.byKey(const ValueKey('player-lens-listen')),
+        matching: find.byIcon(EnjoyIcons.headphones),
+      ),
       findsOneWidget,
     );
-    expect(find.text('Keyboard shortcuts'), findsOneWidget);
-
-    await tester.tapAt(const Offset(40, 600));
-    await tester.pumpAndSettle();
-    expect(find.byType(PlayerMoreMenuPanel), findsNothing);
+    final option = tester.getRect(
+      find.byKey(const ValueKey('player-lens-dictate')),
+    );
+    expect(option.height, closeTo(40, 0.5));
+    expect(option.width, greaterThanOrEqualTo(104));
+    final label = tester.widget<Text>(find.text('Dictate'));
+    expect(label.style?.fontSize, 16);
+    expect(label.style?.fontWeight, FontWeight.w600);
   });
 
-  testWidgets('⋯ More exposes a single subtitle entry when a track exists', (
+  testWidgets('the A lens switch keeps full labels on a narrow 390 bar', (
     tester,
   ) async {
-    await _pumpBar(
-      tester,
-      width: 1200,
-      overrides: [
-        allTranscriptsForMediaProvider(
-          _mediaId,
-        ).overrideWith((ref) => Stream.value(const [_menuTrack])),
-      ],
-    );
+    await _pumpBar(tester, width: 390, inVideoColumn: true);
 
-    await tester.tap(find.byKey(const ValueKey('player-top-bar-more')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('player-more-subtitles')), findsOneWidget);
-    expect(find.byKey(const ValueKey('transcript-action-edit')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('transcript-action-importFile')),
-      findsNothing,
-    );
+    for (final label in ['Listen', 'Echo', 'Dictate']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.byIcon(EnjoyIcons.headphones), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('⋯ More groups Media under its own heading after Transcript', (
+  testWidgets('the A lens switch keeps full labels on an 880 wide bar', (
     tester,
   ) async {
+    await _pumpBar(tester, width: 880);
+
+    for (final label in ['Listen', 'Echo', 'Dictate']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the desktop header stays one 54 px row', (tester) async {
     await _pumpBar(tester, width: 1200);
 
-    await tester.tap(find.byKey(const ValueKey('player-top-bar-more')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('MEDIA'), findsOneWidget);
-    final transcriptDy = tester.getTopLeft(find.text('TRANSCRIPT')).dy;
-    final mediaDy = tester.getTopLeft(find.text('MEDIA')).dy;
-    final shortcutsDy = tester.getTopLeft(find.text('Keyboard shortcuts')).dy;
-    expect(transcriptDy, lessThan(mediaDy));
-    expect(mediaDy, lessThan(shortcutsDy));
+    final bar = tester.getRect(find.byType(PlayerTopBar));
+    expect(bar.height, closeTo(kPlayerPageHeaderHeight, 0.5));
+    expect(kPlayerPageHeaderHeight, 54);
   });
 
-  testWidgets('Edit details opens prefilled for the open media', (
+  testWidgets('the title opens Edit details for the open media', (
     tester,
   ) async {
     final db = AppDatabase(executor: NativeDatabase.memory());
@@ -262,9 +248,7 @@ void main() {
     );
     await _pumpBar(tester, width: 1200, db: db);
 
-    await tester.tap(find.byKey(const ValueKey('player-top-bar-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('player-more-edit-details')));
+    await tester.tap(find.byKey(const ValueKey('player-top-bar-edit-details')));
     await tester.pumpAndSettle();
 
     expect(find.text('Edit details'), findsOneWidget);
@@ -278,9 +262,7 @@ void main() {
   ) async {
     await _pumpBar(tester, width: 1200);
 
-    await tester.tap(find.byKey(const ValueKey('player-top-bar-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('player-more-edit-details')));
+    await tester.tap(find.byKey(const ValueKey('player-top-bar-edit-details')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -378,8 +360,8 @@ void main() {
         find.byKey(const ValueKey('player-lens-switch')),
       );
       expect(lensSwitch.center.dx, closeTo(bar.center.dx, 1));
-      expect(lensSwitch.top - bar.top, greaterThanOrEqualTo(4));
-      expect(bar.bottom - lensSwitch.bottom, greaterThanOrEqualTo(4));
+      expect(lensSwitch.top - bar.top, greaterThanOrEqualTo(3.5));
+      expect(bar.bottom - lensSwitch.bottom, greaterThanOrEqualTo(3.5));
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({TargetPlatform.windows}),

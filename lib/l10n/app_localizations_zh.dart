@@ -906,6 +906,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsSectionAiHint => '为各功能配置你自己的 API 密钥；识别与翻译默认使用本地组件。';
 
   @override
+  String get settingsSectionAiComponents => 'AI 与组件';
+
+  @override
+  String get settingsSectionAiComponentsHint =>
+      '云端翻译配置与本地的 Whisper / Qwen / 翻译运行时和模型，都在这一页。';
+
+  @override
   String get settingsAiProvidersTileTitle => 'AI 提供商';
 
   @override
@@ -2964,6 +2971,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String fullTranslateBannerDoneProgress(int translated, int total) {
+    return '已完成 · $translated / $total 句';
+  }
+
+  @override
   String fullTranslateBannerReachedMinute(int minutes) {
     return '已翻译到视频第 $minutes 分钟';
   }
@@ -4652,6 +4664,13 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get settingsSectionAiHint => '为各功能配置你自己的 API 密钥；识别与翻译默认使用本地组件。';
+
+  @override
+  String get settingsSectionAiComponents => 'AI 与组件';
+
+  @override
+  String get settingsSectionAiComponentsHint =>
+      '云端翻译配置与本地的 Whisper / Qwen / 翻译运行时和模型，都在这一页。';
 
   @override
   String get settingsAiProvidersTileTitle => 'AI 提供商';
@@ -6447,6 +6466,11 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   @override
   String fullTranslateBannerCachedProgress(int translated, int total) {
     return '已缓存 $translated / $total 句';
+  }
+
+  @override
+  String fullTranslateBannerDoneProgress(int translated, int total) {
+    return '已完成 · $translated / $total 句';
   }
 
   @override

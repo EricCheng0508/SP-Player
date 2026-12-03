@@ -45,11 +45,15 @@ void main() {
 
       expect(find.text('hello success'), findsOneWidget);
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-      expect(
-        snackBar.backgroundColor,
-        appNoticeBackground(Theme.of(ctx).brightness),
-      );
+      final tokens = EnjoyThemeTokens.of(ctx);
+      expect(snackBar.backgroundColor, appNoticeBackground(tokens));
+      expect(snackBar.backgroundColor, tokens.raised);
+      final shape = snackBar.shape! as RoundedSuperellipseBorder;
+      expect(shape.side.color, tokens.line);
+      final label = tester.widget<Text>(find.text('hello success'));
+      expect(label.style?.color, tokens.ink);
       expect(find.byIcon(EnjoyIcons.checkCircleFill), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('error uses the toast surface and clears existing snackbars', (
@@ -66,7 +70,7 @@ void main() {
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
       expect(
         snackBar.backgroundColor,
-        appNoticeBackground(Theme.of(ctx).brightness),
+        appNoticeBackground(EnjoyThemeTokens.of(ctx)),
       );
       expect(find.byIcon(EnjoyIcons.errorFill), findsOneWidget);
       expect(snackBar.showCloseIcon, isNull);
@@ -87,7 +91,7 @@ void main() {
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
       expect(
         snackBar.backgroundColor,
-        appNoticeBackground(Theme.of(ctx).brightness),
+        appNoticeBackground(EnjoyThemeTokens.of(ctx)),
       );
       expect(find.byIcon(EnjoyIcons.infoFill), findsOneWidget);
       expect(snackBar.showCloseIcon, isNull);
@@ -108,7 +112,7 @@ void main() {
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
       expect(
         snackBar.backgroundColor,
-        appNoticeBackground(Theme.of(ctx).brightness),
+        appNoticeBackground(EnjoyThemeTokens.of(ctx)),
       );
       expect(find.byIcon(EnjoyIcons.warning), findsOneWidget);
       expect(snackBar.showCloseIcon, isNull);
@@ -353,6 +357,53 @@ void main() {
 
       expect(tester.getSize(find.text(label)).height, lessThan(24));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dark theme uses the dark raised surface with theme ink', (
+      tester,
+    ) async {
+      final messengerKey = GlobalKey<ScaffoldMessengerState>();
+      final scheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF7B61FF),
+        brightness: Brightness.dark,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: Brightness.dark,
+            colorScheme: scheme,
+            extensions: [EnjoyThemeTokens.build(scheme)],
+          ),
+          scaffoldMessengerKey: messengerKey,
+          home: const Scaffold(body: SizedBox.shrink()),
+        ),
+      );
+      final ctx = tester.element(find.byType(Scaffold));
+      final tokens = EnjoyThemeTokens.of(ctx);
+
+      AppNotice.warning(ctx, 'dark care');
+      await tester.pump();
+      await tester.pump();
+
+      final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+      expect(snackBar.backgroundColor, tokens.raised);
+      expect(
+        tester.widget<Text>(find.text('dark care')).style?.color,
+        tokens.ink,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an empty message paints no notice at all', (tester) async {
+      final messengerKey = GlobalKey<ScaffoldMessengerState>();
+      await tester.pumpWidget(host(messengerKey: messengerKey));
+      final ctx = tester.element(find.byType(Scaffold));
+
+      AppNotice.success(ctx, '   ');
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 }

@@ -485,6 +485,14 @@
   "@settingsSectionAiHint": {
     "description": "Subtitle under the AI settings section header."
   },
+  "settingsSectionAiComponents": "AI & components",
+  "@settingsSectionAiComponents": {
+    "description": "Header of the single merged AI configuration and local components section."
+  },
+  "settingsSectionAiComponentsHint": "Cloud translation profiles and the local Whisper / Qwen / translation runtimes and models, in one place.",
+  "@settingsSectionAiComponentsHint": {
+    "description": "Subtitle under the merged AI & components section header."
+  },
   "settingsAiProvidersTileTitle": "AI providers",
   "@settingsAiProvidersTileTitle": {
     "description": "Settings tile title for AI provider configuration."
@@ -1935,6 +1943,18 @@
   "fullTranslateBannerCachedProgress": "Cached {translated} / {total} lines",
   "@fullTranslateBannerCachedProgress": {
     "description": "Translation banner idle readout of persisted translations.",
+    "placeholders": {
+      "translated": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "fullTranslateBannerDoneProgress": "Done · {translated} / {total} lines",
+  "@fullTranslateBannerDoneProgress": {
+    "description": "Translation banner in-place completion readout; no toast is shown.",
     "placeholders": {
       "translated": {
         "type": "int"

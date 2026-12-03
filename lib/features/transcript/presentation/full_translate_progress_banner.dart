@@ -22,7 +22,10 @@ class FullTranslateProgressBanner extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final running = state.phase == FullTranslatePhase.running;
-    final done = state.phase == FullTranslatePhase.done;
+    final count = state.translatedCount;
+    final total = state.totalCount;
+    final complete =
+        state.phase == FullTranslatePhase.done && total > 0 && count >= total;
     final message = switch (state.blockReason) {
       FullTranslateBlockReason.noLlm => l10n.fullTranslateBannerErrorConfig,
       // Local TranslateGemma profile is set but the offline components are not
@@ -38,14 +41,12 @@ class FullTranslateProgressBanner extends ConsumerWidget {
         l10n.fullTranslateBannerErrorGeneric,
       _ => null,
     };
-    final count = state.translatedCount;
-    final total = state.totalCount;
     final progress = !running || count == 0 || total == 0
         ? null
         : (count / total).clamp(0.0, 1.0);
     final actionLabel = running
         ? l10n.pause
-        : state.phase == FullTranslatePhase.paused || count > 0
+        : state.phase == FullTranslatePhase.paused || (count > 0 && !complete)
         ? l10n.fullTranslateBannerContinue
         : l10n.fullTranslateBannerCta;
 
@@ -53,7 +54,7 @@ class FullTranslateProgressBanner extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SubtitleDisplayControls(
-          translationAction: done
+          translationAction: complete
               ? null
               : TextButton.icon(
                   key: const ValueKey('subtitle-translate-action'),
@@ -79,7 +80,7 @@ class FullTranslateProgressBanner extends ConsumerWidget {
                   },
                 ),
         ),
-        if (running || message != null || (count > 0 && !state.isComplete))
+        if (running || message != null || count > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
             child: Column(
@@ -105,11 +106,15 @@ class FullTranslateProgressBanner extends ConsumerWidget {
                                     count,
                                     total,
                                   ))
+                          : complete
+                          ? l10n.fullTranslateBannerDoneProgress(count, total)
                           : l10n.fullTranslateBannerCachedProgress(
                               count,
                               total,
                             ),
-                      style: theme.textTheme.bodySmall,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: complete ? theme.colorScheme.onSurface : null,
+                      ),
                     ),
                   ),
                 if (message != null)

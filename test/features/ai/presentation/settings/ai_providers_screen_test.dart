@@ -172,4 +172,42 @@ void main() {
       expect(componentSectionBuildCount, sections);
     },
   );
+
+  testWidgets('one page manages Whisper, Qwen and translation components', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 2400));
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    await tester.pumpWidget(buildHost(container));
+    await tester.pumpAndSettle();
+
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(AiEnginesBody)),
+    )!;
+    final rows = tester
+        .widgetList<AsrLocalComponents>(find.byType(AsrLocalComponents))
+        .expand((row) => row.kinds)
+        .toSet();
+    expect(
+      rows,
+      containsAll([
+        ComponentKind.asrRuntime,
+        ComponentKind.asrModel,
+        ComponentKind.qwenAsrRuntime,
+        ComponentKind.qwenAsrModel,
+        ComponentKind.qwenAlignerModel,
+        ComponentKind.mtRuntime,
+        ComponentKind.mtModel,
+      ]),
+      reason:
+          'the merged AI & components page owns every speech and translation '
+          'component; dropping the separate local-components category must '
+          'not make Whisper disappear',
+    );
+    expect(find.text(l10n.componentsWhisperRuntime), findsOneWidget);
+    expect(find.text(l10n.componentsQwenRuntime), findsOneWidget);
+    expect(find.text(l10n.localTranslationGroup), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

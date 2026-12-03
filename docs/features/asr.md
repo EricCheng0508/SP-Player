@@ -21,6 +21,28 @@ files and download sources; displayed sizes are about 2.1 GB runtime and
 from these local defaults. The current settings page does not restore the
 retired Azure speech selection.
 
+### Whisper quiet-speech context
+
+The `whisper-context-v1` runtime keeps the installed `large-v3-turbo` checkpoint
+and Silero speech threshold 0.5. Its offline VAD minimum silence duration is
+12000ms rather than 400ms, retaining quiet/unvoiced speech inside dialogue
+context instead of filtering it out before decoding. This is not a display
+delay and does not change Qwen live-caption segmentation. The HTTP client needs
+no new form field; `/health.decoding` reports the actual configuration.
+
+The original runtime dropped the S28 E02 whisper at approximately 436–440s.
+The rebuilt frozen service recovered `It's here right now. In the corner.` in
+three different slices, each repeated three times, and in full-episode automatic
+language recognition. Silent and real background-gap negatives stayed empty;
+the model checkpoint hash was unchanged. Lowering the threshold to 0.15 also
+recovered the phrase but hallucinated on the background gap, so that alternative
+was rejected. This is a sample-specific improvement, not a guarantee for every
+whisper. Existing generated subtitles need regeneration; no imported subtitle
+is used to fill recognition gaps.
+
+Source, build commands and verification limits:
+[`native/whisper_runtime`](../../native/whisper_runtime/README.md).
+
 ## Qwen components: live captions and local assessment
 
 Qwen3-ASR **1.7B** uses `asr-models/qwen3-asr-1.7b` and the bundled

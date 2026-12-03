@@ -40,7 +40,7 @@ extension _TranscriptRepositoryResolve on TranscriptRepository {
     final hasTracks = (await _db.transcriptDao.listForTarget(
       tt,
       mediaId,
-    )).isNotEmpty;
+    )).any((row) => row.source != 'ai' || row.referenceId == null);
     final result = TranscriptResolveResult(
       hasTracks: hasTracks,
       cloud: cloud,
@@ -71,8 +71,9 @@ extension _TranscriptRepositoryResolve on TranscriptRepository {
 
     final session = await _db.echoSessionDao.getLatestForTarget(tt, mediaId);
     final rows = await _db.transcriptDao.listForTarget(tt, mediaId);
+    rows.removeWhere((row) => row.source == 'ai' && row.referenceId != null);
     _sortTranscriptRows(rows);
-    if (rows.isEmpty) return false;
+    if (rows.isEmpty && session?.transcriptId == null) return false;
 
     if (_primaryTranscriptStillResolved(session?.transcriptId, rows)) {
       return false;
@@ -81,7 +82,7 @@ extension _TranscriptRepositoryResolve on TranscriptRepository {
     await _db.echoSessionDao.updatePrimaryTranscriptForTarget(
       tt,
       mediaId,
-      rows.first.id,
+      rows.firstOrNull?.id,
     );
     return true;
   }

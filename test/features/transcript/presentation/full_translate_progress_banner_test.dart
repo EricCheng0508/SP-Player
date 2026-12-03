@@ -88,11 +88,9 @@ void main() {
       expect(find.text('Pause'), findsOneWidget);
       job.receive(309);
       await tester.pump();
-      expect(find.text('Translate again'), findsOneWidget);
+      expect(action, findsNothing);
+      expect(find.text('Translate again'), findsNothing);
       expect(bar, findsNothing);
-      await tester.tap(action);
-      await tester.pump();
-      expect(job.lastForce, isTrue);
       expect(tester.takeException(), isNull);
     },
   );

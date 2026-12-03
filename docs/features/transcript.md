@@ -763,3 +763,27 @@ parser retains same-language wrapped lines, Chinese originals, and ambiguous
 mixed-language originals rather than deleting Chinese characters. A bounded L1
 cache keeps parsing out of repeated render work. The hint sits above the list,
 can be dismissed for the session, and can be restored from the header help icon.
+
+## Track provenance and maintenance
+
+The dedicated subtitle button owns track selection and transcript actions.
+Where that button is present, the player More menu contains media actions and
+shortcuts instead of another subtitle entry. The subtitle panel omits the video
+caption-mode control (CC owns that mode), and hides IPA and word highlighting
+switches when the selected track has no data for them. Cloud refresh and export
+are collapsed under More.
+
+The progress action disappears on completion. Translate again sits immediately
+after Transcribe again in the subtitle panel and is never started by opening
+that panel. Successful recognition with Translate after recognition checked
+refreshes the matching AI translation cache once; ordinary playback and resume
+keep completed translations.
+
+Generated source tracks and auto-translation tracks have separate roles. The
+latter do not appear as source choices or become a fallback primary after delete.
+Imported names are preserved. New successful recognition/translation jobs write
+on-device provenance and completion time under `transcript.generation_info.`.
+The picker displays those stored facts, never the currently selected engine.
+Legacy rows without completion records display their original added time rather
+than a fabricated recognition time. Deleting a track asks for confirmation and
+removes the track, not its video or sidecar subtitle file.

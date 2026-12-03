@@ -314,6 +314,16 @@ void main() {
           ),
         );
 
+        final translated = await repo.ensureAutoTranslateTrack(
+          mediaId: 'm1',
+          primaryTranscriptId: 'tr-embedded',
+          targetLanguage: 'zh-CN',
+          primaryLines: const [
+            TranscriptLine(text: 'a', startMs: 0, durationMs: 100),
+          ],
+        );
+        expect(translated, isNotNull);
+
         await repo.setActiveTranscript('m1', 'tr-imported');
         await repo.setSecondaryTranscript('m1', null);
 
@@ -322,6 +332,13 @@ void main() {
         final s = await db.echoSessionDao.getLatestForTarget('Audio', 'm1');
         expect(s?.transcriptId, 'tr-embedded');
         expect(s?.secondaryTranscriptId, isNull);
+
+        expect(await repo.deleteTranscript('tr-embedded'), isTrue);
+        expect(await repo.primaryTranscriptRowForMedia('m1'), isNull);
+        final reopened = await repo.resolveOnOpen('m1', fetchCloud: false);
+        expect(reopened.hasTracks, isFalse);
+        expect(await repo.primaryTranscriptRowForMedia('m1'), isNull);
+        expect(await db.transcriptDao.getById(translated!), isNotNull);
       },
     );
 

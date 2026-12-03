@@ -1,8 +1,8 @@
 /// Radio-style selectable rows used inside the subtitle track lists.
 ///
 /// Compact single-line layout: leading radio + title (Expanded) + provider and
-/// language chips + trailing delete. Unselected rows are borderless with a
-/// 1px bottom divider; selected rows get a tinted card.
+/// language chips + created timestamp + trailing delete. Unselected rows are
+/// borderless with a 1px bottom divider; selected rows get a tinted card.
 library;
 
 import 'package:enjoy_player/core/interaction/enjoy_pressable.dart';
@@ -14,6 +14,7 @@ import 'package:enjoy_player/features/transcript/domain/transcript_track.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'subtitle_track_picker_helpers.dart';
 import 'subtitle_track_picker_primitives.dart';
+import 'track_generation_metadata.dart';
 
 /// Shared shell for the three track-option row variants.
 ///
@@ -31,6 +32,7 @@ class _CompactOptionRow<T> extends StatelessWidget {
     required this.chips,
     this.enabled = true,
     this.onTap,
+    this.timestamp,
     this.deleteLabel,
     this.onDelete,
   });
@@ -42,6 +44,9 @@ class _CompactOptionRow<T> extends StatelessWidget {
   final List<Widget> chips;
   final bool enabled;
   final VoidCallback? onTap;
+
+  /// Localized created-at text pinned to the right of the row.
+  final String? timestamp;
   final String? deleteLabel;
   final VoidCallback? onDelete;
 
@@ -80,6 +85,17 @@ class _CompactOptionRow<T> extends StatelessWidget {
           if (chips.isNotEmpty) ...[
             const SizedBox(width: 8),
             ..._spaced(chips, const SizedBox(width: 6)),
+          ],
+          if (timestamp != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              timestamp!,
+              maxLines: 1,
+              style: tt.labelSmall?.copyWith(
+                fontSize: 11.5,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
           ],
           if (onDelete != null) ...[
             const SizedBox(width: 2),
@@ -176,21 +192,26 @@ class TrackOptionTile<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
-    final label = trackLabel(track);
+    final label = trackLabel(l10n, track);
+    final createdAt = track.createdAt;
     final badgeColors = providerBadgeColors(cs, track.source);
 
     final chips = <Widget>[
-      MetaChip(
-        label: providerLabel(l10n, track.source),
-        background: badgeColors.bg,
-        foreground: badgeColors.fg,
-      ),
+      if (track.source != 'ai')
+        MetaChip(
+          label: track.source == 'user'
+              ? l10n.subtitlesImportedTrack
+              : providerLabel(l10n, track.source),
+          background: badgeColors.bg,
+          foreground: badgeColors.fg,
+        ),
       if (track.language.isNotEmpty && track.language != 'und')
         MetaChip(
           label: track.language.toUpperCase(),
           background: cs.surfaceContainerHighest,
           foreground: cs.onSurfaceVariant,
         ),
+      if (track.source == 'ai') TrackGenerationMetadata(track: track),
     ];
 
     return _CompactOptionRow<T>(
@@ -199,6 +220,9 @@ class TrackOptionTile<T> extends StatelessWidget {
       title: label,
       padding: padding,
       chips: chips,
+      timestamp: track.source == 'ai' || createdAt == null
+          ? null
+          : trackCreatedAtLabel(context, createdAt),
       deleteLabel: l10n.subtitlesDeleteTrack,
       onDelete: onDelete,
     );
@@ -212,6 +236,9 @@ class AutoTranslateOptionTile extends StatelessWidget {
     required this.selected,
     required this.padding,
     required this.targetLanguage,
+    this.existingTrack,
+    this.localTranslated = false,
+    this.onDelete,
     this.enabled = true,
   });
 
@@ -219,20 +246,23 @@ class AutoTranslateOptionTile extends StatelessWidget {
   final bool selected;
   final EdgeInsetsGeometry padding;
   final String targetLanguage;
+
+  /// The stored auto-translate row when one already exists, so the option can
+  /// carry the same metadata a normal track row shows.
+  final TranscriptTrack? existingTrack;
+
+  /// Whether the stored translation came from the on-device path, which the
+  /// option states instead of the neutral "auto translate" name.
+  final bool localTranslated;
+  final VoidCallback? onDelete;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
-    final badgeColors = providerBadgeColors(cs, 'ai');
 
     final chips = <Widget>[
-      MetaChip(
-        label: providerLabel(l10n, 'ai'),
-        background: badgeColors.bg,
-        foreground: badgeColors.fg,
-      ),
       if (targetLanguage.isNotEmpty)
         MetaChip(
           label: l10n.subtitlesAutoTranslateLanguageChip(
@@ -243,13 +273,23 @@ class AutoTranslateOptionTile extends StatelessWidget {
         ),
     ];
 
+    final stored = existingTrack;
+    if (stored != null)
+      chips.add(
+        TrackGenerationMetadata(track: stored, localFallback: localTranslated),
+      );
+
     return _CompactOptionRow<String?>(
       value: value,
       selected: selected,
-      title: l10n.subtitlesAutoTranslate,
+      title: localTranslated
+          ? l10n.subtitlesTranslationLocal
+          : l10n.subtitlesAutoTranslate,
       padding: padding,
       chips: chips,
       enabled: enabled,
+      onDelete: onDelete,
+      deleteLabel: l10n.subtitlesDeleteTrack,
     );
   }
 }

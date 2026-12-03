@@ -203,9 +203,24 @@ void main() {
         expect(first.language, 'en');
         expect(first.source, 'manual');
         expect(first.trackIndex, 3);
+        expect(first.referenceId, isNull);
+        expect(
+          first.createdAt,
+          DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        );
         expect(emissions.last.single.label, 'second');
       },
     );
+
+    test('watchSummariesForTarget carries the reference id', () async {
+      await db.transcriptDao.upsert(
+        _transcript(id: 't-ai', source: 'ai', referenceId: 't-1'),
+      );
+      final list = await db.transcriptDao
+          .watchSummariesForTarget('video', 'v-1')
+          .first;
+      expect(list.single.referenceId, 't-1');
+    });
 
     test('watchExistsForTarget emits false when empty', () async {
       final exists = await db.transcriptDao

@@ -385,6 +385,13 @@ abstract final class SettingsKeys {
   /// TranslateGemma numbered batches, which shifted every line onto the next
   /// cue). A missing stamp means "not proven affected" and is never rewritten
   /// behind the user's back.
+  static const transcriptGenerationInfo = SettingKeyFamily<String?>(
+    prefix: 'transcript.generation_info.',
+    scope: SettingsScope.user,
+    codec: StringSettingCodec(),
+    defaultValue: null,
+  );
+
   static const translationCacheVersions = SettingKeyFamily<String?>(
     prefix: 'translation.cache_version.',
     scope: SettingsScope.user,
@@ -482,6 +489,7 @@ abstract final class SettingsKeys {
     onboardingEmptyTranscripts,
     deletedSidecarSubtitleTracks,
     translationCacheVersions,
+    transcriptGenerationInfo,
   ];
 
   static final Set<String> _declaredKeyNames = {

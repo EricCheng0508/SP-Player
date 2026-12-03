@@ -278,3 +278,11 @@ The spoken-language dialog can request full-video translation after subtitle
 generation. The option is off by default and independent of language detection.
 It starts the existing translation job only after the generated track is saved
 and selected as primary. Failed or cancelled recognition does not start translation.
+
+It translates with `force: true`, because re-recognition usually reproduces the
+same cue timings and text: the previous translation cache still matches the new
+track, so a plain resume would translate nothing. Only the auto-translate AI
+track is rewritten; the freshly generated primary track, imported subtitles and
+manual translation tracks are untouched. A missing or unconfigured LLM pauses
+the run before any cached text is cleared, and the translation banner shows the
+same progress as the manual「翻译全片」action.

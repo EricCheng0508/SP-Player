@@ -14,6 +14,8 @@ TranscriptTrack _trackFromSummary(TranscriptTrackSummary summary) {
     source: summary.source,
     label: summary.label,
     trackIndex: summary.trackIndex,
+    referenceId: summary.referenceId,
+    createdAt: summary.createdAt,
   );
 }
 

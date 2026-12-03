@@ -1,6 +1,10 @@
-/// The player's ⋯ More menu (Duet v30): one subtitle entry that opens the
-/// subtitle sheet, the Media group (Edit details, loop clip export), and the
-/// keyboard shortcuts cheatsheet, anchored under the top bar's More button.
+/// The player's ⋯ More menu (Duet v30): the Media group (Edit details, loop
+/// clip export) and the keyboard shortcuts cheatsheet, anchored under the top
+/// bar's More button.
+///
+/// The subtitle-sheet entry is optional: layouts that already show a dedicated
+/// subtitles control (the desktop rail) pass `showSubtitleEntry: false` so the
+/// same job does not appear twice.
 library;
 
 import 'dart:async';
@@ -28,7 +32,11 @@ const double _menuRight = 14;
 
 /// Opens the More menu as a [PopupRoute] so a video surface parks under it.
 /// The chosen action runs against [context] once the menu has closed.
-Future<void> showPlayerMoreMenu(BuildContext context, String mediaId) async {
+Future<void> showPlayerMoreMenu(
+  BuildContext context,
+  String mediaId, {
+  bool showSubtitleEntry = true,
+}) async {
   final choice = await Navigator.of(context, rootNavigator: true).push(
     AnchoredPopoverRoute<PlayerMenuChoice>(
       barrierLabel: 'More',
@@ -37,6 +45,7 @@ Future<void> showPlayerMoreMenu(BuildContext context, String mediaId) async {
       slideOffset: const Offset(0, -0.02),
       builder: (context) => PlayerMoreMenuPanel(
         mediaId: mediaId,
+        showSubtitleEntry: showSubtitleEntry,
         onChoose: (choice) => Navigator.of(context).pop(choice),
       ),
     ),
@@ -52,11 +61,16 @@ class PlayerMoreMenuPanel extends ConsumerWidget {
   const PlayerMoreMenuPanel({
     required this.mediaId,
     required this.onChoose,
+    this.showSubtitleEntry = true,
     super.key,
   });
 
   final String mediaId;
   final ValueChanged<PlayerMenuChoice> onChoose;
+
+  /// False where a dedicated subtitles control already sits next to the More
+  /// button (the desktop rail), so the menu keeps only its media actions.
+  final bool showSubtitleEntry;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -87,23 +101,26 @@ class PlayerMoreMenuPanel extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-                  child: EnjoyOverline(l10n.playerMoreTranscriptSection),
-                ),
-                // Every transcript action (edit, import, embedded, AI
-                // generate, translate all, word timings, refresh, download)
-                // lives in the subtitle sheet; the menu only opens it so the
-                // same job has one entry point.
-                PlayerMenuRow(
-                  key: const ValueKey('player-more-subtitles'),
-                  label: l10n.subtitlesPanelTitle,
-                  autofocus: true,
-                  onTap: () => onChoose(
-                    (context) => showSubtitleTrackPicker(context, ref, mediaId),
+                if (showSubtitleEntry) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                    child: EnjoyOverline(l10n.playerMoreTranscriptSection),
                   ),
-                ),
-                const _MenuDivider(),
+                  // Every transcript action (edit, import, embedded, AI
+                  // generate, translate all, word timings, refresh, download)
+                  // lives in the subtitle sheet; the menu only opens it so the
+                  // same job has one entry point.
+                  PlayerMenuRow(
+                    key: const ValueKey('player-more-subtitles'),
+                    label: l10n.subtitlesPanelTitle,
+                    autofocus: true,
+                    onTap: () => onChoose(
+                      (context) =>
+                          showSubtitleTrackPicker(context, ref, mediaId),
+                    ),
+                  ),
+                  const _MenuDivider(),
+                ],
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
                   child: EnjoyOverline(l10n.playerMoreMediaSection),
@@ -111,20 +128,23 @@ class PlayerMoreMenuPanel extends ConsumerWidget {
                 PlayerMenuRow(
                   key: const ValueKey('player-more-edit-details'),
                   label: l10n.playerMoreEditDetails,
+                  autofocus: !showSubtitleEntry,
                   description: l10n.playerMoreDescEditDetails,
                   onTap: () => onChoose(
                     (context) => editMediaDetailsForId(context, ref, mediaId),
                   ),
                 ),
-                PlayerMenuRow(
-                  key: const ValueKey('player-more-export-loop-clip'),
-                  label: l10n.playerMoreExportLoopClip,
-                  enabled: exportAvailable,
-                  description: l10n.playerMoreDescExportLoopClip,
-                  onTap: () => onChoose(
-                    (context) => exportLoopAsClip(context, ref, mediaId),
+                // Only offered while a loop is active on a directly readable
+                // source; a permanently greyed row would be noise.
+                if (exportAvailable)
+                  PlayerMenuRow(
+                    key: const ValueKey('player-more-export-loop-clip'),
+                    label: l10n.playerMoreExportLoopClip,
+                    description: l10n.playerMoreDescExportLoopClip,
+                    onTap: () => onChoose(
+                      (context) => exportLoopAsClip(context, ref, mediaId),
+                    ),
                   ),
-                ),
                 const _MenuDivider(),
                 PlayerMenuRow(
                   key: const ValueKey('player-more-shortcuts'),
@@ -162,9 +182,7 @@ class PlayerMenuRow extends StatelessWidget {
 
   final bool autofocus;
 
-  /// Disabled rows render dimmed and cannot be pressed or focused — the
-  /// "Export the loop as a clip…" entry while no exportable Echo loop is
-  /// active.
+  /// Disabled rows render dimmed and cannot be pressed or focused.
   final bool enabled;
 
   @override
@@ -238,5 +256,10 @@ class _MenuDivider extends StatelessWidget {
 }
 
 /// Fire-and-forget [showPlayerMoreMenu] for tap handlers.
-void openPlayerMoreMenu(BuildContext context, String mediaId) =>
-    unawaited(showPlayerMoreMenu(context, mediaId));
+void openPlayerMoreMenu(
+  BuildContext context,
+  String mediaId, {
+  bool showSubtitleEntry = true,
+}) => unawaited(
+  showPlayerMoreMenu(context, mediaId, showSubtitleEntry: showSubtitleEntry),
+);

@@ -288,6 +288,8 @@
   "subtitlesProviderAi": "AI",
   "subtitlesProviderUser": "用户",
   "subtitlesAutoTranslate": "自动翻译",
+  "subtitlesGeneratedTrack": "生成",
+  "subtitlesTranslationLocal": "本地",
   "subtitlesAutoTranslateLanguageChip": "译为 {language}",
   "@subtitlesAutoTranslateLanguageChip": {
     "placeholders": {
@@ -1377,5 +1379,11 @@
   "aiComponentsAsrRuntimeNote": "离线字幕识别运行时（faster-whisper）",
   "aiComponentsAsrModelNote": "离线字幕识别模型 · Whisper large-v3-turbo",
   "aiComponentsQwenAsrNote": "实时字幕使用 Qwen3-ASR；本地跟读评分还需要 Qwen 对齐模型。离线字幕默认使用 Whisper。",
-  "aiComponentsLocalTranslationNote": "离线翻译 · llama-server + TranslateGemma 4B"
+  "aiComponentsLocalTranslationNote": "离线翻译 · llama-server + TranslateGemma 4B",
+  "subtitlesSourceCloud": "云端",
+  "subtitlesImportedTrack": "导入",
+  "subtitlesTranslationComplete": "翻译完成",
+  "subtitlesTrackAddedAt": "添加于",
+  "subtitlesSourceLocal": "本地",
+  "subtitlesRecognitionComplete": "识别完成"
 }

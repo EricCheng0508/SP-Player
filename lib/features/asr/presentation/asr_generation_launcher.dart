@@ -31,6 +31,10 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 /// global messenger ([AppNotice.successGlobal] etc.). Using `ref` after
 /// unmount used to throw "Bad state: Using ref when a widget is about to or
 /// has been unmounted" and the whole generation died silently before starting.
+///
+/// A ticked **Translate after recognition** translates with `force: true`:
+/// re-recognition must re-translate even when the previous track's cache is
+/// complete, otherwise the run is a silent no-op.
 Future<void> launchAsrGeneration(
   BuildContext context,
   WidgetRef ref, {
@@ -95,20 +99,41 @@ Future<void> launchAsrGeneration(
       AppNotice.successGlobal(l10n.asrStatusSuccess);
       final trackId = job.trackId;
       if (generation == null || generation.closed || trackId == null) return;
-      final repo = container.read(transcriptRepositoryProvider);
-      final primary = await repo.primaryTranscriptRowForMedia(mediaId);
-      if (generation.closed || primary?.id != trackId) return;
-      final provider = fullTranslateCtrlProvider(mediaId);
-      final translation = container.listen(provider, (_, _) {});
-      try {
-        await container.read(provider.notifier).translateAll();
-      } finally {
-        translation.close();
-      }
+      await translateAfterRecognition(
+        container: container,
+        mediaId: mediaId,
+        trackId: trackId,
+        isCurrent: () => !generation.closed,
+      );
     } else if (job.phase == AsrGenerationPhase.error) {
       AppNotice.errorGlobal(asrMessageForKey(l10n, job.errorMessage));
     }
   } finally {
     generation?.close();
+  }
+}
+
+/// Translates the track a recognition pass just saved, once it is the primary.
+///
+/// `force: true` is the contract: a re-recognised track usually reproduces the
+/// same cues, so the previous cache still matches and a plain resume would
+/// translate nothing (see [docs/features/asr.md]).
+@visibleForTesting
+Future<void> translateAfterRecognition({
+  required ProviderContainer container,
+  required String mediaId,
+  required String trackId,
+  bool Function()? isCurrent,
+}) async {
+  if (isCurrent != null && !isCurrent()) return;
+  final repo = container.read(transcriptRepositoryProvider);
+  final primary = await repo.primaryTranscriptRowForMedia(mediaId);
+  if ((isCurrent != null && !isCurrent()) || primary?.id != trackId) return;
+  final provider = fullTranslateCtrlProvider(mediaId);
+  final translation = container.listen(provider, (_, _) {});
+  try {
+    await container.read(provider.notifier).translateAll(force: true);
+  } finally {
+    translation.close();
   }
 }

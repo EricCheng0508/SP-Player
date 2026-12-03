@@ -11,6 +11,7 @@ import 'package:enjoy_player/features/transcript/domain/transcript_track.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'subtitle_track_picker_helpers.dart';
 import 'subtitle_track_picker_primitives.dart';
+import 'track_generation_metadata.dart';
 
 /// A track row (label over the selected track, chevron at the end) that
 /// opens its option list in place.
@@ -147,11 +148,14 @@ class SelectionSummary extends StatelessWidget {
             ),
           ),
           SizedBox(width: t.space8),
-          MetaChip(
-            label: providerLabel(l10n, selected.source),
-            background: badgeColors.bg,
-            foreground: badgeColors.fg,
-          ),
+          if (selected.source == 'ai')
+            TrackGenerationMetadata(track: selected)
+          else
+            MetaChip(
+              label: providerLabel(l10n, selected.source),
+              background: badgeColors.bg,
+              foreground: badgeColors.fg,
+            ),
           if (selected.language.isNotEmpty && selected.language != 'und') ...[
             SizedBox(width: t.space8),
             MetaChip(
@@ -183,11 +187,14 @@ class SelectionSummary extends StatelessWidget {
             spacing: t.space8,
             runSpacing: t.space4,
             children: [
-              MetaChip(
-                label: providerLabel(l10n, selected.source),
-                background: badgeColors.bg,
-                foreground: badgeColors.fg,
-              ),
+              if (selected.source == 'ai')
+                TrackGenerationMetadata(track: selected)
+              else
+                MetaChip(
+                  label: providerLabel(l10n, selected.source),
+                  background: badgeColors.bg,
+                  foreground: badgeColors.fg,
+                ),
               if (selected.language.isNotEmpty && selected.language != 'und')
                 MetaChip(
                   label: selected.language.toUpperCase(),

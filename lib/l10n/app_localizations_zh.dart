@@ -646,6 +646,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get subtitlesAutoTranslate => '自动翻译';
 
   @override
+  String get subtitlesGeneratedTrack => '生成';
+
+  @override
+  String get subtitlesTranslationLocal => '本地';
+
+  @override
   String subtitlesAutoTranslateLanguageChip(String language) {
     return '译为 $language';
   }
@@ -3609,6 +3615,24 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get aiComponentsLocalTranslationNote =>
       '离线翻译 · llama-server + TranslateGemma 4B';
+
+  @override
+  String get subtitlesSourceCloud => '云端';
+
+  @override
+  String get subtitlesImportedTrack => '导入';
+
+  @override
+  String get subtitlesTranslationComplete => '翻译完成';
+
+  @override
+  String get subtitlesTrackAddedAt => '添加于';
+
+  @override
+  String get subtitlesSourceLocal => '本地';
+
+  @override
+  String get subtitlesRecognitionComplete => '识别完成';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -4244,6 +4268,12 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get subtitlesAutoTranslate => '自动翻译';
+
+  @override
+  String get subtitlesGeneratedTrack => '生成';
+
+  @override
+  String get subtitlesTranslationLocal => '本地';
 
   @override
   String subtitlesAutoTranslateLanguageChip(String language) {
@@ -6856,4 +6886,22 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   @override
   String get aiComponentsLocalTranslationNote =>
       '离线翻译 · llama-server + TranslateGemma 4B';
+
+  @override
+  String get subtitlesSourceCloud => '云端';
+
+  @override
+  String get subtitlesImportedTrack => '导入';
+
+  @override
+  String get subtitlesTranslationComplete => '翻译完成';
+
+  @override
+  String get subtitlesTrackAddedAt => '添加于';
+
+  @override
+  String get subtitlesSourceLocal => '本地';
+
+  @override
+  String get subtitlesRecognitionComplete => '识别完成';
 }

@@ -16,6 +16,8 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 import '../application/all_transcripts_provider.dart';
 import '../application/transcript_display_readiness_provider.dart';
 import '../application/transcript_enrichment_controller.dart';
+import '../application/full_translate_ctrl.dart';
+import '../domain/auto_translate.dart';
 import '../application/transcript_lines_provider.dart';
 import '../application/video_row_for_media_provider.dart';
 import 'download_transcript.dart';
@@ -28,6 +30,7 @@ enum TranscriptActionKind {
   importFile,
   embeddedSubtitles,
   aiTranscript,
+  retranslate,
   wordTimings,
   refreshCloud,
   downloadTranscript,
@@ -83,7 +86,17 @@ List<TranscriptAction> watchTranscriptActions(
     transcriptDisplayReadinessForMediaProvider(mediaId),
   );
   final enrich = ref.watch(transcriptEnrichmentControllerProvider(mediaId));
-  final hasAiTrack = tracks.any((track) => track.source == 'ai');
+  final hasAiTrack = tracks.any(
+    (track) => track.source == 'ai' && track.referenceId == null,
+  );
+  final translationProvider = fullTranslateCtrlProvider(mediaId);
+  final hasTranslation = tracks.any(
+    (track) => track.source == 'ai' && track.referenceId != null,
+  );
+  final translation = hasTranslation
+      ? ref.watch(translationProvider)
+      : const FullTranslateUiState();
+  final container = ProviderScope.containerOf(ref.context, listen: false);
 
   return [
     if (tracks.isNotEmpty)
@@ -123,6 +136,24 @@ List<TranscriptAction> watchTranscriptActions(
             : l10n.playerMoreCreateAiTranscript,
         description: l10n.playerMoreDescAiTranscript,
         run: (context) => launchAsrGeneration(context, ref, mediaId: mediaId),
+      ),
+    if (translation.translatedCount > 0 &&
+        translation.isComplete &&
+        translation.phase != FullTranslatePhase.running)
+      TranscriptAction(
+        kind: TranscriptActionKind.retranslate,
+        icon: EnjoyIcons.translate,
+        label: l10n.fullTranslateBannerRetranslate,
+        run: (_) async {
+          final subscription = container.listen(translationProvider, (_, _) {});
+          try {
+            await container
+                .read(translationProvider.notifier)
+                .translateAll(force: true);
+          } finally {
+            subscription.close();
+          }
+        },
       ),
     if (readiness.showEnrich && !enrich.isRunning)
       TranscriptAction(

@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'package:enjoy_player/core/format/cached_date_format.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/features/transcript/domain/transcript_track.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
@@ -54,8 +55,41 @@ ThemeData trackPickerRadioTheme(BuildContext context) {
   );
 }
 
-String trackLabel(TranscriptTrack track) =>
-    track.label.isNotEmpty ? track.label : track.language;
+/// Whether [track] is the auto-translate row derived from another transcript.
+///
+/// Those rows are translation targets, never selectable source subtitles, so
+/// the primary list filters them out and the translation list surfaces them as
+/// the auto-translate option instead.
+bool isAutoTranslateTrack(TranscriptTrack track) =>
+    track.source == 'ai' && track.referenceId != null;
+
+/// Placeholder names the repository writes for generated rows, i.e. not a name
+/// the user chose.
+bool _isPlaceholderLabel(String label) =>
+    label.startsWith('Generated (') || label.startsWith('Auto translate (');
+
+/// Display name for [track].
+///
+/// A name the user chose wins. Generated rows carry placeholder labels
+/// (`Generated (en)`, `Auto translate (zh-CN)`) that repeat the language chip,
+/// so they fall back to a neutral localized label instead.
+String trackLabel(AppLocalizations l10n, TranscriptTrack track) {
+  if (track.label.isNotEmpty && !_isPlaceholderLabel(track.label)) {
+    return track.label;
+  }
+  if (track.source == 'ai') {
+    return track.referenceId == null
+        ? l10n.subtitlesGeneratedTrack
+        : l10n.subtitlesAutoTranslate;
+  }
+  return track.label.isNotEmpty ? track.label : track.language;
+}
+
+/// Localized `created` timestamp shown on the right of a track row.
+String trackCreatedAtLabel(BuildContext context, DateTime at) {
+  final locale = Localizations.localeOf(context).toLanguageTag();
+  return cachedDateFormat('MM-dd HH:mm', locale).format(at.toLocal());
+}
 
 TranscriptTrack? findTrack(List<TranscriptTrack> tracks, String? id) {
   if (id == null) return null;
@@ -72,9 +106,9 @@ String providerLabel(AppLocalizations l10n, String source) {
     case 'auto':
       return l10n.subtitlesProviderAuto;
     case 'ai':
-      return l10n.subtitlesProviderAi;
+      return l10n.subtitlesGeneratedTrack;
     case 'user':
-      return l10n.subtitlesProviderUser;
+      return l10n.subtitlesImportedTrack;
     default:
       return source.toUpperCase();
   }

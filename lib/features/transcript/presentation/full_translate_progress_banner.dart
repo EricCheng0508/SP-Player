@@ -45,8 +45,6 @@ class FullTranslateProgressBanner extends ConsumerWidget {
         : (count / total).clamp(0.0, 1.0);
     final actionLabel = running
         ? l10n.pause
-        : done
-        ? l10n.fullTranslateBannerRetranslate
         : state.phase == FullTranslatePhase.paused || count > 0
         ? l10n.fullTranslateBannerContinue
         : l10n.fullTranslateBannerCta;
@@ -55,29 +53,31 @@ class FullTranslateProgressBanner extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SubtitleDisplayControls(
-          translationAction: TextButton.icon(
-            key: const ValueKey('subtitle-translate-action'),
-            icon: Icon(
-              running ? EnjoyIcons.pause : EnjoyIcons.translate,
-              size: 16,
-            ),
-            label: Text(actionLabel),
-            onPressed: () {
-              final ctrl = ref.read(provider.notifier);
-              if (running) {
-                ctrl.cancel();
-              } else {
-                if (!ref.read(subtitleTranslationVisibleProvider)) {
-                  unawaited(
-                    ref
-                        .read(transcriptPanelTranslationProvider.notifier)
-                        .setVisible(true),
-                  );
-                }
-                unawaited(ctrl.translateAll(force: done));
-              }
-            },
-          ),
+          translationAction: done
+              ? null
+              : TextButton.icon(
+                  key: const ValueKey('subtitle-translate-action'),
+                  icon: Icon(
+                    running ? EnjoyIcons.pause : EnjoyIcons.translate,
+                    size: 16,
+                  ),
+                  label: Text(actionLabel),
+                  onPressed: () {
+                    final ctrl = ref.read(provider.notifier);
+                    if (running) {
+                      ctrl.cancel();
+                    } else {
+                      if (!ref.read(subtitleTranslationVisibleProvider)) {
+                        unawaited(
+                          ref
+                              .read(transcriptPanelTranslationProvider.notifier)
+                              .setVisible(true),
+                        );
+                      }
+                      unawaited(ctrl.translateAll());
+                    }
+                  },
+                ),
         ),
         if (running || message != null || (count > 0 && !state.isComplete))
           Padding(

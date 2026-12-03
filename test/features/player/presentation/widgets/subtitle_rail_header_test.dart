@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
+import 'package:enjoy_player/features/player/presentation/widgets/player_more_menu.dart';
 import 'package:enjoy_player/features/player/presentation/widgets/subtitle_rail.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_fetch_controller.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_lines_provider.dart';
@@ -115,5 +116,32 @@ void main() {
       find.descendant(of: headerRow, matching: find.byType(Text)),
       findsNothing,
     );
+  });
+
+  testWidgets('the rail ⋯ drops the duplicate subtitle entry', (tester) async {
+    await tester.pumpWidget(_wrap(_containerFor(db)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('subtitle-rail-more')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PlayerMoreMenuPanel), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('player-more-subtitles')),
+      findsNothing,
+      reason: 'the rail already has the dedicated subtitles button',
+    );
+    expect(
+      find.descendant(
+        of: find.byType(PlayerMoreMenuPanel),
+        matching: find.text('TRANSCRIPT'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('player-more-edit-details')),
+      findsOneWidget,
+    );
+    expect(find.text('Keyboard shortcuts'), findsOneWidget);
   });
 }

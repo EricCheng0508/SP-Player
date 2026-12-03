@@ -28,6 +28,7 @@ import 'package:enjoy_player/features/transcript/presentation/subtitle_track_pic
 import 'package:enjoy_player/features/transcript/presentation/subtitle_track_picker_tiles.dart';
 import 'package:enjoy_player/features/transcript/presentation/subtitle_track_picker_primitives.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_display_settings_sheet.dart';
+import 'package:enjoy_player/features/transcript/application/local_translated_track_provider.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import 'package:enjoy_player/features/settings/application/karaoke_highlight_settings.dart';
 import '../../helpers/transcript_settings_overrides.dart';
@@ -104,6 +105,7 @@ List<Override> _pickerOverrides({
   autoTranslateSelectionIdProvider(
     _mediaId,
   ).overrideWith((ref) async => 'ai-selection-id'),
+  localTranslatedTrackProvider.overrideWith((ref, id) async => false),
   appPreferencesCtrlProvider.overrideWith(() => _ZhNativePrefsCtrl()),
   ...transcriptIpaOverlayOffOverrides(),
   karaokeHighlightSettingsProvider.overrideWith(
@@ -216,15 +218,60 @@ void main() {
       expect(find.text(l10n.subtitlesTranslation), findsOneWidget);
       expect(find.byType(TranscriptDisplaySettingsSection), findsOneWidget);
       expect(find.byType(TranscriptTypefacePicker), findsOneWidget);
-      expect(find.byType(SubtitleToggleTile), findsNWidgets(2));
-      expect(find.text(l10n.subtitlesHighlightSpokenWord), findsOneWidget);
-      expect(find.text(l10n.subtitlesIpaUnderWords), findsOneWidget);
+      // No nested words / phones on this track, so neither switch is offered.
+      expect(find.byType(SubtitleToggleTile), findsNothing);
+      expect(find.text(l10n.subtitlesHighlightSpokenWord), findsNothing);
+      expect(find.text(l10n.subtitlesIpaUnderWords), findsNothing);
+      expect(find.text(l10n.subtitlesCaptionOverlay), findsNothing);
       expect(find.text(l10n.transcriptBlurDisplayTitle), findsNothing);
       expect(find.text(l10n.subtitlesManageFromMore), findsNothing);
     },
   );
 
-  testWidgets('shows Auto translate option and hides ai source tracks', (
+  testWidgets(
+    'shows Auto translate and keeps generated AI tracks in the primary list',
+    (tester) async {
+      const track = TranscriptTrack(
+        id: 't1',
+        targetType: 'Video',
+        targetId: _mediaId,
+        language: 'en',
+        source: 'user',
+        label: 'English',
+        trackIndex: null,
+      );
+      const aiTrack = TranscriptTrack(
+        id: 'ai-track',
+        targetType: 'Video',
+        targetId: _mediaId,
+        language: 'zh-CN',
+        source: 'ai',
+        label: 'Stored AI zh',
+        trackIndex: null,
+      );
+      await tester.pumpWidget(
+        _harness(overrides: _pickerOverrides(tracks: const [track, aiTrack])),
+      );
+      await tester.pump();
+      tester.takeException();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(l10n.subtitlesPrimary));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Stored AI zh'),
+        findsOneWidget,
+        reason: 'a generated track is a selectable source subtitle',
+      );
+
+      await tester.tap(find.text(l10n.subtitlesTranslation));
+      await tester.pumpAndSettle();
+      expect(find.byType(AutoTranslateOptionTile), findsOneWidget);
+      expect(find.text('Stored AI zh'), findsNothing);
+    },
+  );
+
+  testWidgets('hides an auto-translate reference track from both lists', (
     tester,
   ) async {
     const track = TranscriptTrack(
@@ -236,29 +283,38 @@ void main() {
       label: 'English',
       trackIndex: null,
     );
-    const aiTrack = TranscriptTrack(
-      id: 'ai-track',
+    const translated = TranscriptTrack(
+      id: 'ai-selection-id',
       targetType: 'Video',
       targetId: _mediaId,
       language: 'zh-CN',
       source: 'ai',
-      label: 'Stored AI zh',
+      label: 'Auto translate (zh-CN)',
+      referenceId: 't1',
       trackIndex: null,
     );
     await tester.pumpWidget(
-      _harness(overrides: _pickerOverrides(tracks: const [track, aiTrack])),
+      _harness(overrides: _pickerOverrides(tracks: const [track, translated])),
     );
     await tester.pump();
     tester.takeException();
     await tester.pumpAndSettle();
 
-    final translationHeader = find.text(l10n.subtitlesTranslation);
-    expect(translationHeader, findsOneWidget);
-    await tester.tap(translationHeader);
+    await tester.tap(find.text(l10n.subtitlesPrimary));
     await tester.pumpAndSettle();
+    expect(find.byType(TrackOptionTile<String>), findsOneWidget);
 
-    expect(find.text(l10n.subtitlesAutoTranslate), findsOneWidget);
-    expect(find.text('Stored AI zh'), findsNothing);
+    await tester.tap(find.text(l10n.subtitlesTranslation));
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoTranslateOptionTile), findsOneWidget);
+    expect(
+      tester
+          .widgetList<TrackOptionTile<String?>>(
+            find.byType(TrackOptionTile<String?>),
+          )
+          .every((tile) => tile.track.id != translated.id),
+      isTrue,
+    );
   });
 
   testWidgets('tapping Auto translate selects via the nullable radio group', (

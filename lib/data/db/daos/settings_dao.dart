@@ -72,6 +72,14 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
 
   /// Reads [key]'s typed value: the key's declared default when the row is
   /// missing, else the codec-decoded stored string.
+  Stream<T> watchSetting<T>(SettingKey<T> key) {
+    _assertKnownKey(key.name);
+    _assertPlacement(key);
+    return (select(settingsKv)..where((row) => row.key.equals(key.name)))
+        .watchSingleOrNull()
+        .map((row) => _decodeSetting(key, row?.value));
+  }
+
   Future<T> readSetting<T>(SettingKey<T> key) async {
     _assertPlacement(key);
     final raw = await getValue(key.name);

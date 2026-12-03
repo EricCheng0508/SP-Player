@@ -30,7 +30,6 @@ Widget _harness({
   required TranscriptDisplayReadiness readiness,
   required KaraokeHighlightSettings karaoke,
   List<Override> extraOverrides = const [],
-  bool actionsBelow = false,
 }) {
   final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF003366));
   return ProviderScope(
@@ -53,7 +52,6 @@ Widget _harness({
         body: TranscriptDisplaySettingsSection(
           mediaId: 'media-gating',
           readiness: readiness,
-          actionsBelow: actionsBelow,
         ),
       ),
     ),
@@ -77,38 +75,23 @@ void main() {
     showEnrich: true,
   );
 
-  testWidgets('line-only disables highlight and IPA and points to ⋯ More', (
+  testWidgets('line-only shows the font picker and no dead switches', (
     tester,
   ) async {
     final karaoke = _SpyKaraoke(true);
     await tester.pumpWidget(_harness(karaoke: karaoke, readiness: lineOnly));
     await tester.pumpAndSettle();
 
-    final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
-    expect(switches, hasLength(2));
-    expect(switches[0].onChanged, isNull);
-    expect(switches[1].onChanged, isNull);
-    expect(find.text(l10n.subtitlesNeedsWordTimingsMore), findsNWidgets(2));
-    expect(find.byType(TranscriptEnrichmentCard), findsNothing);
-
-    await tester.tap(find.byType(SubtitleToggleTile).first);
-    await tester.pump();
-    expect(karaoke.writes, 0);
-  });
-
-  testWidgets('phone sheet points the hint at the actions below', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _harness(
-        karaoke: KaraokeHighlightSettingsOverride(false),
-        readiness: lineOnly,
-        actionsBelow: true,
-      ),
+    expect(find.byType(SubtitleToggleTile), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.byType(TranscriptTypefacePicker), findsOneWidget);
+    // The overline renders uppercased.
+    expect(
+      find.text(l10n.subtitlesSectionDisplay.toUpperCase()),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
-
-    expect(find.text(l10n.subtitlesNeedsWordTimingsBelow), findsNWidgets(2));
+    expect(find.byType(TranscriptEnrichmentCard), findsNothing);
+    expect(karaoke.writes, 0);
   });
 
   testWidgets('the panel has no Hide text switch (Dictate lens owns it)', (
@@ -123,6 +106,30 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(l10n.transcriptBlurDisplayTitle), findsNothing);
+  });
+
+  testWidgets('the caption overlay mode picker is gone from the panel', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _harness(
+        karaoke: KaraokeHighlightSettingsOverride(false),
+        readiness: const TranscriptDisplayReadiness(
+          hasNestedWords: true,
+          hasTimedWords: true,
+          hasPhones: true,
+          canTrustWordTimes: true,
+          karaokeSwitchEnabled: true,
+          ipaSwitchEnabled: true,
+          showEnrich: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(l10n.subtitlesCaptionOverlay), findsNothing);
+    expect(find.text(l10n.subtitlesCaptionOverlayHint), findsNothing);
+    expect(find.text(l10n.subtitlesCaptionModeBoth), findsNothing);
   });
 
   testWidgets('Book / Clean writes the transcript typeface', (tester) async {
@@ -149,7 +156,7 @@ void main() {
     );
   });
 
-  testWidgets('timed+phones+owned enables both switches, no enrich card', (
+  testWidgets('timed+phones+owned shows both switches, no enrich card', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -176,27 +183,29 @@ void main() {
     expect(find.byType(TranscriptEnrichmentCard), findsNothing);
   });
 
-  testWidgets('untrusted word times explain highlight is unavailable', (
-    tester,
-  ) async {
+  testWidgets('IPA alone shows only its own switch', (tester) async {
     await tester.pumpWidget(
       _harness(
         karaoke: KaraokeHighlightSettingsOverride(false),
         readiness: const TranscriptDisplayReadiness(
-          hasNestedWords: false,
+          hasNestedWords: true,
           hasTimedWords: false,
-          hasPhones: false,
-          canTrustWordTimes: false,
+          hasPhones: true,
+          canTrustWordTimes: true,
           karaokeSwitchEnabled: false,
-          ipaSwitchEnabled: false,
-          showEnrich: true,
+          ipaSwitchEnabled: true,
+          showEnrich: false,
         ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(
-      find.text(l10n.transcriptKaraokeUnavailableRemoteHint),
+      find.byKey(const ValueKey('display-highlight-spoken-word')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('display-ipa-under-words')),
       findsOneWidget,
     );
   });

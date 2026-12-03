@@ -38,17 +38,24 @@ Future<void> refreshCloudTranscripts(
 }
 
 /// Confirms, then deletes [track] from the repository.
+///
+/// [displayName] is what the picker shows for [track]; the confirmation repeats
+/// it so a user with several tracks knows exactly which one goes.
 Future<void> confirmAndDeleteTranscriptTrack(
   BuildContext context,
   WidgetRef ref,
-  TranscriptTrack track,
-) async {
+  TranscriptTrack track, {
+  String? displayName,
+}) async {
   final l10n = AppLocalizations.of(context)!;
   final repository = ref.read(transcriptRepositoryProvider);
+  final name = (displayName == null || displayName.isEmpty)
+      ? (track.label.isEmpty ? track.id : track.label)
+      : displayName;
   final confirmed = await showEnjoyConfirmDialog(
     context: context,
     title: l10n.subtitlesDeleteTrack,
-    message: track.label.isEmpty ? track.id : track.label,
+    message: name,
     confirmLabel: MaterialLocalizations.of(context).deleteButtonTooltip,
     destructive: true,
   );

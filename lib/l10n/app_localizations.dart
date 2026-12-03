@@ -1299,6 +1299,18 @@ abstract class AppLocalizations {
   /// **'Auto translate'**
   String get subtitlesAutoTranslate;
 
+  /// Neutral name for a speech-recognition subtitle track that has no user-chosen name.
+  ///
+  /// In en, this message translates to:
+  /// **'Generated'**
+  String get subtitlesGeneratedTrack;
+
+  /// Name of the auto-translate option when the cached translation was produced by the on-device translation path.
+  ///
+  /// In en, this message translates to:
+  /// **'Local'**
+  String get subtitlesTranslationLocal;
+
   /// No description provided for @subtitlesAutoTranslateLanguageChip.
   ///
   /// In en, this message translates to:
@@ -6824,6 +6836,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Offline translation · llama-server + TranslateGemma 4B'**
   String get aiComponentsLocalTranslationNote;
+
+  /// No description provided for @subtitlesSourceCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud'**
+  String get subtitlesSourceCloud;
+
+  /// No description provided for @subtitlesImportedTrack.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported'**
+  String get subtitlesImportedTrack;
+
+  /// No description provided for @subtitlesTranslationComplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Translated'**
+  String get subtitlesTranslationComplete;
+
+  /// No description provided for @subtitlesTrackAddedAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Added'**
+  String get subtitlesTrackAddedAt;
+
+  /// No description provided for @subtitlesSourceLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Local'**
+  String get subtitlesSourceLocal;
+
+  /// No description provided for @subtitlesRecognitionComplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribed'**
+  String get subtitlesRecognitionComplete;
 }
 
 class _AppLocalizationsDelegate

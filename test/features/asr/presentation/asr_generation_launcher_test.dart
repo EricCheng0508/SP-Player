@@ -2,12 +2,23 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:enjoy_player/core/application/app_preferences_provider.dart';
 import 'package:enjoy_player/core/riverpod/async_value_x.dart';
+import 'package:enjoy_player/data/api/byok_secret_store.dart';
 import 'package:enjoy_player/data/db/app_database.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/subtitle/transcript_line.dart';
 import 'package:enjoy_player/features/ai/application/ai_capability_providers.dart';
+import 'package:enjoy_player/features/ai/application/ai_modality_config_controller.dart';
+import 'package:enjoy_player/features/ai/data/byok/byok_translation_capability.dart';
+import 'package:enjoy_player/features/ai/domain/ai_provider.dart';
+import 'package:enjoy_player/features/ai/domain/ai_service_config.dart';
 import 'package:enjoy_player/features/ai/domain/capabilities/asr_capability.dart';
+import 'package:enjoy_player/features/ai/domain/capabilities/llm_capability.dart';
+import 'package:enjoy_player/features/ai/domain/chat_message.dart';
+import 'package:enjoy_player/features/ai/domain/llm_api_spec.dart';
+import 'package:enjoy_player/features/ai/domain/modality_byok_config.dart';
+import 'package:enjoy_player/features/ai/domain/modality_kind.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_request.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_result.dart';
 import 'package:enjoy_player/features/asr/application/asr_generation_controller.dart';
@@ -130,6 +141,7 @@ class _ControlledGeneration extends AsrGenerationController {
 
 class _TranslationSpy extends FullTranslateCtrl {
   int calls = 0;
+  bool? lastForce;
 
   @override
   FullTranslateUiState build(String mediaId) => const FullTranslateUiState();
@@ -137,6 +149,7 @@ class _TranslationSpy extends FullTranslateCtrl {
   @override
   Future<void> translateAll({bool force = false}) async {
     calls++;
+    lastForce = force;
   }
 }
 
@@ -412,9 +425,221 @@ void main() {
         );
       }
       expect(translation.calls, shouldTranslate ? 1 : 0);
+      expect(
+        translation.lastForce,
+        shouldTranslate ? isTrue : isNull,
+        reason: 're-recognition must re-translate a completed cached track',
+      );
       expect(tester.takeException(), isNull);
     });
   }
+
+  group('translateAfterRecognition with the real controller', () {
+    late AppDatabase cacheDb;
+    late TranscriptRepository cacheRepo;
+    late ProviderContainer container;
+    late ProviderSubscription<FullTranslateUiState> keepAlive;
+    late _RecordingLlm llm;
+    const mediaId = 'rerecognised';
+
+    setUp(() async {
+      cacheDb = AppDatabase(executor: NativeDatabase.memory());
+      cacheRepo = TranscriptRepository(cacheDb);
+      llm = _RecordingLlm();
+      container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(cacheDb),
+          deviceGlobalAppDatabaseProvider.overrideWithValue(cacheDb),
+          transcriptRepositoryProvider.overrideWithValue(cacheRepo),
+          byokSecretStoreProvider.overrideWithValue(_MemorySecrets()),
+          appPreferencesCtrlProvider.overrideWith(_NativePrefsCtrl.new),
+          translationCapabilityProvider.overrideWithValue(
+            ByokTranslationCapability(llm),
+          ),
+        ],
+      );
+      keepAlive = container.listen(
+        fullTranslateCtrlProvider(mediaId),
+        (_, _) {},
+      );
+      await container
+          .read(aiModalityConfigCtrlProvider.notifier)
+          .saveModality(
+            modality: ModalityKind.llm,
+            config: const AIServiceConfig(
+              provider: AIProvider.byok,
+              llmByok: LlmByokConfig(
+                apiSpec: LlmApiSpec.openAiCompatible,
+                baseUrl: _cloudTranslationUrl,
+                model: 'fixture-model',
+              ),
+            ),
+            apiKey: 'fixture-cloud-key',
+          );
+    });
+
+    tearDown(() async {
+      keepAlive.close();
+      container.dispose();
+      await cacheDb.close();
+    });
+
+    test('a completed cached track is re-translated, not skipped', () async {
+      final now = DateTime.utc(2024);
+      await cacheDb.videoDao.insertRow(
+        VideoRow(
+          id: mediaId,
+          vid: 'rerecognised',
+          provider: 'user',
+          title: 'Re-recognised',
+          durationSeconds: 10,
+          language: 'en',
+          source: 'local',
+          localUri: '/tmp/rerecognised.mp4',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final trackId = await cacheRepo.upsertAsrGeneratedTrack(
+        mediaId: mediaId,
+        language: 'en',
+        lines: _cachedPrimaryLines,
+      );
+      expect(trackId, isNotNull);
+
+      await container
+          .read(fullTranslateCtrlProvider(mediaId).notifier)
+          .translateAll();
+      final primedPrompts = llm.prompts.length;
+      expect(primedPrompts, greaterThan(0));
+      expect(
+        container.read(fullTranslateCtrlProvider(mediaId)).phase,
+        FullTranslatePhase.done,
+      );
+      llm.prompts.clear();
+
+      await container
+          .read(fullTranslateCtrlProvider(mediaId).notifier)
+          .translateAll();
+      expect(
+        llm.prompts,
+        isEmpty,
+        reason: 'a plain resume is the no-op this change must not rely on',
+      );
+
+      await translateAfterRecognition(
+        container: container,
+        mediaId: mediaId,
+        trackId: trackId!,
+      );
+      expect(
+        llm.prompts,
+        hasLength(primedPrompts),
+        reason: 'the completed cache must be rewritten after re-recognition',
+      );
+      final rows = await cacheRepo.transcriptRowsForMedia(mediaId);
+      final aiRow = rows.firstWhere((row) => row.referenceId != null);
+      expect(cacheRepo.linesForRow(aiRow).map((line) => line.text), [
+        '译文:Hello.',
+        '译文:Bye.',
+      ]);
+    });
+
+    test('a track that is no longer primary is left alone', () async {
+      final now = DateTime.utc(2024);
+      await cacheDb.videoDao.insertRow(
+        VideoRow(
+          id: mediaId,
+          vid: 'rerecognised',
+          provider: 'user',
+          title: 'Re-recognised',
+          durationSeconds: 10,
+          language: 'en',
+          source: 'local',
+          localUri: '/tmp/rerecognised.mp4',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await cacheRepo.upsertAsrGeneratedTrack(
+        mediaId: mediaId,
+        language: 'en',
+        lines: _cachedPrimaryLines,
+        activateAsPrimary: false,
+      );
+
+      await translateAfterRecognition(
+        container: container,
+        mediaId: mediaId,
+        trackId: 'some-other-track',
+      );
+      expect(llm.prompts, isEmpty);
+    });
+  });
 }
+
+/// Real `FullTranslateCtrl` over an in-memory DB: the regression the spy cannot
+/// see — a completed cached auto-translate track must be rewritten, not
+/// no-op'd, when a recognition pass asks for translation.
+final class _RecordingLlm implements LlmCapability {
+  final prompts = <String>[];
+
+  @override
+  Future<String> generateText({
+    String? systemPrompt,
+    required String userPrompt,
+    double? temperature,
+    int? maxTokens,
+  }) async {
+    prompts.add(userPrompt);
+    final numbered = <String>[];
+    for (final line in userPrompt.split('\n')) {
+      final match = RegExp(r'^\s*(\d+)\s*[.)]\s*(.*)$').firstMatch(line);
+      if (match == null) return '译文:$userPrompt';
+      numbered.add('${match.group(1)}. 译文:${match.group(2)}');
+    }
+    return numbered.join('\n');
+  }
+
+  @override
+  Future<String> generateChatCompletion({
+    required List<ChatMessage> messages,
+    double? temperature,
+    int? maxTokens,
+    Map<String, dynamic>? responseFormat,
+  }) => throw UnimplementedError();
+}
+
+class _MemorySecrets implements ByokSecretStoreBase {
+  final keys = <ModalityKind, String>{};
+
+  @override
+  Future<void> deleteApiKey(ModalityKind modality) async =>
+      keys.remove(modality);
+
+  @override
+  Future<bool> hasApiKey(ModalityKind modality) async =>
+      keys[modality]?.isNotEmpty ?? false;
+
+  @override
+  Future<String?> readApiKey(ModalityKind modality) async => keys[modality];
+
+  @override
+  Future<void> writeApiKey(ModalityKind modality, String apiKey) async =>
+      keys[modality] = apiKey;
+}
+
+class _NativePrefsCtrl extends AppPreferencesCtrl {
+  @override
+  Future<AppPreferencesState> build() async => AppPreferencesState.initial
+      .copyWith(nativeLanguage: 'zh-CN', learningLanguage: 'en-US');
+}
+
+const _cloudTranslationUrl = 'https://example.test/v1';
+
+const _cachedPrimaryLines = [
+  TranscriptLine(text: 'Hello.', startMs: 0, durationMs: 1000),
+  TranscriptLine(text: 'Bye.', startMs: 1000, durationMs: 1000),
+];
 
 const AsrResult _emptyResult = AsrResult(text: '');

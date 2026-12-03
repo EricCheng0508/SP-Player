@@ -31,6 +31,9 @@ import 'package:enjoy_player/features/ai/application/ai_capability_providers.dar
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_capability.dart';
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/ai/data/local_subgen_asr_capability.dart';
+import 'package:enjoy_player/features/transcript/domain/transcript_generation_info.dart';
+import 'package:enjoy_player/data/db/app_database_provider.dart';
+import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/features/ai/domain/byok_not_configured_failure.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_long_form_phase.dart';
 import 'package:enjoy_player/features/ai/domain/models/asr_request.dart';
@@ -385,6 +388,20 @@ class AsrGenerationController extends _$AsrGenerationController {
         return;
       }
 
+      final completedAt = DateTime.now();
+      final engine = state.valueOrNull?.engineName;
+      await ref
+          .read(appDatabaseProvider)
+          .settingsDao
+          .writeSetting(
+            SettingsKeys.transcriptGenerationInfo.keyFor(trackId),
+            TranscriptGenerationInfo(
+              kind: 'recognition',
+              origin: engine == null ? null : 'local',
+              completedAt: completedAt,
+              engine: engine,
+            ).encode(),
+          );
       state = AsyncValue.data(
         AsrGenerationJob(
           mediaId: mediaId,
@@ -393,7 +410,7 @@ class AsrGenerationController extends _$AsrGenerationController {
           detectedLanguage: result.language,
           progress: 1.0,
           startedAt: startedAt,
-          completedAt: DateTime.now(),
+          completedAt: completedAt,
           trackId: trackId,
           engineName: state.valueOrNull?.engineName,
         ),

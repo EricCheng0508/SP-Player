@@ -13,6 +13,8 @@ import 'package:enjoy_player/features/transcript/application/transcript_lines_pr
 import 'package:enjoy_player/features/transcript/application/video_row_for_media_provider.dart';
 import 'package:enjoy_player/features/transcript/domain/transcript_track.dart';
 import 'package:enjoy_player/features/transcript/presentation/transcript_actions.dart';
+import 'package:enjoy_player/features/transcript/application/full_translate_ctrl.dart';
+import 'package:enjoy_player/features/transcript/domain/auto_translate.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 
 const _mediaId = 'actions-media';
@@ -61,12 +63,20 @@ const _aiTrack = TranscriptTrack(
   trackIndex: null,
 );
 
+class _ActionTranslation extends FullTranslateCtrl {
+  _ActionTranslation(this.initial);
+  final FullTranslateUiState initial;
+  @override
+  FullTranslateUiState build(String mediaId) => initial;
+}
+
 Future<List<TranscriptAction>> _actions(
   WidgetTester tester, {
   String targetType = 'Video',
   String? provider = 'local',
   List<TranscriptTrack> tracks = const [],
   bool hasTranscript = false,
+  FullTranslateUiState translation = const FullTranslateUiState(),
   TranscriptDisplayReadiness? readiness,
   TranscriptEnrichmentState enrich = const TranscriptEnrichmentState.idle(),
 }) async {
@@ -75,6 +85,9 @@ Future<List<TranscriptAction>> _actions(
     ProviderScope(
       overrides: [
         playerControllerProvider.overrideWith(() => _Session(targetType)),
+        fullTranslateCtrlProvider(
+          _mediaId,
+        ).overrideWith(() => _ActionTranslation(translation)),
         videoRowForMediaProvider(_mediaId).overrideWith(
           (ref) async => provider == null
               ? null
@@ -123,6 +136,43 @@ Future<List<TranscriptAction>> _actions(
 }
 
 void main() {
+  testWidgets(
+    'completed translation offers manual retranslate under transcribe',
+    (tester) async {
+      const translated = TranscriptTrack(
+        id: 'translated',
+        targetType: 'Video',
+        targetId: _mediaId,
+        language: 'zh-CN',
+        source: 'ai',
+        label: 'Auto translate (zh-CN)',
+        referenceId: 'ai',
+      );
+      final actions = await _actions(
+        tester,
+        tracks: const [_aiTrack, translated],
+        hasTranscript: true,
+        translation: const FullTranslateUiState(
+          phase: FullTranslatePhase.done,
+          translatedCount: 5,
+          totalCount: 5,
+        ),
+      );
+      final kinds = actions.map((action) => action.kind).toList();
+      expect(
+        kinds.indexOf(TranscriptActionKind.retranslate),
+        kinds.indexOf(TranscriptActionKind.aiTranscript) + 1,
+      );
+      expect(
+        actions
+            .firstWhere(
+              (action) => action.kind == TranscriptActionKind.retranslate,
+            )
+            .label,
+        'Translate again',
+      );
+    },
+  );
   testWidgets('local video with a track offers edit first, in menu order', (
     tester,
   ) async {

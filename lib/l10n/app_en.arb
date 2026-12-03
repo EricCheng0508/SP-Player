@@ -318,6 +318,14 @@
   "subtitlesProviderAi": "AI",
   "subtitlesProviderUser": "User",
   "subtitlesAutoTranslate": "Auto translate",
+  "subtitlesGeneratedTrack": "Generated",
+  "subtitlesTranslationLocal": "Local",
+  "@subtitlesTranslationLocal": {
+    "description": "Name of the auto-translate option when the cached translation was produced by the on-device translation path."
+  },
+  "@subtitlesGeneratedTrack": {
+    "description": "Neutral name for a speech-recognition subtitle track that has no user-chosen name."
+  },
   "subtitlesAutoTranslateLanguageChip": "To {language}",
   "@subtitlesAutoTranslateLanguageChip": {
     "placeholders": {
@@ -2532,5 +2540,11 @@
   "aiComponentsAsrRuntimeNote": "Offline subtitle recognition runtime (faster-whisper)",
   "aiComponentsAsrModelNote": "Offline subtitle recognition model · Whisper large-v3-turbo",
   "aiComponentsQwenAsrNote": "Live captions use Qwen3-ASR. Local reading assessment also needs the Qwen aligner. Offline subtitles use Whisper by default.",
-  "aiComponentsLocalTranslationNote": "Offline translation · llama-server + TranslateGemma 4B"
+  "aiComponentsLocalTranslationNote": "Offline translation · llama-server + TranslateGemma 4B",
+  "subtitlesSourceCloud": "Cloud",
+  "subtitlesImportedTrack": "Imported",
+  "subtitlesTranslationComplete": "Translated",
+  "subtitlesTrackAddedAt": "Added",
+  "subtitlesSourceLocal": "Local",
+  "subtitlesRecognitionComplete": "Transcribed"
 }

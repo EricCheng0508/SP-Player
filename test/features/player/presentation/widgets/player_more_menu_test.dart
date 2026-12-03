@@ -16,6 +16,8 @@ import 'package:enjoy_player/l10n/app_localizations.dart';
 const _mediaId = 'more-menu-media';
 final _epoch = DateTime.utc(2026);
 const _exportRowKey = ValueKey('player-more-export-loop-clip');
+const _subtitleRowKey = ValueKey('player-more-subtitles');
+const _shortcutsRowKey = ValueKey('player-more-shortcuts');
 
 class _Session extends PlayerController {
   @override
@@ -36,9 +38,14 @@ class _Session extends PlayerController {
 Future<(PlayerMoreMenuPanel, List<PlayerMenuChoice>)> _pump(
   WidgetTester tester, {
   required bool exportAvailable,
+  bool showSubtitleEntry = true,
 }) async {
   final choices = <PlayerMenuChoice>[];
-  final panel = PlayerMoreMenuPanel(mediaId: _mediaId, onChoose: choices.add);
+  final panel = PlayerMoreMenuPanel(
+    mediaId: _mediaId,
+    showSubtitleEntry: showSubtitleEntry,
+    onChoose: choices.add,
+  );
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -76,6 +83,11 @@ Future<(PlayerMoreMenuPanel, List<PlayerMenuChoice>)> _pump(
   return (panel, choices);
 }
 
+List<Key?> _rowKeys(WidgetTester tester) => tester
+    .widgetList<PlayerMenuRow>(find.byType(PlayerMenuRow))
+    .map((row) => row.key)
+    .toList();
+
 void main() {
   testWidgets(
     'Media group shows the export entry between the subtitle entry and shortcuts',
@@ -85,18 +97,15 @@ void main() {
       expect(find.text('MEDIA'), findsOneWidget);
       expect(find.text('Export the loop as a clip…'), findsOneWidget);
 
-      final rows = tester
-          .widgetList<PlayerMenuRow>(find.byType(PlayerMenuRow))
-          .toList();
-      final keys = rows.map((r) => r.key).toList();
-      expect(keys, contains(const ValueKey('player-more-subtitles')));
+      final keys = _rowKeys(tester);
+      expect(keys, contains(_subtitleRowKey));
       expect(
-        keys.indexOf(const ValueKey('player-more-subtitles')),
+        keys.indexOf(_subtitleRowKey),
         lessThan(keys.indexOf(_exportRowKey)),
       );
       expect(
         keys.indexOf(_exportRowKey),
-        lessThan(keys.indexOf(const ValueKey('player-more-shortcuts'))),
+        lessThan(keys.indexOf(_shortcutsRowKey)),
       );
     },
   );
@@ -110,19 +119,19 @@ void main() {
     expect(row.enabled, isTrue);
   });
 
-  testWidgets(
-    'export entry is disabled without an exportable loop and source',
-    (tester) async {
-      final (_, choices) = await _pump(tester, exportAvailable: false);
+  testWidgets('export entry is absent without an exportable loop', (
+    tester,
+  ) async {
+    await _pump(tester, exportAvailable: false);
 
-      final row = tester.widget<PlayerMenuRow>(find.byKey(_exportRowKey));
-      expect(row.enabled, isFalse);
-
-      await tester.tap(find.text('Export the loop as a clip…'));
-      await tester.pump();
-      expect(choices, isEmpty);
-    },
-  );
+    expect(find.byKey(_exportRowKey), findsNothing);
+    expect(find.text('Export the loop as a clip…'), findsNothing);
+    expect(
+      _rowKeys(tester),
+      isNot(contains(_exportRowKey)),
+      reason: 'a permanently dimmed row is noise, not an affordance',
+    );
+  });
 
   testWidgets('tapping the enabled export entry chooses the clip export', (
     tester,
@@ -132,5 +141,35 @@ void main() {
     await tester.tap(find.text('Export the loop as a clip…'));
     await tester.pump();
     expect(choices, hasLength(1));
+  });
+
+  testWidgets('the subtitle entry can be dropped where one already exists', (
+    tester,
+  ) async {
+    await _pump(tester, exportAvailable: false, showSubtitleEntry: false);
+
+    expect(find.byKey(_subtitleRowKey), findsNothing);
+    expect(find.text('TRANSCRIPT'), findsNothing);
+    // The remaining real actions stay reachable and focused first.
+    expect(
+      find.byKey(const ValueKey('player-more-edit-details')),
+      findsOneWidget,
+    );
+    expect(find.byKey(_shortcutsRowKey), findsOneWidget);
+    final first = tester.widget<PlayerMenuRow>(
+      find.byKey(const ValueKey('player-more-edit-details')),
+    );
+    expect(first.autofocus, isTrue);
+  });
+
+  testWidgets('the menu still offers the subtitle entry by default', (
+    tester,
+  ) async {
+    await _pump(tester, exportAvailable: false);
+
+    expect(find.byKey(_subtitleRowKey), findsOneWidget);
+    expect(find.text('TRANSCRIPT'), findsOneWidget);
+    expect(find.text('MEDIA'), findsOneWidget);
+    expect(find.text('Keyboard shortcuts'), findsOneWidget);
   });
 }

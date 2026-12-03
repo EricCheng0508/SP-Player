@@ -233,6 +233,9 @@ extension _TranscriptRepositoryTracks on TranscriptRepository {
       targetType,
       targetId,
     );
+    remaining.removeWhere(
+      (row) => row.source == 'ai' && row.referenceId != null,
+    );
     if (remaining.isEmpty) return null;
     _sortTranscriptRows(remaining);
     return remaining.first.id;

@@ -13,6 +13,7 @@ final class TranscriptTrackSummary {
     required this.source,
     required this.label,
     required this.trackIndex,
+    required this.referenceId,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -24,6 +25,10 @@ final class TranscriptTrackSummary {
   final String source;
   final String label;
   final int? trackIndex;
+
+  /// Row the track was derived from (auto-translate tracks point at their
+  /// primary transcript; everything else is null).
+  final String? referenceId;
   final DateTime createdAt;
   final DateTime updatedAt;
 }
@@ -68,6 +73,7 @@ class TranscriptDao extends DatabaseAccessor<AppDatabase>
         transcripts.source,
         transcripts.label,
         transcripts.trackIndex,
+        transcripts.referenceId,
         transcripts.createdAt,
         transcripts.updatedAt,
       ])
@@ -91,6 +97,7 @@ class TranscriptDao extends DatabaseAccessor<AppDatabase>
             source: row.read<String>(transcripts.source)!,
             label: row.read<String>(transcripts.label)!,
             trackIndex: row.read<int>(transcripts.trackIndex),
+            referenceId: row.read<String>(transcripts.referenceId),
             createdAt: row.read<DateTime>(transcripts.createdAt)!,
             updatedAt: row.read<DateTime>(transcripts.updatedAt)!,
           ),

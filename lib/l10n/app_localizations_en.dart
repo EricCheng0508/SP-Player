@@ -672,6 +672,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subtitlesAutoTranslate => 'Auto translate';
 
   @override
+  String get subtitlesGeneratedTrack => 'Generated';
+
+  @override
+  String get subtitlesTranslationLocal => 'Local';
+
+  @override
   String subtitlesAutoTranslateLanguageChip(String language) {
     return 'To $language';
   }
@@ -3804,4 +3810,22 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get aiComponentsLocalTranslationNote =>
       'Offline translation · llama-server + TranslateGemma 4B';
+
+  @override
+  String get subtitlesSourceCloud => 'Cloud';
+
+  @override
+  String get subtitlesImportedTrack => 'Imported';
+
+  @override
+  String get subtitlesTranslationComplete => 'Translated';
+
+  @override
+  String get subtitlesTrackAddedAt => 'Added';
+
+  @override
+  String get subtitlesSourceLocal => 'Local';
+
+  @override
+  String get subtitlesRecognitionComplete => 'Transcribed';
 }

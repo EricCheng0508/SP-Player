@@ -13,6 +13,8 @@ TranscriptTrack _t({
   int? trackIndex,
   String targetType = 'Video',
   String targetId = 'video-1',
+  String? referenceId,
+  DateTime? createdAt,
 }) => TranscriptTrack(
   id: id,
   targetType: targetType,
@@ -21,6 +23,8 @@ TranscriptTrack _t({
   source: source,
   label: label,
   trackIndex: trackIndex,
+  referenceId: referenceId,
+  createdAt: createdAt,
 );
 
 void main() {
@@ -44,13 +48,43 @@ void main() {
     });
   });
 
+  group('isAutoTranslateTrack', () {
+    test('is true only for an AI track that references another transcript', () {
+      expect(
+        isAutoTranslateTrack(_t(source: 'ai', referenceId: 'tr-primary')),
+        isTrue,
+      );
+      expect(isAutoTranslateTrack(_t(source: 'ai')), isFalse);
+      expect(isAutoTranslateTrack(_t(source: 'official')), isFalse);
+    });
+  });
+
   group('trackLabel', () {
-    test('returns the label when non-empty', () {
-      expect(trackLabel(_t(label: 'English (US)')), 'English (US)');
+    final AppLocalizations l10n = _FakeL10n();
+
+    test('keeps a name the user chose', () {
+      expect(trackLabel(l10n, _t(label: 'English (US)')), 'English (US)');
     });
 
-    test('falls back to language when label is empty', () {
-      expect(trackLabel(_t(label: '', language: 'es')), 'es');
+    test('falls back to language when a non-AI label is empty', () {
+      expect(trackLabel(l10n, _t(label: '', language: 'es')), 'es');
+    });
+
+    test('replaces the generated placeholder with a neutral label', () {
+      expect(
+        trackLabel(l10n, _t(source: 'ai', label: 'Generated (en)')),
+        'Generated track',
+      );
+    });
+
+    test('names an auto-translate row after the auto-translate option', () {
+      expect(
+        trackLabel(
+          l10n,
+          _t(source: 'ai', label: 'Auto translate (zh-CN)', referenceId: 'p'),
+        ),
+        'Auto translate',
+      );
     });
   });
 
@@ -75,8 +109,8 @@ void main() {
       final AppLocalizations l10n = _FakeL10n();
       expect(providerLabel(l10n, 'official'), 'Official');
       expect(providerLabel(l10n, 'auto'), 'Auto');
-      expect(providerLabel(l10n, 'ai'), 'AI');
-      expect(providerLabel(l10n, 'user'), 'User');
+      expect(providerLabel(l10n, 'ai'), 'Generated track');
+      expect(providerLabel(l10n, 'user'), 'Imported');
     });
 
     test('uppercases unknown source names', () {
@@ -131,6 +165,15 @@ class _FakeL10n implements AppLocalizations {
   String get subtitlesProviderAi => 'AI';
   @override
   String get subtitlesProviderUser => 'User';
+  @override
+  String get subtitlesImportedTrack => 'Imported';
+
+  @override
+  String get subtitlesAutoTranslate => 'Auto translate';
+  @override
+  String get subtitlesGeneratedTrack => 'Generated track';
+  @override
+  String get subtitlesTranslationLocal => 'Local';
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

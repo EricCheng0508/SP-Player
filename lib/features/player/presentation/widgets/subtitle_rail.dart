@@ -102,7 +102,13 @@ class _RailHeader extends ConsumerWidget {
                 key: const ValueKey('subtitle-rail-more'),
                 icon: EnjoyIcons.more,
                 tooltip: l10n.playerMore,
-                onTap: () => openPlayerMoreMenu(context, mediaId),
+                // The rail already owns the dedicated subtitles button on
+                // its left, so ⋯ keeps only the media / shortcuts actions.
+                onTap: () => openPlayerMoreMenu(
+                  context,
+                  mediaId,
+                  showSubtitleEntry: false,
+                ),
               ),
               if (isDesktop)
                 _RailIcon(

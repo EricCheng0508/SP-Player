@@ -426,9 +426,9 @@ void main() {
       ]);
     });
 
-    test('the cloud run writes no local cache stamp', () async {
+    test('the cloud run identifies the cloud cache', () async {
       await f.ctrl().translateAll();
-      expect(await f.stamp(), isNull);
+      expect(await f.stamp(), 'cloud-cue-v1');
     });
   });
 }

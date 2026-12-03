@@ -39,6 +39,7 @@ import 'active_transcript_provider.dart';
 import 'all_transcripts_provider.dart';
 import 'transcript_repository_provider.dart';
 import '../domain/auto_translate.dart';
+import '../domain/transcript_generation_info.dart';
 import 'full_translate_scheduler.dart';
 
 part 'full_translate_ctrl.g.dart';
@@ -160,6 +161,16 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
         await db.settingsDao.deleteSetting(key);
       } else {
         await db.settingsDao.writeSetting(key, stamp);
+      }
+      if (stamp != null) {
+        await db.settingsDao.writeSetting(
+          SettingsKeys.transcriptGenerationInfo.keyFor(aiTranscriptId),
+          TranscriptGenerationInfo(
+            kind: 'translation',
+            origin: stamp.startsWith('local-') ? 'local' : 'cloud',
+            completedAt: DateTime.now(),
+          ).encode(),
+        );
       }
     } on Object catch (e, st) {
       _log.warning('write translation cache stamp failed: $e', e, st);
@@ -592,7 +603,7 @@ class FullTranslateCtrl extends _$FullTranslateCtrl {
     if (!_shouldStop && translatedCount >= aiLines.length) {
       await _writeCacheStamp(
         aiId,
-        localEndpoint ? kLocalFullTranslateCacheVersion : null,
+        localEndpoint ? kLocalFullTranslateCacheVersion : 'cloud-cue-v1',
       );
     }
 

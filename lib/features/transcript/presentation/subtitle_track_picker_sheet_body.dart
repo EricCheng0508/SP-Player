@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:enjoy_player/core/presentation/loading_icon.dart';
+import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/core/theme/enjoy_icons.dart';
 import 'package:enjoy_player/core/theme/enjoy_tokens.dart';
 import 'package:enjoy_player/core/theme/widgets/editorial_header.dart';
@@ -15,6 +16,7 @@ import 'package:enjoy_player/core/theme/widgets/enjoy_button.dart';
 import 'package:enjoy_player/core/theme/widgets/skeleton.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
 import '../application/all_transcripts_provider.dart';
+import '../application/local_translated_track_provider.dart';
 import '../application/transcript_repository_provider.dart';
 import '../domain/transcript_track.dart';
 import 'package:enjoy_player/data/subtitle/transcript_display_readiness.dart';
@@ -47,9 +49,13 @@ List<Widget> buildTrackListBody({
   required ValueChanged<String?> onSecondarySelected,
 }) {
   final theme = Theme.of(context);
+  final sourceTracks = tracks
+      .where((track) => !isAutoTranslateTrack(track))
+      .toList();
   final translationTracks = tracks
       .where((track) => track.source != 'ai')
       .toList();
+  final autoTranslateTrack = findTrack(tracks, autoSelectionId);
   final autoTranslateSelected =
       autoSelectionId != null && secondaryId == autoSelectionId;
 
@@ -76,7 +82,7 @@ List<Widget> buildTrackListBody({
           ],
         ),
       ),
-    if (tracks.isEmpty)
+    if (sourceTracks.isEmpty)
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: Text(
@@ -94,12 +100,12 @@ List<Widget> buildTrackListBody({
         onToggle: () => onToggleSection(PickerSection.primary),
         inlineExpandedList: inlineExpandedLists,
         selectionLabel: () {
-          final selected = findTrack(tracks, primaryId);
+          final selected = findTrack(sourceTracks, primaryId);
           return selected == null
               ? l10n.subtitlesNotSelected
-              : trackLabel(selected);
+              : trackLabel(l10n, selected);
         }(),
-        selectedTrack: findTrack(tracks, primaryId),
+        selectedTrack: findTrack(sourceTracks, primaryId),
         child: RadioGroup<String>(
           groupValue: primaryId,
           onChanged: (id) {
@@ -114,15 +120,19 @@ List<Widget> buildTrackListBody({
           child: Theme(
             data: trackPickerRadioTheme(context),
             child: Column(
-              children: tracks
+              children: sourceTracks
                   .map(
                     (track) => TrackOptionTile<String>(
                       value: track.id,
                       selected: primaryId == track.id,
                       track: track,
                       padding: trackOptionPadding(t),
-                      onDelete: () =>
-                          confirmAndDeleteTranscriptTrack(context, ref, track),
+                      onDelete: () => confirmAndDeleteTranscriptTrack(
+                        context,
+                        ref,
+                        track,
+                        displayName: trackLabel(l10n, track),
+                      ),
                     ),
                   )
                   .toList(),
@@ -145,10 +155,10 @@ List<Widget> buildTrackListBody({
         final selected = findTrack(tracks, secondaryId);
         return selected == null
             ? l10n.subtitlesNotSelected
-            : trackLabel(selected);
+            : trackLabel(l10n, selected);
       }(),
       selectedTrack: autoTranslateSelected
-          ? null
+          ? autoTranslateTrack
           : findTrack(tracks, secondaryId),
       child: RadioGroup<String?>(
         groupValue: secondaryId,
@@ -171,6 +181,20 @@ List<Widget> buildTrackListBody({
                   selected: autoTranslateSelected,
                   padding: trackOptionPadding(t),
                   targetLanguage: targetLanguage,
+                  existingTrack: autoTranslateTrack,
+                  onDelete: autoTranslateTrack == null
+                      ? null
+                      : () => confirmAndDeleteTranscriptTrack(
+                          context,
+                          ref,
+                          autoTranslateTrack,
+                          displayName: trackLabel(l10n, autoTranslateTrack),
+                        ),
+                  localTranslated:
+                      ref
+                          .watch(localTranslatedTrackProvider(autoSelectionId))
+                          .valueOrNull ??
+                      false,
                   enabled: primaryId != null,
                 ),
               ...translationTracks.map(
@@ -179,8 +203,12 @@ List<Widget> buildTrackListBody({
                   selected: secondaryId == track.id,
                   track: track,
                   padding: trackOptionPadding(t),
-                  onDelete: () =>
-                      confirmAndDeleteTranscriptTrack(context, ref, track),
+                  onDelete: () => confirmAndDeleteTranscriptTrack(
+                    context,
+                    ref,
+                    track,
+                    displayName: trackLabel(l10n, track),
+                  ),
                 ),
               ),
             ],
@@ -191,11 +219,7 @@ List<Widget> buildTrackListBody({
     const SubtitlePanelDivider(),
     TranscriptActionsList(actions: watchTranscriptActions(ref, l10n, mediaId)),
     const SubtitlePanelDivider(),
-    TranscriptDisplaySettingsSection(
-      mediaId: mediaId,
-      readiness: readiness,
-      actionsBelow: false,
-    ),
+    TranscriptDisplaySettingsSection(mediaId: mediaId, readiness: readiness),
   ];
 }
 

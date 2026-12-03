@@ -229,20 +229,23 @@ const _qwenAlignerFiles = <ComponentFile>[
 const kComponentSpecs = <ComponentSpec>[
   ComponentSpec(
     kind: ComponentKind.asrRuntime,
-    displayName: '识别运行时',
+    displayName: 'Whisper 运行时',
     installDirName: 'asr-server',
     host: kComponentsReleaseBase,
     extract: true,
     archiveEntry: 'sp-asr-server.exe',
     files: [
       ComponentFile(
-        remotePath: 'sp-asr-server-windows-x64.zip',
-        relativePath: 'sp-asr-server-windows-x64.zip',
-        // Actual release asset is ~1.98 GiB — keep the floor well below.
-        minBytes: 1800 * 1024 * 1024 ~/ 1,
+        remotePath: 'sp-asr-server-whisper-context-v2-windows-x64.zip',
+        relativePath: 'sp-asr-server-whisper-context-v2-windows-x64.zip',
+        minBytes: 1478803618,
+        expectedBytes: 1478803618,
+        // dart format off
+        sha256: 'c60bea55baaaa791f1c38f284b05db3457a8bc7129f304b5723d6c4e840e3f28',
+        // dart format on
       ),
     ],
-    sizeHint: '约 2.1 GB',
+    sizeHint: '约 1.48 GB',
   ),
   ComponentSpec(
     kind: ComponentKind.asrModel,
@@ -298,9 +301,6 @@ const kComponentSpecs = <ComponentSpec>[
     displayName: '千问识别模型 Qwen3-ASR-1.7B',
     installDirName: 'asr-models/qwen3-asr-1.7b',
     host: kModelScope,
-    uiGroupId: 'qwenAsr',
-    uiGroupLabel: '千问识别引擎 Qwen3-ASR',
-    uiGroupSizeHint: '约 5.75 GB',
     files: _qwenAsrFiles,
     sizeHint: '约 3.90 GB',
   ),
@@ -309,9 +309,6 @@ const kComponentSpecs = <ComponentSpec>[
     displayName: 'Qwen3-ForcedAligner-Ultra',
     installDirName: 'asr-models/qwen3-forced-aligner-ultra',
     host: kModelScope,
-    uiGroupId: 'qwenAsr',
-    uiGroupLabel: '千问识别引擎 Qwen3-ASR',
-    uiGroupSizeHint: '约 5.75 GB',
     files: _qwenAlignerFiles,
     sizeHint: '约 1.85 GB',
   ),

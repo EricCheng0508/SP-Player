@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ import uvicorn
 
 DEFAULT_VAD_THRESHOLD = 0.5
 DEFAULT_MIN_SILENCE_DURATION_MS = 12000
-RUNTIME_VERSION = "whisper-context-v1"
+RUNTIME_VERSION = "whisper-context-v2"
 app = FastAPI(title="Local Whisper ASR", version="1.1")
 STATE: dict[str, Any] = {
     "model": None, "name": "", "device": "", "compute": "",
@@ -119,8 +120,8 @@ def health() -> dict[str, Any]:
     ready = STATE["model"] is not None
     return {
         "ok": ready, "ready": ready, "model": STATE["name"],
-        "device": STATE["device"], "engine": "faster-whisper",
-        "runtime_version": RUNTIME_VERSION, "decoding": decoding_profile(),
+        "device": STATE["device"],
+        **runtime_build_info(), "decoding": decoding_profile(),
     }
 
 
@@ -186,6 +187,13 @@ async def transcriptions(
     }
 
 
+def runtime_build_info() -> dict[str, Any]:
+    return {
+        "runtime_version": RUNTIME_VERSION, "engine": "faster-whisper",
+        "protocol": 1, "features": ["standalone_version", "quiet_speech_context"],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8000)
@@ -195,7 +203,12 @@ def main() -> None:
     parser.add_argument("--compute", default="")
     parser.add_argument("--vad-threshold", type=vad_threshold, default=DEFAULT_VAD_THRESHOLD)
     parser.add_argument("--min-silence-duration-ms", type=silence_duration, default=DEFAULT_MIN_SILENCE_DURATION_MS)
+    parser.add_argument("--version", action="version", version=RUNTIME_VERSION)
+    parser.add_argument("--version-json", action="store_true")
     args = parser.parse_args()
+    if args.version_json:
+        print(json.dumps(runtime_build_info()), flush=True)
+        return
     STATE.update(vad_threshold=args.vad_threshold, min_silence_duration_ms=args.min_silence_duration_ms)
     load_model(args.model, args.device, args.compute)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

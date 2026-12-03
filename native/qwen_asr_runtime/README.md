@@ -1,8 +1,8 @@
 # Native Qwen ASR runtime (Windows x64)
 
-`sp-qwen-asr-server.exe` is the local Rust/wgpu sidecar for Qwen3-ASR-0.6B
-recognition followed by Qwen3-ForcedAligner-Ultra word alignment. It is not the
-legacy Python/faster-whisper service and does not download models itself.
+`sp-qwen-asr-server.exe` (`qwen-runtime-v2`) is the local Rust/wgpu sidecar for
+Qwen3-ASR-1.7B recognition. Live captions need only ASR; reading assessment also
+loads Qwen3-ForcedAligner-Ultra for real word alignment. It does not download models.
 
 ## End-user installation
 
@@ -17,20 +17,20 @@ beside the main player; it does not remove or change the player's DLLs. FFmpeg r
 as a separate no-console process with its own executable-directory dependencies.
 
 Models remain external to the portable ZIP / installer. Under the configured
-component root, install these catalog files (10 total, 3,424,981,595 bytes):
+component root, install the ASR and optional scoring-only aligner separately:
 
-- `asr-models/qwen3-asr-0.6b/`: `config.json`, `model.safetensors`, `tokenizer.json`.
+- `asr-models/qwen3-asr-1.7b/`: `config.json`, `model.safetensors`, `tokenizer.json`.
 - `asr-models/qwen3-forced-aligner-ultra/`: `config.json`, `model.safetensors`,
   `tokenizer.json`, `tokenizer_config.json`, `local_head/config.json`,
   `local_head/model.safetensors`, `local_head/normalizer.json`.
 
 The model catalog pins source revisions, file lengths and SHA-256 digests.
-Readiness requires both complete, verified models, including the Ultra local
-head. The Qwen runtime component describes the bundled executable: no runtime
-ZIP download or ZIP import is required. Installing old Whisper assets does not
-make Qwen ready. Windows local subtitle generation always uses Qwen and never
-silently falls back to Whisper. Live captions choose Nemotron or Whisper
-explicitly; those components and any legacy Python runtime are independent.
+Live readiness requires the bundled runtime and ASR checkpoint. Assessment
+additionally requires the verified aligner, including the Ultra local head.
+The bundled runtime has no independent ZIP download/import/update action.
+Offline subtitle generation and dictation use the separate Whisper
+large-v3-turbo service; live microphone/system captions use Qwen3-ASR-1.7B.
+No failed route silently changes its ASR engine.
 
 ## Development and CI prerequisites
 
@@ -96,27 +96,42 @@ is not a substitute for rebuilding the locked source.
 
 ## Service contract
 
-The player supplies `--model`, `--align-model`, `--token`, `--log-file`,
-`--parent-pid`, optional `--port` (default 8010) and `--backend` (`auto`, `gpu`,
-`cpu`). The server binds only to `127.0.0.1`. Its authenticated health response
-reports engine identity, protocol version, loaded model directories and actual
-ASR/aligner devices; a listening port alone is not readiness. It accepts one
-recognition job at a time, exposes structured stage progress and real aligned
-word timestamps. Missing models, local head or FFmpeg are errors, not a reason
-to substitute another ASR engine. GPU/CPU compute selection does not change
-that engine identity.
+The player supplies `--model`, `--token`, `--log-file`, `--parent-pid`, optional
+`--port` (default 8010) and `--backend` (`auto`, `gpu`, `cpu`). Optional
+`--align-model` preloads the aligner after ASR readiness; normal ASR-only startup
+omits it. The authenticated service binds only to `127.0.0.1`.
+
+`POST /v1/models/aligner/ensure` accepts bounded JSON `{ "model_dir": "absolute-directory" }`.
+It starts one background load and returns 202 (200 if already ready). Repeated
+requests do not reload; a different directory cannot replace a loaded/loading
+aligner. ASR, named live sessions and the process remain intact during promotion
+or aligner failure. `/health` reports independent `model_loaded`,
+`aligner_loaded`, `aligner_loading`, `aligner_error` and actual devices/directories.
+
+Batch jobs require the aligner, remain single-flight, and reject `409 live_active`
+while a live session is open. Alignment failures/invalid word spans return an
+explicit error: no pseudo timing, even spacing, zero-span repair or reference
+text completion. ASR readiness is not invalidated by an assessment error.
+
+`--version-json` returns `runtime_version`, `engine`, `protocol`, and `features`
+without required arguments, model loading or a server. `--version` returns the
+version text. A version query is not a readiness probe.
 
 ## Verification evidence and limits
 
-This implementation round built `target/release/sp-qwen-asr-server.exe` and
-passed **5 Rust tests**. All 10 real 0.6B + Ultra files were downloaded and
-verified by SHA-256. The native service successfully recognized and aligned a
-**synthesized English WAV** on an **RTX 4070 Ti (Vulkan)**, returning nonuniform
-word timestamps. Auth-required and concurrent-request rejection checks also
-passed, and the PE subsystem was verified as GUI (no console).
+The v2 locked Release build passed 16 Rust tests. Two real media audio slices on
+RTX 4070 Ti / Vulkan validated ASR-only dual named live sessions, a failed
+aligner load that preserved both sessions, same-process lazy promotion,
+authentication, `409 live_active`, and stopping one input without stopping the
+other. The two batch samples returned 18 and 12 nonuniform actual aligned words;
+all three installed weight SHA-256 digests were identical before and after.
 
-This was **not a human recording**, a long-form benchmark, a CPU/AMD/Intel
-validation, a DX12/DXC validation, or a complete Flutter/installer end-to-end
-run. Do not present the short synthetic smoke test as a quality or latency
-claim for general media. The application must continue to launch all helpers
-without visible windows; packaging must not launch the player for validation.
+These are direct audio injection/service checks, not a manual player or physical
+microphone test, a quality guarantee, or other-GPU/CPU/DX12 coverage. Flutter
+persistence, application build and installer validation are separate gates.
+Validation must never launch the player or installer.
+
+The Dart-to-native integration also started ASR-only, promoted the aligner in the
+same process, recovered after an invalid batch request, and saved 18 actual
+aligned words through the generation controller into an isolated in-memory
+transcript database. This is not a manual player/physical-microphone test.

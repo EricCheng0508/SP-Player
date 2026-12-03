@@ -16,15 +16,15 @@ Qwen fallback. Existing subtitles remain until a successful replacement.
 Under the configured component root, the required offline packs are the
 `asr-server` runtime (`sp-asr-server.exe`) and
 `asr-models/large-v3-turbo` checkpoint. The component catalog lists their exact
-files and download sources; displayed sizes are about 2.1 GB runtime and
-1.7 GB model. An explicit legacy speech BYOK configuration remains separate
+files and download sources; the v2 compressed runtime is about 1.48 GB and the
+model about 1.7 GB. An explicit legacy speech BYOK configuration remains separate
 from these local defaults. The current settings page does not restore the
 retired Azure speech selection.
 
 ### Whisper quiet-speech context
 
-The `whisper-context-v1` runtime keeps the installed `large-v3-turbo` checkpoint
-and Silero speech threshold 0.5. Its offline VAD minimum silence duration is
+The `whisper-context-v2` runtime retains the v1 quiet-speech repair: the installed
+`large-v3-turbo` checkpoint and Silero speech threshold 0.5. Its offline VAD minimum silence duration is
 12000ms rather than 400ms, retaining quiet/unvoiced speech inside dialogue
 context instead of filtering it out before decoding. This is not a display
 delay and does not change Qwen live-caption segmentation. The HTTP client needs
@@ -52,6 +52,13 @@ Live captions require ASR only. Local reading assessment additionally uses
 The ASR and aligner model sizes are about 3.90 GB and 1.85 GB respectively.
 Qwen's runtime is bundled, not a downloadable runtime ZIP.
 
+ASR-only startup publishes readiness before any aligner loading. Assessment
+requests authenticated same-process lazy promotion; it never restarts ASR or
+stops a live input to load the aligner. Aligner failures have independent health
+errors and preserve ASR/live readiness. Assessment uses only actual, positive
+aligned word spans; alignment failure is explicit, not pseudo/evenly spaced
+timing or a zero-span repair.
+
 Local assessment compares recognized words to the reference and aggregates
 text agreement, omissions, insertions and pauses. Its stored Azure-shaped
 result is a compatibility format, not a cloud call or validated phoneme-level
@@ -59,6 +66,25 @@ pronunciation measurement. Qwen is no longer the default offline subtitle
 engine. Existing Qwen/Whisper assets and historical results are preserved.
 The dated verification records below describe their original versions and do
 not establish quality/latency for the current model or a replacement model.
+
+## Component management
+
+Both AI settings and component settings show three purpose summaries and two
+speech groups with five independent rows: Whisper runtime/weights and Qwen
+bundled runtime/shared ASR/scoring-only aligner. ASR and aligner install, verify
+and delete independently; the bundled runtime has no separate download/delete
+action. Setup checks installed ASR components without loading models or requiring
+the optional aligner for live captions.
+
+Runtime versions are read from each executable's standalone `--version-json`.
+An unsupported legacy executable stays unknown; installed does not mean current.
+The Whisper row distinguishes an application-known release from the last manual
+online metadata check. No online check or model warmup happens just by opening
+component settings. Updates/imports verify and stage the versioned runtime before
+replacement, retain the old component on failure and the download cache when
+busy, and do not require deletion first. Model weights, subtitles, recordings,
+history and API settings are preserved. Deletion is an explicitly confirmed
+per-component action in the more menu.
 
 ## Local translation installation
 

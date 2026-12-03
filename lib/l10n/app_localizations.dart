@@ -99,6 +99,240 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @componentsUsageOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline subtitles · Voice dictation'**
+  String get componentsUsageOffline;
+
+  /// No description provided for @componentsUsageLive.
+  ///
+  /// In en, this message translates to:
+  /// **'Live captions · Microphone / System audio'**
+  String get componentsUsageLive;
+
+  /// No description provided for @componentsUsageScore.
+  ///
+  /// In en, this message translates to:
+  /// **'Local reading assessment'**
+  String get componentsUsageScore;
+
+  /// No description provided for @componentsWhisperGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline recognition · Whisper'**
+  String get componentsWhisperGroup;
+
+  /// No description provided for @componentsWhisperHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage the runtime and weights separately. Runtime updates do not download the model again.'**
+  String get componentsWhisperHint;
+
+  /// No description provided for @componentsQwenGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Live captions and reading · Qwen'**
+  String get componentsQwenGroup;
+
+  /// No description provided for @componentsQwenHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Live captions and assessment share the ASR model. The aligner is only needed for assessment.'**
+  String get componentsQwenHint;
+
+  /// No description provided for @componentsWhisperRuntime.
+  ///
+  /// In en, this message translates to:
+  /// **'Whisper recognition runtime'**
+  String get componentsWhisperRuntime;
+
+  /// No description provided for @componentsQwenRuntime.
+  ///
+  /// In en, this message translates to:
+  /// **'Qwen runtime'**
+  String get componentsQwenRuntime;
+
+  /// No description provided for @componentsQwenRuntimeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundled with the player; no separate download. Updated together with the application.'**
+  String get componentsQwenRuntimeNote;
+
+  /// No description provided for @componentsAlignerNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Provides actual word-level alignment for reading assessment, not live-caption recognition.'**
+  String get componentsAlignerNote;
+
+  /// No description provided for @componentsSafetyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Version checks do not load models. Updates are verified and staged first; failure or a busy runtime keeps the old component and download cache. Models, subtitles and history are preserved.'**
+  String get componentsSafetyHint;
+
+  /// No description provided for @componentsBundledLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundled with the application'**
+  String get componentsBundledLabel;
+
+  /// No description provided for @componentsBundledStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundled component available'**
+  String get componentsBundledStatus;
+
+  /// No description provided for @componentsFollowApp.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated with the application'**
+  String get componentsFollowApp;
+
+  /// No description provided for @componentsInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed'**
+  String get componentsInstalled;
+
+  /// No description provided for @componentsCheckUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Check Whisper updates'**
+  String get componentsCheckUpdates;
+
+  /// No description provided for @componentsCheckingUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking updates…'**
+  String get componentsCheckingUpdates;
+
+  /// No description provided for @componentsUpdateCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Online check failed. The previously available version is retained; retry or import its ZIP.'**
+  String get componentsUpdateCheckFailed;
+
+  /// No description provided for @componentsRuntimeInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed version: {version}'**
+  String componentsRuntimeInstalled(String version);
+
+  /// No description provided for @componentsOnlineRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Last online check: {version}'**
+  String componentsOnlineRelease(String version);
+
+  /// No description provided for @componentsAppRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Available with this application: {version} · Not checked online'**
+  String componentsAppRelease(String version);
+
+  /// No description provided for @componentsVersionUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed version unknown · Not inferred from installation status'**
+  String get componentsVersionUnknown;
+
+  /// No description provided for @componentsVersionReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading the actual runtime version…'**
+  String get componentsVersionReading;
+
+  /// No description provided for @componentsRuntimeCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Matches the available version'**
+  String get componentsRuntimeCurrent;
+
+  /// No description provided for @componentsRuntimeNewer.
+  ///
+  /// In en, this message translates to:
+  /// **'The installed version is newer; it will not be downgraded.'**
+  String get componentsRuntimeNewer;
+
+  /// No description provided for @componentsUpdateRuntime.
+  ///
+  /// In en, this message translates to:
+  /// **'Update runtime'**
+  String get componentsUpdateRuntime;
+
+  /// No description provided for @componentsRepairRuntime.
+  ///
+  /// In en, this message translates to:
+  /// **'Update / repair runtime'**
+  String get componentsRepairRuntime;
+
+  /// No description provided for @componentsUpdateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update the Whisper runtime?'**
+  String get componentsUpdateTitle;
+
+  /// No description provided for @componentsUpdateDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Only update the recognition service and its dependencies, not the large-v3-turbo weights. The download is verified before replacement. A busy component is never forced to stop or replaced.'**
+  String get componentsUpdateDescription;
+
+  /// No description provided for @componentsRuntimeInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'The component is in use. Restart the application and retry; the old runtime and downloaded file are kept.'**
+  String get componentsRuntimeInUse;
+
+  /// No description provided for @componentsRuntimeUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Update failed. The installed runtime was preserved; retry or import the correct runtime ZIP.'**
+  String get componentsRuntimeUpdateFailed;
+
+  /// No description provided for @componentsVerify.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify'**
+  String get componentsVerify;
+
+  /// No description provided for @componentsVerifying.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying files…'**
+  String get componentsVerifying;
+
+  /// No description provided for @componentsVerifyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Component files are missing or could not be verified. Reinstall this component; other components are unchanged.'**
+  String get componentsVerifyFailed;
+
+  /// No description provided for @componentsRuntimeImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Import runtime ZIP'**
+  String get componentsRuntimeImport;
+
+  /// No description provided for @componentsMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More component actions'**
+  String get componentsMore;
+
+  /// No description provided for @componentsScoreOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Assessment only'**
+  String get componentsScoreOnly;
+
+  /// No description provided for @componentsSharedAsr.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared recognition model'**
+  String get componentsSharedAsr;
+
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
@@ -6366,7 +6600,7 @@ abstract class AppLocalizations {
   /// No description provided for @localComponentDeleteDescription.
   ///
   /// In en, this message translates to:
-  /// **'The corresponding offline feature will require another download. Other components and saved cloud keys are kept.'**
+  /// **'Delete only this component. Other models, media, subtitles, recordings, history and cloud keys are preserved. The corresponding feature will need this component installed again.'**
   String get localComponentDeleteDescription;
 
   /// No description provided for @localComponentInstallFailed.
@@ -6384,7 +6618,7 @@ abstract class AppLocalizations {
   /// No description provided for @localComponentsEngineSettings.
   ///
   /// In en, this message translates to:
-  /// **'Manage Qwen models and the selected live caption engine in AI settings. Existing Whisper files are kept.'**
+  /// **'Manage runtimes and models by their actual purpose. Installed files and the current component directory are preserved.'**
   String get localComponentsEngineSettings;
 
   /// No description provided for @liveEngineSelected.
@@ -6402,7 +6636,7 @@ abstract class AppLocalizations {
   /// No description provided for @qwenSetupDescription.
   ///
   /// In en, this message translates to:
-  /// **'Choose translation preferences, then install and load the Qwen models.'**
+  /// **'Choose translation preferences and install components by purpose. Models load only when a feature is used.'**
   String get qwenSetupDescription;
 
   /// No description provided for @qwenSetupTranslation.
@@ -6438,19 +6672,19 @@ abstract class AppLocalizations {
   /// No description provided for @qwenSetupInstall.
   ///
   /// In en, this message translates to:
-  /// **'Install the Qwen model group (5.75 GB)'**
+  /// **'Install speech components by purpose'**
   String get qwenSetupInstall;
 
   /// No description provided for @qwenSetupReady.
   ///
   /// In en, this message translates to:
-  /// **'Both Qwen models are verified and loaded. You can start using the application.'**
+  /// **'Live-recognition components are installed and will load on first use. Assessment and offline components can be installed separately.'**
   String get qwenSetupReady;
 
   /// No description provided for @qwenSetupWaiting.
   ///
   /// In en, this message translates to:
-  /// **'Installation alone does not mean ready. Wait for both Qwen models to load successfully.'**
+  /// **'Live recognition needs the bundled Qwen runtime and ASR model. The aligner is only needed for assessment; Whisper is for offline recognition.'**
   String get qwenSetupWaiting;
 
   /// No description provided for @qwenSetupLater.
@@ -6816,19 +7050,19 @@ abstract class AppLocalizations {
   /// No description provided for @aiComponentsAsrRuntimeNote.
   ///
   /// In en, this message translates to:
-  /// **'Offline subtitle recognition runtime (faster-whisper)'**
+  /// **'faster-whisper · Offline subtitles and voice dictation'**
   String get aiComponentsAsrRuntimeNote;
 
   /// No description provided for @aiComponentsAsrModelNote.
   ///
   /// In en, this message translates to:
-  /// **'Offline subtitle recognition model · Whisper large-v3-turbo'**
+  /// **'Recognition weights · Runtime updates do not replace this checkpoint.'**
   String get aiComponentsAsrModelNote;
 
   /// No description provided for @aiComponentsQwenAsrNote.
   ///
   /// In en, this message translates to:
-  /// **'Live captions use Qwen3-ASR. Local reading assessment also needs the Qwen aligner. Offline subtitles use Whisper by default.'**
+  /// **'Recognizes microphone/system audio for live captions and actual spoken content for local reading assessment.'**
   String get aiComponentsQwenAsrNote;
 
   /// No description provided for @aiComponentsLocalTranslationNote.

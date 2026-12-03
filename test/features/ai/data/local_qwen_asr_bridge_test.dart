@@ -372,34 +372,31 @@ void main() {
       ]);
     },
   );
-  test(
-    'repairs a zero-length native word instead of failing the job',
-    () async {
-      handler = (req) async => http.Response(
-        jsonEncode(
-          req.url.path == '/health'
-              ? health()
-              : {
-                  ..._response(),
-                  'segments': [
-                    {
-                      'start': 0,
-                      'end': 1,
-                      'text': 'word',
-                      'words': [
-                        {'word': 'word', 'start': 0, 'end': 0},
-                      ],
-                    },
-                  ],
-                },
-        ),
-        200,
-      );
+  test('rejects a zero-length native word without repairing the job', () async {
+    handler = (req) async => http.Response(
+      jsonEncode(
+        req.url.path == '/health'
+            ? health()
+            : {
+                ..._response(),
+                'segments': [
+                  {
+                    'start': 0,
+                    'end': 1,
+                    'text': 'word',
+                    'words': [
+                      {'word': 'word', 'start': 0, 'end': 0},
+                    ],
+                  },
+                ],
+              },
+      ),
+      200,
+    );
 
-      final result = await capability().transcribe(request);
-      final words = result.segments!.single.words!;
-      expect(words, hasLength(1));
-      expect(words.single.end, greaterThan(words.single.start));
-    },
-  );
+    await expectLater(
+      capability().transcribe(request),
+      throwsA(failure('asrErrorQwenAlignment')),
+    );
+  });
 }

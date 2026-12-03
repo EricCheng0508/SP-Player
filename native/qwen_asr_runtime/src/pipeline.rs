@@ -7,8 +7,8 @@ use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    sync::Arc,
     sync::atomic::{AtomicBool, Ordering},
+    sync::Arc,
 };
 
 const SAMPLE_RATE: usize = 16_000;
@@ -16,7 +16,6 @@ const MAX_PCM_BYTES: u64 = 1_024 * 1_024 * 1_024;
 
 pub struct Engines {
     asr: Arc<AsrInference>,
-    aligner: Aligner,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -54,38 +53,28 @@ pub struct Transcript {
 }
 
 impl Engines {
-    pub fn load(model: &Path, align_model: &Path, backend: &str) -> Result<Self> {
+    pub fn load(model: &Path, backend: &str) -> Result<Self> {
         let asr_backend = match backend {
             "auto" => Backend::Auto,
             "cpu" => Backend::Cpu,
             "gpu" => Backend::Gpu,
             _ => bail!("unsupported backend"),
         };
-        let align_backend = match backend {
-            "auto" => AlignBackend::Auto,
-            "cpu" => AlignBackend::Cpu,
-            "gpu" => AlignBackend::Gpu(Default::default()),
-            _ => unreachable!(),
-        };
         let asr = Arc::new(AsrInference::load(model, asr_backend).context("qwen_asr_load_failed")?);
-        let mut aligner = Aligner::load_backend(align_backend, align_model)
-            .context("qwen_aligner_load_failed")?;
-        aligner
-            .set_local_head_enabled(true)
-            .context("qwen_local_head_missing")?;
-        Ok(Self { asr, aligner })
+        Ok(Self { asr })
     }
 
     pub fn asr(&self) -> Arc<AsrInference> {
         Arc::clone(&self.asr)
     }
 
-    pub fn devices(&self) -> (String, String) {
-        (self.asr.device_description(), self.aligner.describe())
+    pub fn device(&self) -> String {
+        self.asr.device_description()
     }
 
     pub fn transcribe(
         &mut self,
+        aligner: &mut Aligner,
         audio: &Path,
         language: Option<&str>,
         prompt: Option<&str>,
@@ -138,19 +127,15 @@ impl Engines {
             }
             let clip_duration = (end - start) as f64 / SAMPLE_RATE as f64;
             let offset = start as f64 / SAMPLE_RATE as f64;
-            let words = match self.aligned_words(
+            let words = Self::aligned_words(
+                aligner,
                 &samples[start..end],
                 &text,
                 &detected_language,
                 offset,
                 clip_duration,
-            ) {
-                Ok(words) => words,
-                Err(error) => {
-                    warnings.push(format!("alignment_degraded@{offset:.1}s: {error:#}"));
-                    pseudo_words(&text, offset, clip_duration)
-                }
-            };
+            )
+            .context("strict_alignment_failed")?;
             ensure!(!words.is_empty(), "empty_alignment");
             let first = words.first().context("empty_alignment")?;
             let last = words.last().context("empty_alignment")?;
@@ -253,15 +238,14 @@ impl Engines {
     }
 
     fn aligned_words(
-        &mut self,
+        aligner: &mut Aligner,
         clip: &[f32],
         text: &str,
         language: &str,
         offset: f64,
         clip_duration: f64,
     ) -> Result<Vec<Word>> {
-        let (_, items) = self
-            .aligner
+        let (_, items) = aligner
             .align_samples(clip, text, Some(language))
             .context("qwen_alignment_failed")?;
         ensure!(!items.is_empty(), "qwen_alignment_empty");
@@ -271,13 +255,9 @@ impl Engines {
         )?;
         let mut words = Vec::with_capacity(items.len());
         for (item, word) in items.into_iter().zip(surfaces) {
-            ensure!(
-                item.start_time.is_finite() && item.end_time.is_finite(),
-                "invalid_word_time"
-            );
-            let local_start = item.start_time.clamp(0.0, clip_duration);
-            let local_end = item.end_time.clamp(0.0, clip_duration);
-            ensure!(local_end > local_start, "invalid_word_duration");
+            validate_word_times(item.start_time, item.end_time, clip_duration)?;
+            let local_start = item.start_time;
+            let local_end = item.end_time;
             if let Some(previous) = words.last() {
                 let previous: &Word = previous;
                 ensure!(
@@ -385,35 +365,6 @@ fn pick_cut_point(samples: &[f32], low: usize, ideal: usize, high: usize) -> usi
         .map(|(index, _)| index)
         .unwrap_or(0);
     frame_starts[quietest]
-}
-
-pub fn pseudo_words(text: &str, offset: f64, duration: f64) -> Vec<Word> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() || duration <= 0.0 {
-        return Vec::new();
-    }
-    let chars: Vec<char> = trimmed.chars().collect();
-    let max_units = ((duration * 1000.0) / 10.0).max(1.0).floor() as usize;
-    let unit_count = chars.len().clamp(1, max_units);
-    let base = chars.len() / unit_count;
-    let remainder = chars.len() % unit_count;
-    let mut units = Vec::with_capacity(unit_count);
-    let mut cursor = 0;
-    for index in 0..unit_count {
-        let take = base + usize::from(index < remainder);
-        units.push(chars[cursor..cursor + take].iter().collect::<String>());
-        cursor += take;
-    }
-    let step = duration / unit_count as f64;
-    units
-        .into_iter()
-        .enumerate()
-        .map(|(index, word)| Word {
-            word,
-            start: offset + step * index as f64,
-            end: offset + step * (index + 1) as f64,
-        })
-        .collect()
 }
 
 pub fn word_surfaces(text: &str, aligned: &[&str]) -> Result<Vec<String>> {
@@ -578,5 +529,47 @@ mod tests {
     fn short_and_empty_audio_have_bounded_chunks() {
         assert!(chunk_ranges(&[]).is_empty());
         assert_eq!(chunk_ranges(&[0.0; 10]), vec![(0, 10)]);
+    }
+}
+
+pub fn load_aligner(model: &Path, backend: &str) -> Result<Aligner> {
+    let backend = match backend {
+        "auto" => AlignBackend::Auto,
+        "cpu" => AlignBackend::Cpu,
+        "gpu" => AlignBackend::Gpu(Default::default()),
+        _ => bail!("unsupported backend"),
+    };
+    let mut aligner = Aligner::load_backend(backend, model).context("qwen_aligner_load_failed")?;
+    aligner
+        .set_local_head_enabled(true)
+        .context("qwen_local_head_missing")?;
+    Ok(aligner)
+}
+
+fn validate_word_times(start: f64, end: f64, duration: f64) -> Result<()> {
+    ensure!(
+        start.is_finite() && end.is_finite() && duration.is_finite(),
+        "invalid_word_time"
+    );
+    ensure!(
+        start >= 0.0 && end > start && end <= duration,
+        "invalid_word_duration"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn strict_alignment_rejects_degenerate_times_without_repairs() {
+    assert!(validate_word_times(0.1, 0.2, 1.0).is_ok());
+    for (start, end) in [
+        (0.0, 0.0),
+        (0.2, 0.1),
+        (-0.1, 0.1),
+        (0.1, 1.1),
+        (f64::NAN, 0.1),
+        (0.1, f64::INFINITY),
+    ] {
+        assert!(validate_word_times(start, end, 1.0).is_err());
     }
 }

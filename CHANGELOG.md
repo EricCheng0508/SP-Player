@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.13]
+
+### Added
+
+- Purpose-based component management: offline subtitles/dictation use Whisper large-v3-turbo; live microphone/system captions use Qwen3-ASR 1.7B; local reading assessment additionally uses ForcedAligner.
+- Actual standalone runtime-version queries, explicit Whisper update checks, and safe versioned runtime ZIP update/import without deleting the installed component first.
+- Versioned `whisper-context-v2` runtime packaging with exact archive/executable SHA-256 metadata and reproducible per-file verification.
+
+### Changed
+
+- Whisper runtime/weights and Qwen bundled runtime/ASR/aligner are five independent rows; model install, verification and confirmed deletion are per-component. Qwen's runtime follows application updates.
+- Qwen starts with ASR only. Assessment loads the aligner in the same process without restarting ASR or interrupting live inputs. Aligner failures do not invalidate live recognition.
+- Component settings and setup do not warm models while checking installation/version information. Live setup no longer requires the scoring-only aligner.
+
+### Fixed
+
+- Local Qwen assessment rejects missing/invalid actual word alignment instead of generating pseudo timing or repairing zero-duration spans.
+- Runtime updates are verified and staged before replacement, preserve backups and download cache on failure/busy state, and leave models and user data untouched.
+- The public Whisper v2 runtime retains the large-v3-turbo quiet-speech repair: Silero threshold 0.5 and 12000ms offline VAD context, without reference-text filling or a model replacement.
+
 ## [0.10.12] - 2026-11-28
 
 ### Added

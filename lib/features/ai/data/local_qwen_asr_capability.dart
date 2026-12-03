@@ -56,7 +56,7 @@ final class LocalQwenAsrCapability implements AsrCapability {
         ? await _resolveService()
         : QwenAsrService.forStore(ComponentStore(rootOverride: null));
     if (_resolveService == null) service.activate();
-    await service.ensure();
+    await service.ensure(requireAlignment: true);
     if (request.shouldCancel?.call() == true) {
       throw const QwenAsrFailure('asrStatusCancelled');
     }
@@ -74,10 +74,6 @@ final class LocalQwenAsrCapability implements AsrCapability {
       );
     }
 
-    // Hard ceiling for one transcription call. A wedged native job (decoder
-    // stuck, GPU driver reset, port hijacked by another process) must surface
-    // as an explicit timeout with the server-side job cancelled instead of
-    // spinning "generating…" forever.
     final deadline = Timer(const Duration(minutes: 5), () {
       if (finished || cancelled.isCompleted) return;
       cancelRequest(const QwenAsrFailure('asrErrorQwenTimeout'));
@@ -131,7 +127,7 @@ final class LocalQwenAsrCapability implements AsrCapability {
       if (warnings is List && warnings.isNotEmpty) {
         logNamed('local.qwen').warning('native degradation: $warnings');
       }
-      final result = AsrResult.fromJson(map).withRepairedWordTimings();
+      final result = AsrResult.fromJson(map);
       result.validateRequiredWordTimings();
       logNamed('local.qwen').info(
         'native transcription and alignment completed: segments=${result.segments?.length ?? 0}',

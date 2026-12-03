@@ -107,7 +107,10 @@ class LiveEngineAvailability extends AsyncNotifier<LiveEngineReadiness> {
 
   Future<void> _prewarm() async {
     try {
-      await warmUpQwenAsrService(store: ref.read(componentStoreProvider));
+      await warmUpQwenAsrService(
+        store: ref.read(componentStoreProvider),
+        requireAlignment: false,
+      );
     } on Object catch (e) {
       logNamed('liveCaptions.engine').fine('engine prewarm failed: $e');
     }

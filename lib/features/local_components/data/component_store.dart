@@ -22,6 +22,10 @@ import 'package:enjoy_player/core/riverpod/async_value_x.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
+import 'package:enjoy_player/features/local_components/domain/component_runtime_release.dart';
+import 'component_runtime_version_reader.dart';
+
+part 'component_store_updates.dart';
 
 /// Lifecycle phase of one component download.
 enum ComponentDownloadPhase { idle, downloading, extracting, done, failed }
@@ -54,9 +58,13 @@ class ComponentStore {
     required this.rootOverride,
     this.hfEndpointOverride,
     this.bundledRootOverride,
+    this.runtimeVersionReader = readComponentRuntimeVersion,
+    this.runtimeInUse = whisperRuntimeInUse,
   });
 
   final String? bundledRootOverride;
+  final RuntimeVersionReader runtimeVersionReader;
+  final Future<bool> Function() runtimeInUse;
 
   /// Persisted custom root; `null` → platform default.
   final String? rootOverride;
@@ -431,19 +439,19 @@ class ComponentStore {
     return null;
   }
 
-  Future<void> remove(ComponentSpec spec) async {
-    if (spec.isBundled) {
-      throw UnsupportedError('Bundled components cannot be removed');
+  Future<void> remove(ComponentSpec spec) {
+    if (_inFlight.containsKey(spec.kind)) {
+      throw StateError('Component operation is already running');
     }
-    final partial = _downloadDir(spec);
-    final dir = installDir(spec);
-    if (dir.existsSync()) {
-      await dir.delete(recursive: true);
-    }
-
-    if (partial.existsSync()) {
-      await partial.delete(recursive: true);
-    }
+    return _runOperation(spec.kind, () async {
+      if (spec.isBundled) {
+        throw UnsupportedError('Bundled components cannot be removed');
+      }
+      final partial = _downloadDir(spec);
+      final dir = installDir(spec);
+      if (dir.existsSync()) await dir.delete(recursive: true);
+      if (partial.existsSync()) await partial.delete(recursive: true);
+    });
   }
 
   /// Downloads and installs [spec], streaming [ComponentProgress] updates.
@@ -456,34 +464,43 @@ class ComponentStore {
   ) {
     final existing = _inFlight[spec.kind];
     if (existing != null) return existing;
-    _cancelled.remove(spec.kind); // a fresh click un-cancels a past cancel
-    final future = _installImpl(spec, onProgress)
-        .catchError((Object e) {
-          _inFlight.remove(spec.kind);
-          throw e;
-        })
-        // Block body on purpose: `whenComplete` waits for a returned Future,
-        // and `Map.remove` returns the entry it just removed — which is this
-        // very future, so the arrow form deadlocks (`install` never completes
-        // and the caller's `await` hangs forever).
-        .whenComplete(() {
-          _inFlight.remove(spec.kind);
-        });
-    _inFlight[spec.kind] = future;
+    return _runOperation(spec.kind, () {
+      if (spec.kind == ComponentKind.asrRuntime &&
+          spec.host == kComponentsReleaseBase &&
+          !isInstalled(spec)) {
+        return _updateRuntimeImpl(kCurrentWhisperRuntimeRelease, onProgress);
+      }
+      return _installImpl(spec, onProgress);
+    });
+  }
+
+  Future<void> _runOperation(
+    ComponentKind kind,
+    Future<void> Function() action,
+  ) {
+    final pathKey =
+        '${p.normalize(p.absolute(root)).toLowerCase()}|${kind.name}';
+    if (_inFlight.containsKey(kind) || !_activeOperationPaths.add(pathKey)) {
+      return Future.error(StateError('Component operation is already running'));
+    }
+    _cancelled.remove(kind);
+    final future = Future<void>.sync(action).whenComplete(() {
+      unawaited(_inFlight.remove(kind));
+      _activeOperationPaths.remove(pathKey);
+    });
+    _inFlight[kind] = future;
     return future;
   }
 
   final Map<ComponentKind, Future<void>> _inFlight = {};
+  static final Set<String> _activeOperationPaths = {};
 
   /// Kinds the user asked to cancel; honoured between mirror hops and files.
   final Set<ComponentKind> _cancelled = {};
 
-  /// Drops the single-flight record for [kind] and force-closes live sockets,
-  /// so a stalled install can be retried from scratch instead of awaiting the
-  /// same stuck future. Partial downloads are kept and resumed.
+  /// Requests cancellation without releasing the active operation lock.
   void cancel(ComponentKind kind) {
     _cancelled.add(kind);
-    _inFlight.remove(kind);
     _closeStrayClients();
   }
 
@@ -1268,6 +1285,22 @@ class ComponentStore {
   /// fetched from the GitHub release with a proper download manager). No
   /// network involved — verify, extract, mark done.
   Future<void> importArchive(
+    ComponentSpec spec,
+    String zipPath,
+    void Function(ComponentProgress) onProgress,
+  ) => _runOperation(spec.kind, () {
+    if (spec.kind == ComponentKind.asrRuntime &&
+        spec.host == kComponentsReleaseBase) {
+      return _updateRuntimeImpl(
+        kCurrentWhisperRuntimeRelease,
+        onProgress,
+        archivePath: zipPath,
+      );
+    }
+    return _importArchiveImpl(spec, zipPath, onProgress);
+  });
+
+  Future<void> _importArchiveImpl(
     ComponentSpec spec,
     String zipPath,
     void Function(ComponentProgress) onProgress,

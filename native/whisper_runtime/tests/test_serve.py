@@ -50,7 +50,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_health_has_truthful_readiness(self):
         self.assertTrue(serve.health()["ready"])
-        self.assertEqual(serve.health()["runtime_version"], "whisper-context-v1")
+        self.assertEqual(serve.health()["runtime_version"], "whisper-context-v2")
         serve.STATE["model"] = None
         self.assertFalse(serve.health()["ready"])
         self.assertFalse(serve.health()["ok"])
@@ -146,6 +146,33 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 serve.decode_to_float32(b"audio",".wav")
         self.assertFalse(Path(captured[0][captured[0].index("-i")+1]).exists())
+
+
+    def test_json_version_does_not_load_model_or_start_server(self):
+        output=io.StringIO()
+        before=serve.STATE.copy()
+        with patch.object(sys,"argv",["serve.py","--version-json"]), patch.object(sys,"stdout",output), patch.object(serve,"load_model") as load, patch.object(serve.uvicorn,"run") as server:
+            serve.main()
+        self.assertEqual(json.loads(output.getvalue()),serve.runtime_build_info())
+        load.assert_not_called()
+        server.assert_not_called()
+        self.assertEqual(serve.STATE,before)
+
+    def test_text_version_exits_before_model_load(self):
+        output=io.StringIO()
+        with patch.object(sys,"argv",["serve.py","--version"]), patch.object(sys,"stdout",output), patch.object(serve,"load_model") as load, patch.object(serve.uvicorn,"run") as server:
+            with self.assertRaises(SystemExit) as result:
+                serve.main()
+        self.assertEqual(result.exception.code,0)
+        self.assertEqual(output.getvalue().strip(),serve.RUNTIME_VERSION)
+        load.assert_not_called()
+        server.assert_not_called()
+
+    def test_version_features_do_not_claim_model_readiness(self):
+        info=serve.runtime_build_info()
+        self.assertNotIn("ready",info)
+        self.assertEqual(info["engine"],"faster-whisper")
+        self.assertIn("standalone_version",info["features"])
 
 
 if __name__=="__main__":

@@ -13,12 +13,8 @@ void main() {
       expect(runtime.extract, isFalse);
       expect(runtime.archiveEntry, isNull);
       expect(runtime.uiGroupId, isNull);
-      expect(
-        kComponentSpecs
-            .where((spec) => spec.uiGroupId == 'qwenAsr')
-            .map((spec) => spec.kind),
-        [ComponentKind.qwenAsrModel, ComponentKind.qwenAlignerModel],
-      );
+      expect(specOf(ComponentKind.qwenAsrModel).uiGroupId, isNull);
+      expect(specOf(ComponentKind.qwenAlignerModel).uiGroupId, isNull);
     },
   );
 
@@ -112,12 +108,8 @@ void main() {
         '$kModelScope/${file.remotePath}',
       );
     }
-    expect(spec.uiGroupId, 'qwenAsr');
-    expect(spec.uiGroupSizeHint, '约 5.75 GB');
-    expect(
-      specOf(ComponentKind.qwenAsrModel).uiGroupSizeHint,
-      spec.uiGroupSizeHint,
-    );
+    expect(spec.uiGroupId, isNull);
+    expect(specOf(ComponentKind.qwenAsrModel).uiGroupId, isNull);
     expect(
       spec.files.fold<int>(0, (total, file) => total + file.expectedBytes!) +
           specOf(
@@ -150,6 +142,7 @@ void main() {
         ComponentKind.qwenAsrModel,
         ComponentKind.qwenAlignerModel,
         ComponentKind.mtModel,
+        ComponentKind.asrRuntime,
       }.contains(spec.kind),
     )) {
       expect(spec.isBundled, isFalse);

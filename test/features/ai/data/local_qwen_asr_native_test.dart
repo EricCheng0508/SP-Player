@@ -15,7 +15,6 @@ import 'package:enjoy_player/features/asr/application/asr_generation_controller.
 import 'package:enjoy_player/features/asr/application/asr_generation_job.dart';
 import 'package:enjoy_player/features/asr/data/asr_audio_extractor.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
-import 'package:enjoy_player/features/transcript/data/transcript_repository.dart';
 import 'package:enjoy_player/features/transcript/application/transcript_repository_provider.dart';
 
 void main() {
@@ -32,7 +31,10 @@ void main() {
         rootOverride: modelRoot!,
         bundledRootOverride: bundleRoot!,
       );
-      final service = QwenAsrService(store: store, port: 18102);
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = socket.port;
+      await socket.close();
+      final service = QwenAsrService(store: store, port: port);
       service.activate();
       final db = AppDatabase(executor: NativeDatabase.memory());
       final repository = TranscriptRepository(db);
@@ -51,6 +53,17 @@ void main() {
         service.client.close();
         await db.close();
       });
+      final asrOnly = await service.ensure(requireAlignment: false);
+      expect(asrOnly['runtime_version'], 'qwen-runtime-v2');
+      expect(asrOnly['aligner_loaded'], isFalse);
+      expect(
+        qwenAsrHealthIsReady(
+          asrOnly,
+          modelDir: service.modelDir,
+          requireAlignment: false,
+        ),
+        isTrue,
+      );
       await service.ensure();
       final invalidTask = await service.client.post(
         Uri.parse('${service.baseUrl}/audio/transcriptions'),
@@ -97,8 +110,9 @@ void main() {
         asrGenerationControllerProvider('qwen-real-audio'),
         (_, value) {
           final phase = value.valueOrNull?.phase.name;
-          if (phase != null && (phases.isEmpty || phases.last != phase))
+          if (phase != null && (phases.isEmpty || phases.last != phase)) {
             phases.add(phase);
+          }
         },
       );
       addTearDown(subscription.close);
@@ -160,6 +174,7 @@ void main() {
             'engine': kQwenAsrEngine,
             'alignment': kQwenAlignmentEngine,
             'bundleRoot': bundleRoot,
+            'asrOnlyHealth': asrOnly,
             'health': health,
             'phases': phases,
             'savedTrackId': rows.single.id,

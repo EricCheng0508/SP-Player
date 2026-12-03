@@ -1,17 +1,4 @@
-/// Live captions on the native Qwen3-ASR engine.
-///
-/// The sidecar serves **named** streaming sessions (`/v1/live/*` plus an
-/// `X-SP-Live-Session` header): audio is pushed while it is captured and the
-/// engine emits committed text plus a short unfixed tail at every ~2 s decode
-/// round. Each capture source owns one named session, so the text a callback
-/// carries always belongs to the source that produced it — the shared-session
-/// design could only guess, and stamped every line with the first active
-/// source.
-///
-/// The sidecar still runs one decode at a time (a session holds the engine lock
-/// for its whole life), so a second session is admitted as `waiting` and its
-/// audio is dropped rather than queued: replaying a backlog minutes late is
-/// worse than a gap.
+/// Named live-caption sessions on the native Qwen3-ASR engine.
 library;
 
 import 'dart:async';
@@ -67,8 +54,7 @@ final class QwenLiveAsr implements LiveStreamingAsr, LiveCapabilityReporting {
         QwenAsrService.forStore(store ?? ComponentStore(rootOverride: null));
     resolved.activate();
     try {
-      // An injected service (tests) points at an already-running endpoint.
-      if (service == null) await resolved.ensure();
+      if (service == null) await resolved.ensure(requireAlignment: false);
       final admitted = await _start(resolved, sessionId, langTag);
       if (admitted == null) return null;
       _log.info(

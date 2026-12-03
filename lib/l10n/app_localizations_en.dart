@@ -9,6 +9,141 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get componentsUsageOffline => 'Offline subtitles · Voice dictation';
+
+  @override
+  String get componentsUsageLive => 'Live captions · Microphone / System audio';
+
+  @override
+  String get componentsUsageScore => 'Local reading assessment';
+
+  @override
+  String get componentsWhisperGroup => 'Offline recognition · Whisper';
+
+  @override
+  String get componentsWhisperHint =>
+      'Manage the runtime and weights separately. Runtime updates do not download the model again.';
+
+  @override
+  String get componentsQwenGroup => 'Live captions and reading · Qwen';
+
+  @override
+  String get componentsQwenHint =>
+      'Live captions and assessment share the ASR model. The aligner is only needed for assessment.';
+
+  @override
+  String get componentsWhisperRuntime => 'Whisper recognition runtime';
+
+  @override
+  String get componentsQwenRuntime => 'Qwen runtime';
+
+  @override
+  String get componentsQwenRuntimeNote =>
+      'Bundled with the player; no separate download. Updated together with the application.';
+
+  @override
+  String get componentsAlignerNote =>
+      'Provides actual word-level alignment for reading assessment, not live-caption recognition.';
+
+  @override
+  String get componentsSafetyHint =>
+      'Version checks do not load models. Updates are verified and staged first; failure or a busy runtime keeps the old component and download cache. Models, subtitles and history are preserved.';
+
+  @override
+  String get componentsBundledLabel => 'Bundled with the application';
+
+  @override
+  String get componentsBundledStatus => 'Bundled component available';
+
+  @override
+  String get componentsFollowApp => 'Updated with the application';
+
+  @override
+  String get componentsInstalled => 'Installed';
+
+  @override
+  String get componentsCheckUpdates => 'Check Whisper updates';
+
+  @override
+  String get componentsCheckingUpdates => 'Checking updates…';
+
+  @override
+  String get componentsUpdateCheckFailed =>
+      'Online check failed. The previously available version is retained; retry or import its ZIP.';
+
+  @override
+  String componentsRuntimeInstalled(String version) {
+    return 'Installed version: $version';
+  }
+
+  @override
+  String componentsOnlineRelease(String version) {
+    return 'Last online check: $version';
+  }
+
+  @override
+  String componentsAppRelease(String version) {
+    return 'Available with this application: $version · Not checked online';
+  }
+
+  @override
+  String get componentsVersionUnknown =>
+      'Installed version unknown · Not inferred from installation status';
+
+  @override
+  String get componentsVersionReading => 'Reading the actual runtime version…';
+
+  @override
+  String get componentsRuntimeCurrent => 'Matches the available version';
+
+  @override
+  String get componentsRuntimeNewer =>
+      'The installed version is newer; it will not be downgraded.';
+
+  @override
+  String get componentsUpdateRuntime => 'Update runtime';
+
+  @override
+  String get componentsRepairRuntime => 'Update / repair runtime';
+
+  @override
+  String get componentsUpdateTitle => 'Update the Whisper runtime?';
+
+  @override
+  String get componentsUpdateDescription =>
+      'Only update the recognition service and its dependencies, not the large-v3-turbo weights. The download is verified before replacement. A busy component is never forced to stop or replaced.';
+
+  @override
+  String get componentsRuntimeInUse =>
+      'The component is in use. Restart the application and retry; the old runtime and downloaded file are kept.';
+
+  @override
+  String get componentsRuntimeUpdateFailed =>
+      'Update failed. The installed runtime was preserved; retry or import the correct runtime ZIP.';
+
+  @override
+  String get componentsVerify => 'Verify';
+
+  @override
+  String get componentsVerifying => 'Verifying files…';
+
+  @override
+  String get componentsVerifyFailed =>
+      'Component files are missing or could not be verified. Reinstall this component; other components are unchanged.';
+
+  @override
+  String get componentsRuntimeImport => 'Import runtime ZIP';
+
+  @override
+  String get componentsMore => 'More component actions';
+
+  @override
+  String get componentsScoreOnly => 'Assessment only';
+
+  @override
+  String get componentsSharedAsr => 'Shared recognition model';
+
+  @override
   String get appTitle => 'SP Player';
 
   @override
@@ -3538,7 +3673,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get localComponentDeleteDescription =>
-      'The corresponding offline feature will require another download. Other components and saved cloud keys are kept.';
+      'Delete only this component. Other models, media, subtitles, recordings, history and cloud keys are preserved. The corresponding feature will need this component installed again.';
 
   @override
   String get localComponentInstallFailed =>
@@ -3551,7 +3686,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get localComponentsEngineSettings =>
-      'Manage Qwen models and the selected live caption engine in AI settings. Existing Whisper files are kept.';
+      'Manage runtimes and models by their actual purpose. Installed files and the current component directory are preserved.';
 
   @override
   String liveEngineSelected(String engine) {
@@ -3563,7 +3698,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qwenSetupDescription =>
-      'Choose translation preferences, then install and load the Qwen models.';
+      'Choose translation preferences and install components by purpose. Models load only when a feature is used.';
 
   @override
   String get qwenSetupTranslation => 'Translation method (optional)';
@@ -3583,15 +3718,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'TranslateGemma 4B · Offline translation · About 2.6 GB';
 
   @override
-  String get qwenSetupInstall => 'Install the Qwen model group (5.75 GB)';
+  String get qwenSetupInstall => 'Install speech components by purpose';
 
   @override
   String get qwenSetupReady =>
-      'Both Qwen models are verified and loaded. You can start using the application.';
+      'Live-recognition components are installed and will load on first use. Assessment and offline components can be installed separately.';
 
   @override
   String get qwenSetupWaiting =>
-      'Installation alone does not mean ready. Wait for both Qwen models to load successfully.';
+      'Live recognition needs the bundled Qwen runtime and ASR model. The aligner is only needed for assessment; Whisper is for offline recognition.';
 
   @override
   String get qwenSetupLater => 'Set up later';
@@ -3797,15 +3932,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aiComponentsAsrRuntimeNote =>
-      'Offline subtitle recognition runtime (faster-whisper)';
+      'faster-whisper · Offline subtitles and voice dictation';
 
   @override
   String get aiComponentsAsrModelNote =>
-      'Offline subtitle recognition model · Whisper large-v3-turbo';
+      'Recognition weights · Runtime updates do not replace this checkpoint.';
 
   @override
   String get aiComponentsQwenAsrNote =>
-      'Live captions use Qwen3-ASR. Local reading assessment also needs the Qwen aligner. Offline subtitles use Whisper by default.';
+      'Recognizes microphone/system audio for live captions and actual spoken content for local reading assessment.';
 
   @override
   String get aiComponentsLocalTranslationNote =>

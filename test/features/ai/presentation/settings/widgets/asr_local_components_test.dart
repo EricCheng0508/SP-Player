@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/widgets/asr_local_components.dart';
+import 'package:enjoy_player/features/local_components/application/component_runtime_controller.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
 import 'package:enjoy_player/l10n/app_localizations.dart';
@@ -26,6 +27,12 @@ void main() {
       overrides: [
         componentRootSettingProvider.overrideWith((_) async => 'widget-root'),
         componentInstalledProvider.overrideWithValue(const {}),
+        componentRuntimeVersionProvider(
+          ComponentKind.asrRuntime,
+        ).overrideWith((ref) async => null),
+        componentRuntimeVersionProvider(
+          ComponentKind.qwenAsrRuntime,
+        ).overrideWith((ref) async => null),
         qwenAsrReadinessProvider.overrideWith(
           (_) => const Stream<QwenAsrReadiness>.empty(),
         ),
@@ -117,7 +124,7 @@ void main() {
     final l10n = AppLocalizations.of(
       tester.element(find.byType(AsrLocalComponents)),
     )!;
-    expect(find.text(l10n.localComponentDownload), findsNWidgets(3));
+    expect(find.text(l10n.localComponentDownload), findsNWidgets(4));
 
     final rows = componentUnitRowBuildCount;
     final sections = componentSectionBuildCount;
@@ -135,8 +142,6 @@ void main() {
   });
 
   test('the catalog no longer ships unpublished optional packs', () {
-    // Vocal separation and transcript alignment never had a released engine
-    // pack, so they were removed rather than shown as "cannot be installed".
     final kinds = kComponentSpecs.map((spec) => spec.kind).toSet();
     expect(kinds.contains(ComponentKind.asrRuntime), isTrue);
     expect(kinds.contains(ComponentKind.mtRuntime), isTrue);
@@ -154,8 +159,12 @@ void main() {
     expect(find.text(l10n.aiComponentsAsrRuntimeNote), findsOneWidget);
     expect(find.text(l10n.aiComponentsAsrModelNote), findsOneWidget);
     expect(find.text(l10n.aiComponentsQwenAsrNote), findsOneWidget);
-    expect(find.textContaining('Whisper large-v3-turbo'), findsOneWidget);
-    expect(find.textContaining('Qwen3-ASR'), findsOneWidget);
+    expect(find.text(l10n.componentsUsageOffline), findsOneWidget);
+    expect(find.text(l10n.componentsUsageLive), findsOneWidget);
+    expect(find.text(l10n.componentsUsageScore), findsOneWidget);
+    expect(find.text(l10n.componentsAlignerNote), findsOneWidget);
+    expect(find.byKey(const ValueKey('qwenAsrModel')), findsOneWidget);
+    expect(find.byKey(const ValueKey('qwenAlignerModel')), findsOneWidget);
   });
 
   testWidgets('translation rows state the offline local translation stack', (

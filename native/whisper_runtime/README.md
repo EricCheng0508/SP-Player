@@ -3,12 +3,12 @@
 Reproducible source for the managed `sp-asr-server.exe` component. The
 OpenAI-compatible HTTP contract remains `/health`, `/v1/models` and
 `/v1/audio/transcriptions`. SP Player's existing local subtitle and dictation
-requests use the new defaults without sending additional form fields. Qwen
-live captions and assessment are unchanged.
+requests use the selected defaults without additional form fields. This runtime
+is independent of Qwen live captions and reading assessment.
 
 ## Quiet speech and VAD context
 
-`whisper-context-v1` keeps faster-whisper `large-v3-turbo`, CUDA float16 / CPU
+`whisper-context-v2` retains the verified v1 profile: `large-v3-turbo`, CUDA float16 / CPU
 int8, beam size 5, word alignment and `condition_on_previous_text=False`.
 It keeps Silero's speech threshold **0.5**, but changes
 `min_silence_duration_ms` from **400 to 12000**. Short pauses and unvoiced
@@ -40,6 +40,26 @@ selection is at startup and the decoder's existing temperature fallback is
 unchanged. Actual subtitle results keep `{id,start,end,text}` segments without
 adding a new word-array contract or changing the existing refinement algorithm.
 
+## Runtime versions and safe updates
+
+`--version-json` reports `runtime_version`, `engine`, `protocol` and `features`
+without starting a server or loading a model. `--version` returns version text.
+Unsupported older executables have an unknown version; file presence and model
+readiness are never treated as version evidence.
+
+Component settings distinguish the actual installed version, the release known
+to the application, and the most recent explicit online check. Checking versions
+does not warm Whisper or Qwen models. The Qwen runtime follows application
+updates; this Whisper runtime has its own versioned attachment.
+
+Download/import uses exact archive size and SHA-256, a separate extraction stage,
+bounded/safe paths and unpacked size, the executable SHA-256 and its standalone
+version. Only after validation is the old runtime backed up and the stage moved
+into place. Failure rolls back; a busy component is not killed/replaced, and the
+validated download is retained for retry. Import is allowed while installed,
+without deleting the old component first. Model weights and user data are not
+part of the archive or update operation.
+
 ## Build and test (Windows)
 
 Use Python 3.13 x64. `requirements.txt` records the versions actually installed
@@ -56,15 +76,18 @@ python -m venv .venv
 The onedir result is `whisper-dist\sp-asr-server\`, including `_internal` and
 CUDA libraries. Keep that directory intact. The runtime ZIP must contain
 `sp-asr-server/sp-asr-server.exe` and its sibling `_internal` tree. Do not include
-models, recordings, database files, logs, credentials or test audio. Before
-updating an installed runtime, verify it is not in use, back up changed files,
-copy only changed/new runtime files and compare SHA-256. Do not mirror-delete
-components or replace any checkpoint. Launch validation helpers invisibly on
-an independent port and stop only helpers owned by the test.
+models, recordings, database files, logs, credentials or test audio. Package the
+frozen directory with `package_runtime.py --source <onedir> --output <artifacts>`;
+it writes a versioned ZIP, bounded release manifest and a per-file content report,
+then verifies archive CRC/length/SHA-256. Keep the previous public runtime ZIP:
+older clients depend on its original filename and size floor. Release installation
+uses staged replacement rather than mirror deletion. Launch validation helpers
+invisibly on an independent port and stop only helpers owned by the test.
 
 ## Verification
 
-- 15 automated tests cover actual model kwargs, CLI bounds/defaults, truthful
+- 18 automated tests cover standalone versions without model/server startup,
+  actual model kwargs, CLI bounds/defaults, truthful
   health, empty results, wordless/word-aligned compatibility, text responses,
   decode/inference failures and FFmpeg cleanup/no-window launch.
 - Real S28 E02 audio was extracted afresh as unchanged mono 16k PCM. Three
@@ -87,3 +110,17 @@ These are real-audio model/service tests, not an interactive player or physical
 microphone test. Private media and raw diagnostic outputs are kept outside the
 repository. Other languages, CPU-only performance and all possible whispers
 have not been independently measured in this verification.
+
+## Current v2 artifact verification
+
+The versioned ZIP is 1,478,803,618 bytes; its unpacked program files total
+2,427,930,350 bytes. The v2 frozen service repeated the 17 real-audio HTTP
+checks above, including all nine whisper repetitions, negatives and automatic
+full-episode recognition, with the checkpoint SHA-256 unchanged.
+
+A Dart `ComponentStore` test imported this real ZIP into an isolated copy of
+the actual installed v1 runtime. A simulated busy state preserved the old EXE;
+retry completed from the validated cache with HTTP disabled. All 1046 installed
+runtime files matched the packaged content report by length and SHA-256. The
+old runtime backup and fixture user note/sibling data were preserved. The update
+test only queried standalone versions; it did not start a model or server.

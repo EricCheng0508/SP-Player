@@ -6,7 +6,6 @@ import 'package:enjoy_player/core/theme/widgets/enjoy_modal.dart';
 import 'package:enjoy_player/data/db/app_database_provider.dart';
 import 'package:enjoy_player/data/db/settings_keys.dart';
 import 'package:enjoy_player/features/ai/application/cloud_llm_config_state.dart';
-import 'package:enjoy_player/features/ai/data/local_qwen_asr_service.dart';
 import 'package:enjoy_player/features/ai/presentation/settings/widgets/asr_local_components.dart';
 import 'package:enjoy_player/features/local_components/data/component_store.dart';
 import 'package:enjoy_player/features/local_components/domain/component_catalog.dart';
@@ -25,13 +24,10 @@ Future<void> maybeShowSetupWizard(BuildContext context, WidgetRef ref) async {
     await ref.read(componentRootSettingProvider.future);
     if (!context.mounted) return;
     final installed = ref.read(componentInstalledProvider);
-    final modelsInstalled =
-        installed[ComponentKind.qwenAsrModel] == true &&
-        installed[ComponentKind.qwenAlignerModel] == true;
-    final readiness = ref.read(qwenAsrReadinessProvider);
-    if (modelsInstalled &&
-        !readiness.isLoading &&
-        readiness.asData?.value.isReady == true) {
+    final asrInstalled =
+        installed[ComponentKind.qwenAsrRuntime] == true &&
+        installed[ComponentKind.qwenAsrModel] == true;
+    if (asrInstalled) {
       await db.settingsDao.writeSetting(
         SettingsKeys.setupWizardCompletedV1,
         true,
@@ -64,11 +60,8 @@ class _SetupWizardDialogState extends ConsumerState<SetupWizardDialog> {
     final root = ref.read(componentRootSettingProvider);
     if (root.isLoading || root.hasError) return false;
     final installed = ref.read(componentInstalledProvider);
-    final readiness = ref.read(qwenAsrReadinessProvider);
-    return !readiness.isLoading &&
-        readiness.asData?.value.isReady == true &&
+    return installed[ComponentKind.qwenAsrRuntime] == true &&
         installed[ComponentKind.qwenAsrModel] == true &&
-        installed[ComponentKind.qwenAlignerModel] == true &&
         (!_localTranslation ||
             installed[ComponentKind.mtRuntime] == true &&
                 installed[ComponentKind.mtModel] == true);
@@ -78,8 +71,9 @@ class _SetupWizardDialogState extends ConsumerState<SetupWizardDialog> {
     if (_finishing || !_ready) return;
     setState(() => _finishing = true);
     try {
-      if (_localTranslation)
+      if (_localTranslation) {
         await ref.read(cloudLlmConfigActionsProvider).useLocal();
+      }
       if (!mounted) return;
       await ref
           .read(appDatabaseProvider)
@@ -87,12 +81,12 @@ class _SetupWizardDialogState extends ConsumerState<SetupWizardDialog> {
           .writeSetting(SettingsKeys.setupWizardCompletedV1, true);
       if (mounted) Navigator.of(context).pop();
     } on Object {
-      if (mounted)
-        if (mounted)
-          AppNotice.error(
-            context,
-            AppLocalizations.of(context)!.errorGenericLoadFailed,
-          );
+      if (mounted) {
+        AppNotice.error(
+          context,
+          AppLocalizations.of(context)!.errorGenericLoadFailed,
+        );
+      }
     } finally {
       if (mounted) setState(() => _finishing = false);
     }
@@ -104,9 +98,9 @@ class _SetupWizardDialogState extends ConsumerState<SetupWizardDialog> {
     final theme = Theme.of(context);
     if (_step == 1) {
       final root = ref.watch(componentRootSettingProvider);
-      if (!root.isLoading && !root.hasError)
+      if (!root.isLoading && !root.hasError) {
         ref.watch(componentInstalledProvider);
-      ref.watch(qwenAsrReadinessProvider);
+      }
     }
     final ready = _step == 1 && _ready;
     return Dialog(
@@ -160,9 +154,13 @@ class _SetupWizardDialogState extends ConsumerState<SetupWizardDialog> {
                             const SizedBox(height: 12),
                             const AsrLocalComponents(
                               kinds: [
+                                ComponentKind.asrRuntime,
+                                ComponentKind.asrModel,
+                                ComponentKind.qwenAsrRuntime,
                                 ComponentKind.qwenAsrModel,
                                 ComponentKind.qwenAlignerModel,
                               ],
+                              allowArchiveImport: true,
                             ),
                             if (_localTranslation) ...[
                               const SizedBox(height: 12),

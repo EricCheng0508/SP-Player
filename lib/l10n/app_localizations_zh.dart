@@ -9,6 +9,131 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get componentsUsageOffline => '离线字幕 · 语音听写';
+
+  @override
+  String get componentsUsageLive => '实时字幕 · 麦克风 / 系统声音';
+
+  @override
+  String get componentsUsageScore => '本地跟读评分';
+
+  @override
+  String get componentsWhisperGroup => '离线识别 · Whisper';
+
+  @override
+  String get componentsWhisperHint => '运行时与权重分别管理；更新运行时不需要重新下载模型。';
+
+  @override
+  String get componentsQwenGroup => '实时字幕与跟读 · Qwen';
+
+  @override
+  String get componentsQwenHint => '识别模型由实时字幕与评分共用；对齐模型仅评分需要。';
+
+  @override
+  String get componentsWhisperRuntime => 'Whisper 识别运行时';
+
+  @override
+  String get componentsQwenRuntime => 'Qwen 运行时';
+
+  @override
+  String get componentsQwenRuntimeNote => '无需单独下载，随播放器版本一起更新。';
+
+  @override
+  String get componentsAlignerNote => '提供跟读评分所需的真实词级时间对齐，不负责实时字幕的内容识别。';
+
+  @override
+  String get componentsSafetyHint =>
+      '版本检查不加载模型。更新先校验并暂存；失败或组件被占用时保留旧组件与下载缓存，模型、字幕和历史数据不动。';
+
+  @override
+  String get componentsBundledLabel => '随应用内置';
+
+  @override
+  String get componentsBundledStatus => '内置组件可用';
+
+  @override
+  String get componentsFollowApp => '随应用更新';
+
+  @override
+  String get componentsInstalled => '已安装';
+
+  @override
+  String get componentsCheckUpdates => '检查 Whisper 更新';
+
+  @override
+  String get componentsCheckingUpdates => '正在检查更新…';
+
+  @override
+  String get componentsUpdateCheckFailed => '在线检查失败，保留之前的可用版本；可重试或导入对应 ZIP。';
+
+  @override
+  String componentsRuntimeInstalled(String version) {
+    return '实际安装版本：$version';
+  }
+
+  @override
+  String componentsOnlineRelease(String version) {
+    return '最近在线检查版本：$version';
+  }
+
+  @override
+  String componentsAppRelease(String version) {
+    return '应用随附可用版本：$version · 未在线检查';
+  }
+
+  @override
+  String get componentsVersionUnknown => '本地版本未知 · 不以安装状态推测版本';
+
+  @override
+  String get componentsVersionReading => '正在读取实际运行时版本…';
+
+  @override
+  String get componentsRuntimeCurrent => '与可用版本一致';
+
+  @override
+  String get componentsRuntimeNewer => '本地版本更新，不进行降级。';
+
+  @override
+  String get componentsUpdateRuntime => '更新运行时';
+
+  @override
+  String get componentsRepairRuntime => '更新 / 修复运行时';
+
+  @override
+  String get componentsUpdateTitle => '更新 Whisper 运行时？';
+
+  @override
+  String get componentsUpdateDescription =>
+      '只更新识别服务及其依赖，不替换 large-v3-turbo 权重。下载完成后先校验，组件被占用时不会强制停止或替换。';
+
+  @override
+  String get componentsRuntimeInUse => '组件正在使用中。重启应用后可重试，旧运行时和下载文件保留，无需重复下载。';
+
+  @override
+  String get componentsRuntimeUpdateFailed => '更新失败，已有运行时保留；可重试或导入正确的运行时 ZIP。';
+
+  @override
+  String get componentsVerify => '校验';
+
+  @override
+  String get componentsVerifying => '正在校验文件…';
+
+  @override
+  String get componentsVerifyFailed => '组件文件缺失或校验未通过，请重新安装此组件；其他组件不受影响。';
+
+  @override
+  String get componentsRuntimeImport => '导入运行时 ZIP';
+
+  @override
+  String get componentsMore => '组件更多操作';
+
+  @override
+  String get componentsScoreOnly => '仅跟读评分需要';
+
+  @override
+  String get componentsSharedAsr => '共享识别模型';
+
+  @override
   String get appTitle => 'SP Player';
 
   @override
@@ -3366,7 +3491,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get localComponentDeleteDescription =>
-      '删除后对应离线功能需重新下载。其他组件及已保存的云端密钥不受影响。';
+      '只删除此组件，保留其他模型、媒体、字幕、录音、历史及云端密钥。对应功能需要重新安装此组件后才能使用。';
 
   @override
   String get localComponentInstallFailed => '请检查网络及磁盘剩余空间后重试，将继续已下载的部分。';
@@ -3377,8 +3502,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get localComponentsEngineSettings =>
-      'Qwen 模型组及当前所选实时字幕引擎请在 AI 设置中管理；已有 Whisper 文件保留。';
+  String get localComponentsEngineSettings => '按实际用途管理运行时和模型，沿用当前组件目录并保留已有文件。';
 
   @override
   String liveEngineSelected(String engine) {
@@ -3389,7 +3513,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get qwenSetupTitle => '首次配置';
 
   @override
-  String get qwenSetupDescription => '选择翻译偏好，再安装并加载 Qwen 模型。';
+  String get qwenSetupDescription => '选择翻译偏好，再按用途安装组件。模型在使用对应功能时才按需加载。';
 
   @override
   String get qwenSetupTranslation => '翻译方式（可选）';
@@ -3407,13 +3531,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get qwenSetupLocalDescription => 'TranslateGemma 4B · 离线翻译 · 约 2.6 GB';
 
   @override
-  String get qwenSetupInstall => '安装 Qwen 模型组（共 5.75 GB）';
+  String get qwenSetupInstall => '按用途分别安装语音组件';
 
   @override
-  String get qwenSetupReady => 'Qwen 两个模型已校验并实际加载就绪，可以开始使用。';
+  String get qwenSetupReady => '实时识别组件已安装，首次使用将按需加载；评分和离线组件可分别安装。';
 
   @override
-  String get qwenSetupWaiting => '安装完成不等于就绪，请等待 Qwen 两个模型实际加载成功。';
+  String get qwenSetupWaiting =>
+      '实时识别需要内置 Qwen 运行时与识别模型；对齐仅评分需要，Whisper 用于离线识别。';
 
   @override
   String get qwenSetupLater => '稍后配置';
@@ -3603,14 +3728,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiServicesSynthesisNote => '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。';
 
   @override
-  String get aiComponentsAsrRuntimeNote => '离线字幕识别运行时（faster-whisper）';
+  String get aiComponentsAsrRuntimeNote => 'faster-whisper · 离线字幕与语音听写';
 
   @override
-  String get aiComponentsAsrModelNote => '离线字幕识别模型 · Whisper large-v3-turbo';
+  String get aiComponentsAsrModelNote => '识别模型权重，本次运行时更新不会替换这套权重。';
 
   @override
-  String get aiComponentsQwenAsrNote =>
-      '实时字幕使用 Qwen3-ASR；本地跟读评分还需要 Qwen 对齐模型。离线字幕默认使用 Whisper。';
+  String get aiComponentsQwenAsrNote => '实时字幕：识别麦克风、系统声音；跟读评分：识别实际朗读内容。';
 
   @override
   String get aiComponentsLocalTranslationNote =>
@@ -3638,6 +3762,131 @@ class AppLocalizationsZh extends AppLocalizations {
 /// The translations for Chinese, as used in China (`zh_CN`).
 class AppLocalizationsZhCn extends AppLocalizationsZh {
   AppLocalizationsZhCn() : super('zh_CN');
+
+  @override
+  String get componentsUsageOffline => '离线字幕 · 语音听写';
+
+  @override
+  String get componentsUsageLive => '实时字幕 · 麦克风 / 系统声音';
+
+  @override
+  String get componentsUsageScore => '本地跟读评分';
+
+  @override
+  String get componentsWhisperGroup => '离线识别 · Whisper';
+
+  @override
+  String get componentsWhisperHint => '运行时与权重分别管理；更新运行时不需要重新下载模型。';
+
+  @override
+  String get componentsQwenGroup => '实时字幕与跟读 · Qwen';
+
+  @override
+  String get componentsQwenHint => '识别模型由实时字幕与评分共用；对齐模型仅评分需要。';
+
+  @override
+  String get componentsWhisperRuntime => 'Whisper 识别运行时';
+
+  @override
+  String get componentsQwenRuntime => 'Qwen 运行时';
+
+  @override
+  String get componentsQwenRuntimeNote => '无需单独下载，随播放器版本一起更新。';
+
+  @override
+  String get componentsAlignerNote => '提供跟读评分所需的真实词级时间对齐，不负责实时字幕的内容识别。';
+
+  @override
+  String get componentsSafetyHint =>
+      '版本检查不加载模型。更新先校验并暂存；失败或组件被占用时保留旧组件与下载缓存，模型、字幕和历史数据不动。';
+
+  @override
+  String get componentsBundledLabel => '随应用内置';
+
+  @override
+  String get componentsBundledStatus => '内置组件可用';
+
+  @override
+  String get componentsFollowApp => '随应用更新';
+
+  @override
+  String get componentsInstalled => '已安装';
+
+  @override
+  String get componentsCheckUpdates => '检查 Whisper 更新';
+
+  @override
+  String get componentsCheckingUpdates => '正在检查更新…';
+
+  @override
+  String get componentsUpdateCheckFailed => '在线检查失败，保留之前的可用版本；可重试或导入对应 ZIP。';
+
+  @override
+  String componentsRuntimeInstalled(String version) {
+    return '实际安装版本：$version';
+  }
+
+  @override
+  String componentsOnlineRelease(String version) {
+    return '最近在线检查版本：$version';
+  }
+
+  @override
+  String componentsAppRelease(String version) {
+    return '应用随附可用版本：$version · 未在线检查';
+  }
+
+  @override
+  String get componentsVersionUnknown => '本地版本未知 · 不以安装状态推测版本';
+
+  @override
+  String get componentsVersionReading => '正在读取实际运行时版本…';
+
+  @override
+  String get componentsRuntimeCurrent => '与可用版本一致';
+
+  @override
+  String get componentsRuntimeNewer => '本地版本更新，不进行降级。';
+
+  @override
+  String get componentsUpdateRuntime => '更新运行时';
+
+  @override
+  String get componentsRepairRuntime => '更新 / 修复运行时';
+
+  @override
+  String get componentsUpdateTitle => '更新 Whisper 运行时？';
+
+  @override
+  String get componentsUpdateDescription =>
+      '只更新识别服务及其依赖，不替换 large-v3-turbo 权重。下载完成后先校验，组件被占用时不会强制停止或替换。';
+
+  @override
+  String get componentsRuntimeInUse => '组件正在使用中。重启应用后可重试，旧运行时和下载文件保留，无需重复下载。';
+
+  @override
+  String get componentsRuntimeUpdateFailed => '更新失败，已有运行时保留；可重试或导入正确的运行时 ZIP。';
+
+  @override
+  String get componentsVerify => '校验';
+
+  @override
+  String get componentsVerifying => '正在校验文件…';
+
+  @override
+  String get componentsVerifyFailed => '组件文件缺失或校验未通过，请重新安装此组件；其他组件不受影响。';
+
+  @override
+  String get componentsRuntimeImport => '导入运行时 ZIP';
+
+  @override
+  String get componentsMore => '组件更多操作';
+
+  @override
+  String get componentsScoreOnly => '仅跟读评分需要';
+
+  @override
+  String get componentsSharedAsr => '共享识别模型';
 
   @override
   String get appTitle => 'SP Player';
@@ -6637,7 +6886,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get localComponentDeleteDescription =>
-      '删除后对应离线功能需重新下载。其他组件及已保存的云端密钥不受影响。';
+      '只删除此组件，保留其他模型、媒体、字幕、录音、历史及云端密钥。对应功能需要重新安装此组件后才能使用。';
 
   @override
   String get localComponentInstallFailed => '请检查网络及磁盘剩余空间后重试，将继续已下载的部分。';
@@ -6648,8 +6897,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   }
 
   @override
-  String get localComponentsEngineSettings =>
-      'Qwen 模型组及当前所选实时字幕引擎请在 AI 设置中管理；已有 Whisper 文件保留。';
+  String get localComponentsEngineSettings => '按实际用途管理运行时和模型，沿用当前组件目录并保留已有文件。';
 
   @override
   String liveEngineSelected(String engine) {
@@ -6660,7 +6908,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get qwenSetupTitle => '首次配置';
 
   @override
-  String get qwenSetupDescription => '选择翻译偏好，再安装并加载 Qwen 模型。';
+  String get qwenSetupDescription => '选择翻译偏好，再按用途安装组件。模型在使用对应功能时才按需加载。';
 
   @override
   String get qwenSetupTranslation => '翻译方式（可选）';
@@ -6678,13 +6926,14 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get qwenSetupLocalDescription => 'TranslateGemma 4B · 离线翻译 · 约 2.6 GB';
 
   @override
-  String get qwenSetupInstall => '安装 Qwen 模型组（共 5.75 GB）';
+  String get qwenSetupInstall => '按用途分别安装语音组件';
 
   @override
-  String get qwenSetupReady => 'Qwen 两个模型已校验并实际加载就绪，可以开始使用。';
+  String get qwenSetupReady => '实时识别组件已安装，首次使用将按需加载；评分和离线组件可分别安装。';
 
   @override
-  String get qwenSetupWaiting => '安装完成不等于就绪，请等待 Qwen 两个模型实际加载成功。';
+  String get qwenSetupWaiting =>
+      '实时识别需要内置 Qwen 运行时与识别模型；对齐仅评分需要，Whisper 用于离线识别。';
 
   @override
   String get qwenSetupLater => '稍后配置';
@@ -6874,14 +7123,13 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   String get aiServicesSynthesisNote => '合成使用 Windows 系统自带语音，无需下载；音色跟随系统语音包。';
 
   @override
-  String get aiComponentsAsrRuntimeNote => '离线字幕识别运行时（faster-whisper）';
+  String get aiComponentsAsrRuntimeNote => 'faster-whisper · 离线字幕与语音听写';
 
   @override
-  String get aiComponentsAsrModelNote => '离线字幕识别模型 · Whisper large-v3-turbo';
+  String get aiComponentsAsrModelNote => '识别模型权重，本次运行时更新不会替换这套权重。';
 
   @override
-  String get aiComponentsQwenAsrNote =>
-      '实时字幕使用 Qwen3-ASR；本地跟读评分还需要 Qwen 对齐模型。离线字幕默认使用 Whisper。';
+  String get aiComponentsQwenAsrNote => '实时字幕：识别麦克风、系统声音；跟读评分：识别实际朗读内容。';
 
   @override
   String get aiComponentsLocalTranslationNote =>

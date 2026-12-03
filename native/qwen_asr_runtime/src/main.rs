@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod alignment;
 mod pipeline;
 
+use alignment::AlignmentRuntime;
 use anyhow::{ensure, Context, Result};
 use multipart::server::Multipart;
 use pipeline::{AsrInference, Engines, LiveOptions};
@@ -27,11 +29,31 @@ const MAX_UPLOAD: u64 = 512 * 1024 * 1024;
 /// anything far larger means the caller misbehaved.
 const MAX_LIVE_AUDIO: u64 = 4 * 1024 * 1024;
 const LIVE_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+const RUNTIME_VERSION: &str = "qwen-runtime-v2";
+
+fn runtime_build_info() -> Value {
+    json!({"runtime_version": RUNTIME_VERSION, "engine": "qwen3-asr-wgpu", "protocol": 1,
+        "features": ["standalone_version", "lazy_aligner", "strict_alignment", "independent_live_sessions"]})
+}
+
+enum Startup {
+    VersionJson,
+    VersionText,
+    Serve(Config),
+}
+
+fn startup(args: Vec<String>) -> Result<Startup> {
+    match args.as_slice() {
+        [arg] if arg == "--version-json" => Ok(Startup::VersionJson),
+        [arg] if arg == "--version" => Ok(Startup::VersionText),
+        _ => Ok(Startup::Serve(Config::parse(args.into_iter())?)),
+    }
+}
 
 #[derive(Clone)]
 struct Config {
     model: PathBuf,
-    align_model: PathBuf,
+    align_model: Option<PathBuf>,
     token: String,
     port: u16,
     backend: String,
@@ -82,7 +104,10 @@ impl Config {
         );
         Ok(Self {
             model: PathBuf::from(required("--model")?),
-            align_model: PathBuf::from(required("--align-model")?),
+            align_model: values
+                .get("--align-model")
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
             log_file: PathBuf::from(required("--log-file")?),
             token,
             port: values
@@ -104,7 +129,6 @@ struct State {
     percent: Option<u8>,
     error: Option<String>,
     asr_device: Option<String>,
-    aligner_device: Option<String>,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -349,9 +373,9 @@ fn read_live_start_body(request: &mut Request) -> LiveStartBody {
         let session = session.trim();
         if !session.is_empty()
             && session.len() <= 128
-            && session.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.'
-            })
+            && session
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
         {
             body.session = session.to_string();
         }
@@ -465,9 +489,10 @@ fn worker(
     cancelled: Arc<AtomicBool>,
     rx: Receiver<Request>,
     asr_slot: Arc<Mutex<Option<Arc<AsrInference>>>>,
+    alignment: AlignmentRuntime,
 ) {
     let engines = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        Engines::load(&config.model, &config.align_model, &config.backend)
+        Engines::load(&config.model, &config.backend)
     }));
     let mut engines = match engines {
         Ok(Ok(engines)) => engines,
@@ -482,23 +507,28 @@ fn worker(
         }
     };
     *asr_slot.lock().unwrap() = Some(engines.asr());
-    let (asr, aligner) = engines.devices();
+    let asr = engines.device();
     {
         let mut state = state.lock().unwrap();
         state.loaded = true;
         state.stage = "idle".into();
         state.asr_device = Some(asr.clone());
-        state.aligner_device = Some(aligner.clone());
     }
-    log_event(
-        &config.log_file,
-        "ready",
-        json!({"asr_device": asr, "aligner_device": aligner}),
-    );
+    log_event(&config.log_file, "ready", json!({"asr_device": asr}));
+    if let Some(model) = config.align_model.clone() {
+        if let Err(error) =
+            alignment.begin_load(model, config.backend.clone(), config.log_file.clone())
+        {
+            alignment.state.lock().unwrap().error = Some(format!("{error:#}"));
+        }
+    }
     for mut request in rx {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value> {
             let (file, language, prompt) = upload(&mut request)?;
+            let mut slot = alignment.slot.lock().unwrap();
+            let aligner = slot.as_mut().context("aligner_not_ready")?;
             let transcript = engines.transcribe(
+                aligner,
                 file.path(),
                 language.as_deref(),
                 prompt.as_deref(),
@@ -559,18 +589,26 @@ fn run(config: Config) -> Result<()> {
         percent: None,
         error: None,
         asr_device: None,
-        aligner_device: None,
     }));
     let cancelled = Arc::new(AtomicBool::new(false));
     let (tx, rx) = sync_channel(1);
     let asr_slot = Arc::new(Mutex::new(None));
+    let alignment = AlignmentRuntime::default();
+    let worker_alignment = alignment.clone();
     let live: LiveRegistry = Arc::new(Mutex::new(HashMap::new()));
     let worker_config = config.clone();
     let worker_state = state.clone();
     let worker_cancelled = cancelled.clone();
     let worker_asr = asr_slot.clone();
     thread::spawn(move || {
-        worker(worker_config, worker_state, worker_cancelled, rx, worker_asr)
+        worker(
+            worker_config,
+            worker_state,
+            worker_cancelled,
+            rx,
+            worker_asr,
+            worker_alignment,
+        )
     });
     watch_parent(config.parent_pid);
     let mut sequence = 0u64;
@@ -583,11 +621,59 @@ fn run(config: Config) -> Result<()> {
         match (request.method(), path.as_str()) {
             (&Method::Get, "/health") => {
                 let state = state.lock().unwrap();
-                reply(
-                    request,
-                    200,
-                    json!({"engine":"qwen3-asr-wgpu", "protocol":1, "status":if state.loaded {"ok"} else {"loading"}, "model_loaded":state.loaded, "aligner_loaded":state.loaded, "model_dir":config.model, "aligner_dir":config.align_model, "asr_device":state.asr_device, "aligner_device":state.aligner_device, "error":model_load_error(&state)}),
-                );
+                let mut health = runtime_build_info();
+                health.as_object_mut().unwrap().extend(json!({"status":if state.loaded {"ok"} else {"loading"},
+                    "model_loaded": state.loaded, "model_dir": config.model, "asr_device": state.asr_device,
+                    "error": model_load_error(&state)}).as_object().unwrap().clone());
+                health
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(alignment.health().as_object().unwrap().clone());
+                reply(request, 200, health);
+            }
+            (&Method::Post, "/v1/models/aligner/ensure") => {
+                if request.body_length().is_none() || request.body_length().unwrap_or(0) > 4096 {
+                    error_reply(
+                        request,
+                        413,
+                        "aligner_request_invalid",
+                        "A bounded JSON body is required.",
+                    );
+                    continue;
+                }
+                let mut raw = String::new();
+                if request
+                    .as_reader()
+                    .take(4097)
+                    .read_to_string(&mut raw)
+                    .is_err()
+                {
+                    error_reply(
+                        request,
+                        400,
+                        "aligner_request_invalid",
+                        "Invalid JSON body.",
+                    );
+                    continue;
+                }
+                let model = match alignment::parse_model_directory(&raw) {
+                    Ok(model) => model,
+                    Err(error) => {
+                        error_reply(
+                            request,
+                            400,
+                            "aligner_request_invalid",
+                            &format!("{error:#}"),
+                        );
+                        continue;
+                    }
+                };
+                match alignment.begin_load(model, config.backend.clone(), config.log_file.clone()) {
+                    Ok(status) => reply(request, status, alignment.health()),
+                    Err(error) => {
+                        error_reply(request, 409, "aligner_load_rejected", &format!("{error:#}"))
+                    }
+                }
             }
             (&Method::Get, "/v1/progress") => {
                 let state = state.lock().unwrap();
@@ -606,6 +692,16 @@ fn run(config: Config) -> Result<()> {
                         503,
                         "model_not_ready",
                         "Qwen models are not loaded.",
+                    );
+                    continue;
+                }
+                if !alignment.ready() {
+                    drop(current);
+                    error_reply(
+                        request,
+                        503,
+                        "aligner_not_ready",
+                        "Word timing requires the forced aligner.",
                     );
                     continue;
                 }
@@ -700,7 +796,12 @@ fn run(config: Config) -> Result<()> {
                 // stale session cannot block a new one.
                 stop_live_session(&live, &body.session);
                 if live.lock().unwrap().len() >= LIVE_MAX_CONCURRENT {
-                    error_reply(request, 409, "live_limit", "Both live audio inputs are already in use.");
+                    error_reply(
+                        request,
+                        409,
+                        "live_limit",
+                        "Both live audio inputs are already in use.",
+                    );
                     continue;
                 }
                 let session_state = Arc::new(Mutex::new(new_live_state(body.session.clone())));
@@ -770,7 +871,12 @@ fn run(config: Config) -> Result<()> {
                     .take(MAX_LIVE_AUDIO + 1)
                     .read_to_end(&mut body);
                 if read.is_err() || body.len() as u64 > MAX_LIVE_AUDIO {
-                    error_reply(request, 413, "audio_chunk_too_large", "Audio chunk too large.");
+                    error_reply(
+                        request,
+                        413,
+                        "audio_chunk_too_large",
+                        "Audio chunk too large.",
+                    );
                     continue;
                 }
                 if body.len() % 2 != 0 {
@@ -959,8 +1065,16 @@ fn configure_platform() -> Result<()> {
 }
 
 fn main() {
-    let config = match Config::parse(std::env::args().skip(1)) {
-        Ok(config) => config,
+    let config = match startup(std::env::args().skip(1).collect()) {
+        Ok(Startup::VersionJson) => {
+            println!("{}", runtime_build_info());
+            return;
+        }
+        Ok(Startup::VersionText) => {
+            println!("{RUNTIME_VERSION}");
+            return;
+        }
+        Ok(Startup::Serve(config)) => config,
         Err(_) => std::process::exit(2),
     };
     if let Err(error) = configure_platform().and_then(|_| run(config.clone())) {
@@ -998,8 +1112,36 @@ mod tests {
         let config = Config::parse(args.map(str::to_string).into_iter()).unwrap();
         assert_eq!(config.port, 8010);
         assert_eq!(config.model, PathBuf::from("asr"));
-        assert_eq!(config.align_model, PathBuf::from("align"));
+        assert_eq!(config.align_model, Some(PathBuf::from("align")));
         assert_eq!(config.backend, "auto");
+    }
+
+    #[test]
+    fn asr_only_config_and_version_do_not_require_aligner_or_models() {
+        let config = Config::parse(
+            [
+                "--model",
+                "asr",
+                "--token",
+                "0123456789abcdef0123456789abcdef",
+                "--log-file",
+                "runtime.log",
+            ]
+            .map(str::to_string)
+            .into_iter(),
+        )
+        .unwrap();
+        assert!(config.align_model.is_none());
+        assert!(matches!(
+            startup(vec!["--version-json".into()]).unwrap(),
+            Startup::VersionJson
+        ));
+        assert!(matches!(
+            startup(vec!["--version".into()]).unwrap(),
+            Startup::VersionText
+        ));
+        assert_eq!(runtime_build_info()["runtime_version"], RUNTIME_VERSION);
+        assert!(runtime_build_info().get("model_loaded").is_none());
     }
 
     #[test]
@@ -1063,7 +1205,6 @@ fn task_failure_keeps_loaded_models_ready() {
         percent: None,
         error: Some("failed".into()),
         asr_device: None,
-        aligner_device: None,
     };
     assert_eq!(model_load_error(&state), None);
     state.loaded = false;

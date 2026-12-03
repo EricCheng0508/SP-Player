@@ -21,7 +21,15 @@ class LocalComponentsSectionBody extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const AsrLocalComponents(
-            kinds: [ComponentKind.mtRuntime, ComponentKind.mtModel],
+            kinds: [
+              ComponentKind.asrRuntime,
+              ComponentKind.asrModel,
+              ComponentKind.qwenAsrRuntime,
+              ComponentKind.qwenAsrModel,
+              ComponentKind.qwenAlignerModel,
+              ComponentKind.mtRuntime,
+              ComponentKind.mtModel,
+            ],
             allowArchiveImport: true,
           ),
         ],
